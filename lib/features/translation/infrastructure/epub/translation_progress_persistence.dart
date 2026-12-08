@@ -1,3 +1,5 @@
+import 'dart:math' show max;
+
 import '../../domain/models/job_resume_state.dart';
 import '../../domain/models/translation_job.dart';
 import '../translation_cache_store.dart';
@@ -20,6 +22,8 @@ class TranslationProgressPersistence {
   bool _checkpointFailed = false;
   int _completedSinceSave = 0;
   int _savedCompleted = 0;
+  int _maxSavedCompletedBlocks = 0;
+  int _maxSavedCompletedFiles = 0;
   DateTime _lastSave = DateTime.now();
   Future<void> _tail = Future<void>.value();
 
@@ -58,9 +62,30 @@ class TranslationProgressPersistence {
         return;
       }
       try {
-        await cacheStore.saveJobState(stateFor(job));
+        final int effectiveBlocks = max(
+          job.completedBlocks,
+          _maxSavedCompletedBlocks,
+        );
+        final int effectiveFiles = max(
+          job.completedFiles,
+          _maxSavedCompletedFiles,
+        );
+        final TranslationJob monotonicJob =
+            (effectiveBlocks == job.completedBlocks &&
+                effectiveFiles == job.completedFiles)
+            ? job
+            : job.copyWith(
+                completedBlocks: effectiveBlocks,
+                completedFiles: effectiveFiles,
+                progress: job.totalBlocks > 0
+                    ? effectiveBlocks / job.totalBlocks
+                    : job.progress,
+              );
+        await cacheStore.saveJobState(stateFor(monotonicJob));
         _lastSave = now;
         _savedCompleted = completedAtEnqueue;
+        _maxSavedCompletedBlocks = effectiveBlocks;
+        _maxSavedCompletedFiles = effectiveFiles;
       } catch (error) {
         final bool first = !_checkpointFailed;
         _checkpointFailed = true;

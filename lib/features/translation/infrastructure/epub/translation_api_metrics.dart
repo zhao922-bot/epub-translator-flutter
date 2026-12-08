@@ -84,20 +84,44 @@ class TranslationApiMetrics {
   }
 
   void _addCounts(int Function(String) count) {
-    requests += count('requests');
-    errors += count('errors');
-    promptTokens += count('promptTokens');
-    completionTokens += count('completionTokens');
-    elapsedMs += count('elapsedMs');
-    usageReportedRequests += count('usageReportedRequests');
-    totalUsageReportedRequests += count('totalUsageReportedRequests');
-    reportedTotalTokens += count('reportedTotalTokens');
-    reasoningReportedRequests += count('reasoningReportedRequests');
-    reasoningTokens += count('reasoningTokens');
-    cachedPromptTokens += count('cachedPromptTokens');
-    promptCacheReportedRequests += count('promptCacheReportedRequests');
-    chargedTokensEstimate += count('chargedTokensEstimate');
-    estimatedUnreportedTokens += count('estimatedUnreportedTokens');
+    requests = _satAdd(requests, count('requests'));
+    errors = _satAdd(errors, count('errors'));
+    promptTokens = _satAdd(promptTokens, count('promptTokens'));
+    completionTokens = _satAdd(completionTokens, count('completionTokens'));
+    elapsedMs = _satAdd(elapsedMs, count('elapsedMs'));
+    usageReportedRequests = _satAdd(
+      usageReportedRequests,
+      count('usageReportedRequests'),
+    );
+    totalUsageReportedRequests = _satAdd(
+      totalUsageReportedRequests,
+      count('totalUsageReportedRequests'),
+    );
+    reportedTotalTokens = _satAdd(
+      reportedTotalTokens,
+      count('reportedTotalTokens'),
+    );
+    reasoningReportedRequests = _satAdd(
+      reasoningReportedRequests,
+      count('reasoningReportedRequests'),
+    );
+    reasoningTokens = _satAdd(reasoningTokens, count('reasoningTokens'));
+    cachedPromptTokens = _satAdd(
+      cachedPromptTokens,
+      count('cachedPromptTokens'),
+    );
+    promptCacheReportedRequests = _satAdd(
+      promptCacheReportedRequests,
+      count('promptCacheReportedRequests'),
+    );
+    chargedTokensEstimate = _satAdd(
+      chargedTokensEstimate,
+      count('chargedTokensEstimate'),
+    );
+    estimatedUnreportedTokens = _satAdd(
+      estimatedUnreportedTokens,
+      count('estimatedUnreportedTokens'),
+    );
   }
 
   void add(TranslationApiMetrics other) {
@@ -119,80 +143,137 @@ class TranslationApiMetrics {
     int elapsed = 0,
     bool failed = false,
   }) {
-    requests++;
+    requests = _satAdd(requests, 1);
     _increment(byKind, kind, 1);
-    if (failed) errors++;
-    elapsedMs += elapsed;
-    _increment(elapsedMsByKind, kind, elapsed);
+    if (failed) errors = _satAdd(errors, 1);
+    final int safeElapsed = elapsed < 0 ? 0 : _clampCount(elapsed);
+    elapsedMs = _satAdd(elapsedMs, safeElapsed);
+    _increment(elapsedMsByKind, kind, safeElapsed);
     if (finishReason != null) _increment(finishReasons, finishReason, 1);
 
-    final input = _tokenCount(
-      usage?['prompt_tokens'] ?? usage?['input_tokens'],
-    );
-    final output = _tokenCount(
-      usage?['completion_tokens'] ?? usage?['output_tokens'],
-    );
+    final input =
+        _tokenCount(usage?['prompt_tokens']) ??
+        _tokenCount(usage?['input_tokens']);
+    final output =
+        _tokenCount(usage?['completion_tokens']) ??
+        _tokenCount(usage?['output_tokens']);
     final total = _tokenCount(usage?['total_tokens']);
     final inputDetails =
         usage?['prompt_tokens_details'] ?? usage?['input_tokens_details'];
     final outputDetails =
         usage?['completion_tokens_details'] ?? usage?['output_tokens_details'];
-    final cached = _tokenCount(
-      (inputDetails is Map ? inputDetails['cached_tokens'] : null) ??
-          usage?['prompt_cache_hit_tokens'],
+    final int? primaryCached = _tokenCount(
+      inputDetails is Map ? inputDetails['cached_tokens'] : null,
     );
-    final reasoning = _tokenCount(
-      (outputDetails is Map ? outputDetails['reasoning_tokens'] : null) ??
-          usage?['reasoning_tokens'],
-    );
+    final int? fallbackCached = _tokenCount(usage?['prompt_cache_hit_tokens']);
+    final int? cached = (primaryCached != null && primaryCached > 0)
+        ? primaryCached
+        : (fallbackCached != null && fallbackCached > 0)
+        ? fallbackCached
+        : (primaryCached ?? fallbackCached);
+    final reasoning =
+        _tokenCount(
+          outputDetails is Map ? outputDetails['reasoning_tokens'] : null,
+        ) ??
+        _tokenCount(usage?['reasoning_tokens']);
     if (input != null) {
-      promptTokens += input;
+      promptTokens = _satAdd(promptTokens, input);
       _increment(promptTokensByKind, kind, input);
     }
     if (output != null) {
-      completionTokens += output;
+      completionTokens = _satAdd(completionTokens, output);
       _increment(completionTokensByKind, kind, output);
     }
     if (cached != null) {
-      promptCacheReportedRequests++;
-      cachedPromptTokens += cached;
+      promptCacheReportedRequests = _satAdd(promptCacheReportedRequests, 1);
+      cachedPromptTokens = _satAdd(cachedPromptTokens, cached);
     }
     if (reasoning != null) {
-      reasoningReportedRequests++;
-      reasoningTokens += reasoning;
+      reasoningReportedRequests = _satAdd(reasoningReportedRequests, 1);
+      reasoningTokens = _satAdd(reasoningTokens, reasoning);
     }
-    if (input != null && output != null) usageReportedRequests++;
+    if (input != null && output != null) {
+      usageReportedRequests = _satAdd(usageReportedRequests, 1);
+    }
     if (total != null) {
-      totalUsageReportedRequests++;
-      reportedTotalTokens += total;
+      totalUsageReportedRequests = _satAdd(totalUsageReportedRequests, 1);
+      reportedTotalTokens = _satAdd(reportedTotalTokens, total);
     }
 
     final reportedInput = max(input ?? 0, cached ?? 0);
     final reportedOutput = max(output ?? 0, reasoning ?? 0);
-    if (total != null) {
-      _recordCharge(kind, max(total, reportedInput + reportedOutput));
+    final bool zeroPlaceholder =
+        total == 0 &&
+        (input == null || input == 0) &&
+        (output == null || output == 0) &&
+        (cached == null || cached == 0) &&
+        (reasoning == null || reasoning == 0) &&
+        (estimate.input + estimate.output > 0);
+    if (total != null && !zeroPlaceholder) {
+      _recordCharge(kind, max(total, _satAdd(reportedInput, reportedOutput)));
       return;
     }
-    final chargedInput = input ?? max(estimate.input, reportedInput);
-    final chargedOutput = output ?? max(estimate.output, reportedOutput);
+    final chargedInput =
+        (!zeroPlaceholder ? input : null) ??
+        max(estimate.input, reportedInput);
+    final chargedOutput =
+        (!zeroPlaceholder ? output : null) ??
+        max(estimate.output, reportedOutput);
     _recordCharge(
       kind,
-      max(chargedInput, reportedInput) + max(chargedOutput, reportedOutput),
+      _satAdd(
+        max(chargedInput, reportedInput),
+        max(chargedOutput, reportedOutput),
+      ),
     );
-    estimatedUnreportedTokens +=
-        (input == null ? chargedInput - reportedInput : 0) +
-        (output == null ? chargedOutput - reportedOutput : 0);
+    estimatedUnreportedTokens = _satAdd(
+      estimatedUnreportedTokens,
+      _satAdd(
+        (zeroPlaceholder || input == null)
+            ? max(0, chargedInput - reportedInput)
+            : 0,
+        (zeroPlaceholder || output == null)
+            ? max(0, chargedOutput - reportedOutput)
+            : 0,
+      ),
+    );
   }
 
   void _recordCharge(String kind, int count) {
-    chargedTokensEstimate += count;
+    chargedTokensEstimate = _satAdd(chargedTokensEstimate, count);
     _increment(chargedTokensEstimateByKind, kind, count);
   }
 
-  static int? _tokenCount(Object? value) =>
-      value is int && value >= 0 ? value : null;
+  static const int _kMaxCounter = 1 << 50;
+
+  static int _clampCount(int value) =>
+      value < 0 ? 0 : (value > _kMaxCounter ? _kMaxCounter : value);
+
+  static int _satAdd(int a, int b) {
+    final int safeA = _clampCount(a);
+    final int safeB = _clampCount(b);
+    final int sum = safeA + safeB;
+    return sum > _kMaxCounter ? _kMaxCounter : sum;
+  }
+
+  static int? _tokenCount(Object? value) {
+    if (value is int) {
+      return value >= 0 ? (value > _kMaxCounter ? _kMaxCounter : value) : null;
+    }
+    if (value is num &&
+        value.isFinite &&
+        value >= 0 &&
+        value.truncateToDouble() == value) {
+      return value > _kMaxCounter ? _kMaxCounter : value.toInt();
+    }
+    return null;
+  }
 
   static void _increment(Map<String, int> map, String key, int count) {
-    map.update(key, (value) => value + count, ifAbsent: () => count);
+    map.update(
+      key,
+      (value) => _satAdd(value, count),
+      ifAbsent: () => _clampCount(count),
+    );
   }
 }

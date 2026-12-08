@@ -308,21 +308,10 @@ _selectGlossary(
       }
     }
   }
-  final notes = <String>{};
-  for (final raw in const LineSplitter().convert(userText)) {
-    final line = raw.trim();
-    if (line.isEmpty) continue;
-    final separator =
-        _lockArrow.firstMatch(line) ?? _lockSeparator.firstMatch(line);
-    if (separator == null) {
-      notes.add(line);
-      continue;
-    }
-    final source = line.substring(0, separator.start).trim();
-    final target = line.substring(separator.end).trim();
-    if (source.isNotEmpty && target.isNotEmpty) {
-      lock(source, target, userProvided: true);
-    }
+  final parsed = parseLockedGlossary(userText);
+  final notes = Set<String>.of(parsed.notes);
+  for (final entry in parsed.entries) {
+    lock(entry.source, entry.target, userProvided: true);
   }
 
   final locked = <Object, ({List<String> sources, String target})>{};
@@ -379,6 +368,35 @@ final _lockArrow = RegExp(r'=>|→');
 final _lockSeparator = RegExp(r'=|：|:(?!/)');
 final _aliasSeparator = RegExp(r'\s*\|\s*|\s+/\s+');
 final _compactAliases = RegExp(r'^\p{L}{3,}(?:/\p{L}{3,})+$', unicode: true);
+
+/// Parses user-locked glossary mappings with arrow precedence (`=>` / `→` before
+/// `=` / `：` / `:(?!/)`), keeping plain-text rules as notes.
+({List<({String source, String target})> entries, List<String> notes})
+parseLockedGlossary(String userText) {
+  final entries = <({String source, String target})>[];
+  final notes = <String>{};
+  for (final raw in const LineSplitter().convert(userText)) {
+    final line = raw.trim();
+    if (line.isEmpty) continue;
+    final separator =
+        _lockArrow.firstMatch(line) ?? _lockSeparator.firstMatch(line);
+    if (separator == null) {
+      notes.add(line);
+      continue;
+    }
+    final source = line.substring(0, separator.start).trim();
+    final target = line.substring(separator.end).trim();
+    if (source.isNotEmpty && target.isNotEmpty) {
+      entries.add((source: source, target: target));
+    }
+  }
+  return (entries: entries, notes: List<String>.unmodifiable(notes));
+}
+
+/// Expands `A | B` / `A / B` / `Word/Words` locked-glossary aliases.
+List<String> expandLockedGlossaryVariants(String source) =>
+    _lockedVariants(source);
+
 List<String> _lockedVariants(String source) {
   final parts = source.split(_aliasSeparator);
   if (parts.length > 1 && parts.every((part) => part.isNotEmpty)) return parts;
@@ -423,10 +441,16 @@ RegExp _termMatcher(String source, {bool inflect = false}) {
       value.split(_termSpaceOrHyphen).map(RegExp.escape).join(r'[- ]+');
   final ending = inflect ? _asciiEnding.firstMatch(key) : null;
   final literal = expression(key);
+  final String stem = ending == null ? '' : key.substring(0, ending.start);
+  final RegExpMatch? trailingSep = ending == null
+      ? null
+      : RegExp(r'[- ]+$').firstMatch(stem);
+  final String prefixExpr = trailingSep != null
+      ? '${expression(stem.substring(0, trailingSep.start))}[- ]+'
+      : expression(stem);
   final forms = ending == null
       ? literal
-      : '(?:$literal|'
-            '${expression(key.substring(0, ending.start))}${_inflectedEnding(ending[0]!)})';
+      : '(?:$literal|$prefixExpr${_inflectedEnding(ending[0]!)})';
   return RegExp(
     '${edge(key.runes.first, before: true)}$forms${edge(key.runes.last, before: false)}',
     unicode: true,

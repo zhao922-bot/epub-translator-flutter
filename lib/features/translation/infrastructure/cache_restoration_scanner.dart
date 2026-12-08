@@ -57,6 +57,7 @@ class CacheRestorationResult {
     required this.cachedBlocks,
     required this.unreadableBlocks,
     required this.lastPendingChapterIndex,
+    this.pendingChapterIndices = const <int>{},
     this.fileSystemFailures = 0,
     this.formatFailures = 0,
     this.firstReadError,
@@ -66,6 +67,7 @@ class CacheRestorationResult {
   final int scannedBlocks;
   final int cachedBlocks;
   final int unreadableBlocks;
+  final Set<int> pendingChapterIndices;
   final int fileSystemFailures;
   final int formatFailures;
   final CacheReadDiagnostic? firstReadError;
@@ -76,6 +78,9 @@ class CacheRestorationResult {
 
   bool hasPendingBlocksFromChapter(int startChapterIndex) =>
       lastPendingChapterIndex >= startChapterIndex;
+
+  bool hasPendingBlocksInChapter(int chapterIndex) =>
+      pendingChapterIndices.contains(chapterIndex);
 
   String? translationFor(String chapterPath, String blockId) {
     return translationsByChapter[chapterPath]?[blockId];
@@ -122,6 +127,7 @@ class CacheRestorationScanner {
     );
     final Map<String, Map<String, String>> translationsByChapter =
         <String, Map<String, String>>{};
+    final Set<int> pendingChapterIndices = <int>{};
     int scannedBlocks = 0;
     int cachedBlocks = 0;
     int unreadableBlocks = 0;
@@ -249,6 +255,7 @@ class CacheRestorationScanner {
         cachedBlocks += 1;
       } else {
         lastPendingChapterIndex = entry.chapterIndex;
+        pendingChapterIndices.add(entry.chapterIndex);
       }
       scannedBlocks += 1;
       if (scannedBlocks % 20 == 0 || scannedBlocks == totalBlocks) {
@@ -271,6 +278,7 @@ class CacheRestorationScanner {
       cachedBlocks: cachedBlocks,
       unreadableBlocks: unreadableBlocks,
       lastPendingChapterIndex: lastPendingChapterIndex,
+      pendingChapterIndices: Set<int>.unmodifiable(pendingChapterIndices),
       fileSystemFailures: fileSystemFailures,
       formatFailures: formatFailures,
       firstReadError: firstReadError,

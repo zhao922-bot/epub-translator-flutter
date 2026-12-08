@@ -1,7 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io'
-    show Directory, File, Platform, Process, ProcessException, ProcessResult;
+    show
+        Directory,
+        File,
+        FileSystemException,
+        Platform,
+        Process,
+        ProcessException,
+        ProcessResult,
+        SocketException;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -714,15 +722,31 @@ $protected = [System.Security.Cryptography.ProtectedData]::Protect($bytes, $null
     }
     try {
       return await (() async {
+        final Future<List<int>> stdoutBytes = process.stdout.fold<List<int>>(
+          <int>[],
+          (List<int> acc, List<int> chunk) => acc..addAll(chunk),
+        );
+        final Future<List<int>> stderrBytes = process.stderr.fold<List<int>>(
+          <int>[],
+          (List<int> acc, List<int> chunk) => acc..addAll(chunk),
+        );
         final String? input = stdinInput;
-        if (input != null) {
-          process.stdin.write(input);
+        try {
+          if (input != null) {
+            process.stdin.write(input);
+          }
+          await process.stdin.close();
+        } on SocketException {
+          // Child exited early before reading stdin; let stderr & exitCode surface.
+        } on FileSystemException {
+          // Broken-pipe when child exits before stdin drains.
         }
-        await process.stdin.close();
         return _collectHelperOutput(
           process,
           executable,
           missingExitCode: missingExitCode,
+          stdoutBytes: stdoutBytes,
+          stderrBytes: stderrBytes,
         );
       })().timeout(timeout);
     } on TimeoutException {
@@ -735,26 +759,33 @@ $protected = [System.Security.Cryptography.ProtectedData]::Protect($bytes, $null
     Process process,
     String executable, {
     int? missingExitCode,
+    Future<List<int>>? stdoutBytes,
+    Future<List<int>>? stderrBytes,
   }) async {
-    final Future<List<int>> stdoutBytes = process.stdout.fold<List<int>>(
-      <int>[],
-      (List<int> acc, List<int> chunk) => acc..addAll(chunk),
-    );
-    final Future<List<int>> stderrBytes = process.stderr.fold<List<int>>(
-      <int>[],
-      (List<int> acc, List<int> chunk) => acc..addAll(chunk),
-    );
+    final Future<List<int>> drainedStdout =
+        stdoutBytes ??
+        process.stdout.fold<List<int>>(
+          <int>[],
+          (List<int> acc, List<int> chunk) => acc..addAll(chunk),
+        );
+    final Future<List<int>> drainedStderr =
+        stderrBytes ??
+        process.stderr.fold<List<int>>(
+          <int>[],
+          (List<int> acc, List<int> chunk) => acc..addAll(chunk),
+        );
     final int exitCode = await process.exitCode;
     // Same policy as the Windows paths: never let one malformed byte mask the
     // real error behind a FormatException.
     final String stderrText = utf8.decode(
-      await stderrBytes,
+      await drainedStderr,
       allowMalformed: true,
     );
     if (exitCode != 0 && exitCode != missingExitCode) {
+      drainedStdout.ignore();
       throw _SecretHelperExitFailure(executable, exitCode, stderrText);
     }
-    return utf8.decode(await stdoutBytes, allowMalformed: true);
+    return utf8.decode(await drainedStdout, allowMalformed: true);
   }
 
   static Future<String?> _runWindowsDialog(
@@ -1176,11 +1207,6 @@ $protected = [System.Security.Cryptography.ProtectedData]::Protect($bytes, $null
     Process process,
     String input,
   ) async {
-    // Dart's process stdin is UTF-8; the script reads raw stdin bytes and
-    // decodes them as UTF-8 explicitly (see script header comment).
-    process.stdin.write(input);
-    await process.stdin.close();
-
     final Future<List<int>> stdoutBytes = process.stdout.fold<List<int>>(
       <int>[],
       (List<int> acc, List<int> chunk) => acc..addAll(chunk),
@@ -1189,15 +1215,29 @@ $protected = [System.Security.Cryptography.ProtectedData]::Protect($bytes, $null
       <int>[],
       (List<int> acc, List<int> chunk) => acc..addAll(chunk),
     );
+    // Dart's process stdin is UTF-8; the script reads raw stdin bytes and
+    // decodes them as UTF-8 explicitly (see script header comment).
+    try {
+      process.stdin.write(input);
+      await process.stdin.close();
+    } on SocketException {
+      // Child exited early before reading stdin; let stderr & exitCode surface.
+    } on FileSystemException {
+      // Broken-pipe when child exits before stdin drains.
+    }
     final int exitCode = await process.exitCode;
     // Never let one malformed byte turn into a FormatException that masks
     // the real script error (same policy as the dialog path).
+    final List<List<int>> streams = await Future.wait<List<int>>(<Future<List<int>>>[
+      stdoutBytes,
+      stderrBytes,
+    ]);
     final String stdoutText = utf8.decode(
-      await stdoutBytes,
+      streams[0],
       allowMalformed: true,
     );
     final String stderrText = utf8.decode(
-      await stderrBytes,
+      streams[1],
       allowMalformed: true,
     );
     if (exitCode != 0) {

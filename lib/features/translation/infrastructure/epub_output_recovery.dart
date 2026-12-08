@@ -185,6 +185,9 @@ abstract final class EpubOutputRecovery {
       return false;
     } catch (error) {
       if (error is OutputFileRecoveryException) rethrow;
+      if (error is PathNotFoundException || !await File(tempFile.path).exists()) {
+        rethrow;
+      }
       final recovery = await preserveRecoveryTemp(tempFile, finalFile);
       if (error is TimeoutException) {
         throw OutputFileRecoveryTimeoutException(
@@ -332,12 +335,13 @@ abstract final class EpubOutputRecovery {
     Future<void> Function(File file)? deleteForTest,
   }) async {
     try {
-      final String prefix = '${path.basename(finalFile.path)}.bak.';
+      final String prefix = _matchName('${path.basename(finalFile.path)}.bak.');
       final Future<void> Function(File file) deleteFile =
           deleteForTest ?? deleteBestEffort;
       final List<File> backups = <File>[];
       await for (final FileSystemEntity entity in finalFile.parent.list()) {
-        if (entity is File && path.basename(entity.path).startsWith(prefix)) {
+        if (entity is File &&
+            _matchName(path.basename(entity.path)).startsWith(prefix)) {
           backups.add(entity);
         }
       }
@@ -394,7 +398,7 @@ abstract final class EpubOutputRecovery {
     Future<void> Function(File file)? deleteForTest,
   }) async {
     try {
-      final String prefix = '${path.basename(finalFile.path)}.tmp.';
+      final String prefix = _matchName('${path.basename(finalFile.path)}.tmp.');
       final Future<void> Function(File file) deleteFile =
           deleteForTest ?? deleteBestEffort;
       final DateTime cutoff = DateTime.now().subtract(_kStaleTempAge);
@@ -408,7 +412,8 @@ abstract final class EpubOutputRecovery {
         );
       }
       await for (final FileSystemEntity entity in finalFile.parent.list()) {
-        if (entity is! File || !path.basename(entity.path).startsWith(prefix)) {
+        if (entity is! File ||
+            !_matchName(path.basename(entity.path)).startsWith(prefix)) {
           continue;
         }
         if (sameFilesystemPath(entity.path, tempFile.path)) {
@@ -430,15 +435,22 @@ abstract final class EpubOutputRecovery {
     }
   }
 
-  static bool sameFilesystemPath(String first, String second, {bool? windows}) {
+  static String _canonicalPathKey(String filePath, {bool? windows}) {
     if (windows ?? Platform.isWindows) {
       return path.windows
-              .normalize(path.windows.absolute(first))
-              .toLowerCase() ==
-          path.windows.normalize(path.windows.absolute(second)).toLowerCase();
+          .normalize(path.windows.absolute(filePath))
+          .toLowerCase();
     }
-    return path.normalize(path.absolute(first)) ==
-        path.normalize(path.absolute(second));
+    return path.normalize(path.absolute(filePath));
+  }
+
+  static String _matchName(String name, {bool? windows}) {
+    return (windows ?? Platform.isWindows) ? name.toLowerCase() : name;
+  }
+
+  static bool sameFilesystemPath(String first, String second, {bool? windows}) {
+    return _canonicalPathKey(first, windows: windows) ==
+        _canonicalPathKey(second, windows: windows);
   }
 
   @visibleForTesting
@@ -463,10 +475,13 @@ abstract final class EpubOutputRecovery {
       // retry with no bound; enforce the count/size budget oldest-first.
       await enforceRecoveryBudget(finalFile, exemptFile: recoveryFile);
       return recoveryFile;
-    } on FileSystemException {
+    } on FileSystemException catch (error) {
+      if (error is PathNotFoundException || !await File(tempFile.path).exists()) {
+        rethrow;
+      }
       // Even recovery naming can fail (component length, permissions, locks).
       // Keep the original payload and mark it exempt from orphan sweeping.
-      _retainedRecoveryPaths.add(path.absolute(tempFile.path));
+      _retainedRecoveryPaths.add(_canonicalPathKey(tempFile.path));
       try {
         await File('${finalFile.path}.recovery-index').writeAsString(
           '${path.basename(tempFile.path)}\n',
@@ -496,9 +511,14 @@ abstract final class EpubOutputRecovery {
   static Future<Set<String>> _indexedRecoveryTemps(File finalFile) async {
     final index = File('${finalFile.path}.recovery-index');
     if (!await index.exists()) return {};
-    final prefix = '${path.basename(finalFile.path)}.tmp.';
+    final prefix = _matchName('${path.basename(finalFile.path)}.tmp.');
     return (await index.readAsLines())
-        .where((name) => path.basename(name) == name && name.startsWith(prefix))
+        .where(
+          (name) =>
+              path.basename(name) == name &&
+              _matchName(name).startsWith(prefix),
+        )
+        .map(_matchName)
         .toSet();
   }
 
@@ -513,11 +533,12 @@ abstract final class EpubOutputRecovery {
     File? exemptFile,
   }) async {
     try {
-      final String prefix = '${path.basename(finalFile.path)}.recovery.';
+      final String prefix =
+          _matchName('${path.basename(finalFile.path)}.recovery.');
       // `<basename>.recovery-index` does not start with
       // `<basename>.recovery.` — match it explicitly.
       final String indexName =
-          '${path.basename(finalFile.path)}.recovery-index';
+          _matchName('${path.basename(finalFile.path)}.recovery-index');
       final Future<void> Function(File file) deleteFile =
           deleteForTest ?? deleteBestEffort;
       final indexedTemps = await _indexedRecoveryTemps(finalFile);
@@ -526,9 +547,10 @@ abstract final class EpubOutputRecovery {
       await for (final FileSystemEntity entity in finalFile.parent.list()) {
         if (entity is! File) continue;
         final String name = path.basename(entity.path);
-        if (!name.startsWith(prefix) &&
-            name != indexName &&
-            !indexedTemps.contains(name)) {
+        final String matchName = _matchName(name);
+        if (!matchName.startsWith(prefix) &&
+            matchName != indexName &&
+            !indexedTemps.contains(matchName)) {
           continue;
         }
         int size = 0;
@@ -541,9 +563,9 @@ abstract final class EpubOutputRecovery {
         entries.add((
           name: name,
           sizeBytes: size,
-          kind: name == indexName
+          kind: matchName == indexName
               ? RecoveryBudgetKind.indexLedger
-              : indexedTemps.contains(name)
+              : indexedTemps.contains(matchName)
               ? RecoveryBudgetKind.fallbackTmp
               : RecoveryBudgetKind.recoverySpare,
         ));
@@ -573,7 +595,7 @@ abstract final class EpubOutputRecovery {
         try {
           await deleteFile(spare);
           if (!await spare.exists()) {
-            _retainedRecoveryPaths.remove(path.absolute(spare.path));
+            _retainedRecoveryPaths.remove(_canonicalPathKey(spare.path));
           }
         } catch (_) {
           // Best effort: one stuck spare must not block the rest.
@@ -621,29 +643,30 @@ abstract final class EpubOutputRecovery {
     File? committedTempFile,
   }) async {
     try {
-      final String prefix = '${path.basename(finalFile.path)}.recovery.';
+      final String prefix =
+          _matchName('${path.basename(finalFile.path)}.recovery.');
       // `<basename>.recovery-index` does not start with
       // `<basename>.recovery.` — match it explicitly so the ledger is
       // reclaimed together with the spares it describes.
       final String indexName =
-          '${path.basename(finalFile.path)}.recovery-index';
+          _matchName('${path.basename(finalFile.path)}.recovery-index');
       final Future<void> Function(File file) deleteFile =
           deleteForTest ?? deleteBestEffort;
       final indexedTemps = await _indexedRecoveryTemps(finalFile);
       await for (final FileSystemEntity entity in finalFile.parent.list()) {
         if (entity is! File) continue;
-        final String name = path.basename(entity.path);
+        final String matchName = _matchName(path.basename(entity.path));
         if (committedTempFile != null &&
             sameFilesystemPath(entity.path, committedTempFile.path)) {
           continue;
         }
-        if (name.startsWith(prefix) ||
-            name == indexName ||
-            indexedTemps.contains(name)) {
+        if (matchName.startsWith(prefix) ||
+            matchName == indexName ||
+            indexedTemps.contains(matchName)) {
           try {
             await deleteFile(entity);
             if (!await entity.exists()) {
-              _retainedRecoveryPaths.remove(path.absolute(entity.path));
+              _retainedRecoveryPaths.remove(_canonicalPathKey(entity.path));
             }
           } catch (_) {
             // Best effort: one stuck file must not block the rest.

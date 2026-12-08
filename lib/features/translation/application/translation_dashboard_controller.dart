@@ -853,14 +853,60 @@ class TranslationDashboardController
     state = state.copyWith(config: state.config.copyWith(bilingual: value));
   }
 
+  TranslationJob _resumeInspectionPausedJob(
+    TranslationJob paused, {
+    required int maxBookTokens,
+  }) => paused.copyWith(
+    status: TranslationJobStatus.inspected,
+    runStartedAt: max(
+      DateTime.now().microsecondsSinceEpoch,
+      paused.runStartedAt + 1,
+    ),
+    recordRevision: 0,
+    apiUsage: {
+      ...paused.apiUsage,
+      'maxBookTokens': maxBookTokens,
+    }..remove('nextRequestEstimatedTokens'),
+  );
+
   void syncSettings(TranslationConfig settingsConfig) {
     // Both providers use the same immutable config. Carry the entire settings
     // snapshot into each new run so new fields and cleared values survive.
+    final bool requireProfileConfirmation =
+        !state.config.styleProfileEnabled &&
+        settingsConfig.styleProfileEnabled &&
+        state.inspectedChapters.isNotEmpty &&
+        state.styleProfile.isEmpty;
+    final bool styleDisabled =
+        state.config.styleProfileEnabled && !settingsConfig.styleProfileEnabled;
+    final TranslationJob? currentJob = state.job;
+    final TranslationJob? unblockedJob =
+        styleDisabled &&
+            currentJob != null &&
+            currentJob.isBudgetPaused &&
+            currentJob.phase == TranslationJobPhase.inspection
+        ? _resumeInspectionPausedJob(
+            currentJob,
+            maxBookTokens: settingsConfig.maxBookTokens,
+          )
+        : null;
     state = state.copyWith(
       config: settingsConfig,
+      job: unblockedJob ?? state.job,
+      jobHistory: unblockedJob != null
+          ? _jobHistoryWith(unblockedJob)
+          : state.jobHistory,
+      styleProfileConfirmed: requireProfileConfirmation
+          ? false
+          : styleDisabled && state.inspectedChapters.isNotEmpty
+          ? true
+          : state.styleProfileConfirmed,
       runEstimate: state.inspectedChapters.isEmpty
           ? state.runEstimate
-          : _buildEstimate(config: settingsConfig),
+          : _buildEstimate(
+              config: settingsConfig,
+              job: unblockedJob ?? state.job,
+            ),
     );
   }
 
@@ -973,17 +1019,9 @@ class TranslationDashboardController
       final paused = state.job;
       if (paused?.isBudgetPaused == true &&
           paused!.phase == TranslationJobPhase.inspection) {
-        final resumed = paused.copyWith(
-          status: TranslationJobStatus.inspected,
-          runStartedAt: max(
-            DateTime.now().microsecondsSinceEpoch,
-            paused.runStartedAt + 1,
-          ),
-          recordRevision: 0,
-          apiUsage: {
-            ...paused.apiUsage,
-            'maxBookTokens': state.config.maxBookTokens,
-          }..remove('nextRequestEstimatedTokens'),
+        final resumed = _resumeInspectionPausedJob(
+          paused,
+          maxBookTokens: state.config.maxBookTokens,
         );
         state = state.copyWith(
           job: resumed,
@@ -1051,19 +1089,44 @@ class TranslationDashboardController
       }
       final job = state.job;
       if (error is TranslationBudgetPausedException && job != null) {
-        final paused = job.copyWith(
-          status: TranslationJobStatus.budgetPaused,
-          phase: TranslationJobPhase.inspection,
-          outputPath: '',
-          apiUsage: error.apiUsage,
-          currentChapter: null,
-          currentBlock: null,
-          errorMessage: null,
-          selectedChapterPaths: [
-            for (final chapter in state.inspectedChapters)
-              if (chapter.includeInTranslation) chapter.path,
-          ],
-        );
+        final paused = job.hasExportableEpub
+            ? job.copyWith(
+                id: _newJobId(),
+                status: TranslationJobStatus.budgetPaused,
+                phase: TranslationJobPhase.inspection,
+                outputPath: '',
+                qualityReportPath: null,
+                progress: 0,
+                completedFiles: 0,
+                completedBlocks: 0,
+                elapsedMilliseconds: 0,
+                degradedBlockCount: 0,
+                apiDegradedBlocks: 0,
+                reviewSuggestionCount: 0,
+                consistencyWarningCount: 0,
+                unreviewedBlockCount: 0,
+                apiUsage: error.apiUsage,
+                currentChapter: null,
+                currentBlock: null,
+                errorMessage: null,
+                selectedChapterPaths: [
+                  for (final chapter in state.inspectedChapters)
+                    if (chapter.includeInTranslation) chapter.path,
+                ],
+              )
+            : job.copyWith(
+                status: TranslationJobStatus.budgetPaused,
+                phase: TranslationJobPhase.inspection,
+                outputPath: '',
+                apiUsage: error.apiUsage,
+                currentChapter: null,
+                currentBlock: null,
+                errorMessage: null,
+                selectedChapterPaths: [
+                  for (final chapter in state.inspectedChapters)
+                    if (chapter.includeInTranslation) chapter.path,
+                ],
+              );
         state = state.copyWith(
           job: paused,
           jobHistory: _jobHistoryWith(paused),
@@ -1182,8 +1245,27 @@ class TranslationDashboardController
     if (state.isRunActive && !state.isGeneratingStyleProfile) {
       return;
     }
+    final TranslationJob? paused = state.job;
+    final TranslationJob? resumedJob =
+        paused != null &&
+            paused.isBudgetPaused &&
+            paused.phase == TranslationJobPhase.inspection
+        ? _resumeInspectionPausedJob(
+            paused,
+            maxBookTokens: state.config.maxBookTokens,
+          )
+        : null;
     if (!state.config.styleProfileEnabled) {
-      state = state.copyWith(styleProfileConfirmed: true);
+      state = state.copyWith(
+        styleProfileConfirmed: true,
+        job: resumedJob ?? state.job,
+        jobHistory: resumedJob != null
+            ? _jobHistoryWith(resumedJob)
+            : state.jobHistory,
+        runEstimate: resumedJob != null
+            ? _buildEstimate(job: resumedJob)
+            : state.runEstimate,
+      );
       return;
     }
     // Empty profile is allowed: it means use generic translation style.
@@ -1194,6 +1276,13 @@ class TranslationDashboardController
         : state.styleProfile.summaryLabel;
     state = state.copyWith(
       styleProfileConfirmed: true,
+      job: resumedJob ?? state.job,
+      jobHistory: resumedJob != null
+          ? _jobHistoryWith(resumedJob)
+          : state.jobHistory,
+      runEstimate: resumedJob != null
+          ? _buildEstimate(job: resumedJob)
+          : state.runEstimate,
       logs: <String>[...state.logs, _s.logStyleProfileConfirmed(label)],
     );
   }
@@ -1215,6 +1304,8 @@ class TranslationDashboardController
     // not linger and surface as a phantom resume point once the user
     // translates the freshly inspected selection.
     bool preserveResumeHint = false,
+    String? preservedJobId,
+    Map<String, Object>? preservedApiUsage,
   }) async {
     if (!await _waitForSettingsReady()) {
       return;
@@ -1285,7 +1376,7 @@ class TranslationDashboardController
       outputDirectory: outputDirectory,
       actionableError: null,
       job: TranslationJob(
-        id: _newJobId(),
+        id: preservedJobId ?? _newJobId(),
         inputPath: inputPath,
         outputPath: outputDirectory,
         status: TranslationJobStatus.queued,
@@ -1353,14 +1444,19 @@ class TranslationDashboardController
                   ),
                 )
                 .toList();
+      final TranslationJob inspectedJob = result.job.copyWith(
+        id: preservedJobId ?? result.job.id,
+        phase: TranslationJobPhase.inspection,
+        apiUsage: preservedApiUsage != null && preservedApiUsage.isNotEmpty
+            ? Map<String, Object>.from(preservedApiUsage)
+            : null,
+      );
       state = state.copyWith(
-        job: result.job.copyWith(phase: TranslationJobPhase.inspection),
-        jobHistory: _jobHistoryWith(
-          result.job.copyWith(phase: TranslationJobPhase.inspection),
-        ),
+        job: inspectedJob,
+        jobHistory: _jobHistoryWith(inspectedJob),
         runEstimate: _buildEstimate(
           chapters: inspectedChapters,
-          job: result.job,
+          job: inspectedJob,
         ),
         inspectedChapters: inspectedChapters,
         styleProfile: preservedStyleProfile ?? TranslationStyleProfile.empty,
@@ -1568,9 +1664,23 @@ class TranslationDashboardController
     _activeTranslationRunStartedAt = now > previousRun ? now : previousRun + 1;
     _activeTranslationRecordRevision = 0;
     _activeTranslationOutputDirectory = state.outputDirectory;
+    final String nextJobId =
+        resumeHint?.budgetPausedJob?.id ??
+        (currentJob != null &&
+                (currentJob.status == TranslationJobStatus.inspected ||
+                    currentJob.isBudgetPaused)
+            ? currentJob.id
+            : _newJobId());
     final TranslationJob queuedJob =
-        state.job?.copyWith(
-          id: resumeHint?.budgetPausedJob?.id,
+        currentJob?.copyWith(
+          id: nextJobId,
+          outputPath: state.outputDirectory,
+          qualityReportPath: null,
+          elapsedMilliseconds: 0,
+          apiDegradedBlocks: 0,
+          reviewSuggestionCount: 0,
+          consistencyWarningCount: 0,
+          unreviewedBlockCount: 0,
           outputDirectory: _activeTranslationOutputDirectory,
           runStartedAt: _activeTranslationRunStartedAt,
           recordRevision: _activeTranslationRecordRevision,
@@ -1597,7 +1707,7 @@ class TranslationDashboardController
           styleProfileEnabled: state.config.styleProfileEnabled,
         ) ??
         TranslationJob(
-          id: _newJobId(),
+          id: nextJobId,
           inputPath: state.inputPath,
           outputPath: state.outputDirectory,
           outputDirectory: _activeTranslationOutputDirectory,
@@ -2257,6 +2367,8 @@ class TranslationDashboardController
         _s.logRetrying(path.basename(job.inputPath)),
       ],
     );
+    final bool resumePausedInspection =
+        job.isBudgetPaused && job.phase == TranslationJobPhase.inspection;
     await startInspection(
       preservedStyleProfile: preservedStyleProfile,
       // A null selection means "unknown" (jobs written before 1.4.3 have no
@@ -2271,6 +2383,8 @@ class TranslationDashboardController
           // profiles, so generate one rather than silently skipping.
           (job.selectedChapterPaths?.isNotEmpty ?? true),
       preserveResumeHint: true,
+      preservedJobId: resumePausedInspection ? job.id : null,
+      preservedApiUsage: resumePausedInspection ? job.apiUsage : null,
     );
     // A cancel requested during style-profile generation does not throw:
     // _generateStyleProfile returns normally on cancellation and

@@ -383,7 +383,7 @@ class ModelCapabilityProfile {
     final cacheIdentity =
         additional.isNotEmpty ||
             !identical(ordinaryBody, normal) ||
-            (providerDefault && edgefnAlias) ||
+            (!automaticThinkingDisabled && edgefnAlias) ||
             useCompletionLimit
         ? 'reasoning-v1:${jsonEncode([additional, ordinaryBody, useCompletionLimit])}'
         : null;

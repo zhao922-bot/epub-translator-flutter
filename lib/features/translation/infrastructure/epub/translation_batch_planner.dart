@@ -429,7 +429,7 @@ class TranslationBatchPlanner {
     if (collapsed.length <= contextTextLimit) {
       return collapsed;
     }
-    return '${collapsed.substring(0, contextTextLimit - 3)}...';
+    return '${unicodeSafePrefix(collapsed, contextTextLimit - 3)}...';
   }
 }
 

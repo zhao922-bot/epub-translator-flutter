@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 
+import 'cancellation_listener.dart';
+
 /// Accumulates OpenAI-compatible Server-Sent Events into a chat completion.
 /// A gateway that ignores `stream: true` may return a regular JSON object.
 Future<Map<String, dynamic>> decodeChatCompletionStream({
@@ -14,9 +16,10 @@ Future<Map<String, dynamic>> decodeChatCompletionStream({
   void Function(Map<String, dynamic> usage)? onUsage,
 }) async {
   final String normalizedType = (contentType ?? '').toLowerCase();
-  bool sawSseFrame = normalizedType.contains('text/event-stream');
+  final bool declaredEventStream = normalizedType.contains('text/event-stream');
+  bool sawSseFrame = false;
   bool isBufferedJson =
-      !sawSseFrame && normalizedType.contains('application/json');
+      !declaredEventStream && normalizedType.contains('application/json');
   final StringBuffer jsonBuffer = StringBuffer();
   final List<String> eventData = <String>[];
   final StringBuffer contentBuffer = StringBuffer();
@@ -44,9 +47,10 @@ Future<Map<String, dynamic>> decodeChatCompletionStream({
     if (decoded is! Map<Object?, Object?>) return false;
 
     final Object? errorObj = decoded['error'];
-    if (errorObj is Map<Object?, Object?>) {
-      final String message =
-          errorObj['message']?.toString() ?? errorObj.toString();
+    if (errorObj != null) {
+      final String message = errorObj is Map<Object?, Object?>
+          ? (errorObj['message']?.toString() ?? errorObj.toString())
+          : errorObj.toString();
       throw FormatException('Upstream SSE error: $message');
     }
 
@@ -83,8 +87,25 @@ Future<Map<String, dynamic>> decodeChatCompletionStream({
         if (content is String && content.isNotEmpty) {
           contentBuffer.write(content);
           onContentDelta?.call(content);
+        } else if (content is List) {
+          for (final Object? part in content) {
+            if (part is Map) {
+              final Object? text = part['text'];
+              if (text is String && text.isNotEmpty) {
+                contentBuffer.write(text);
+                onContentDelta?.call(text);
+              }
+            } else if (part is String && part.isNotEmpty) {
+              contentBuffer.write(part);
+              onContentDelta?.call(part);
+            }
+          }
         }
-        final Object? reasoning = delta['reasoning_content'];
+        final Object? rawReasoning = delta['reasoning_content'];
+        final Object? reasoning =
+            (rawReasoning is String && rawReasoning.isNotEmpty)
+            ? rawReasoning
+            : delta['reasoning'];
         if (reasoning is String && reasoning.isNotEmpty) {
           reasoningBuffer.write(reasoning);
         }
@@ -99,20 +120,30 @@ Future<Map<String, dynamic>> decodeChatCompletionStream({
       .transform(const LineSplitter());
   final StreamIterator<String> iterator = StreamIterator<String>(lines);
   // Cancelling the iterator wakes a pending moveNext even when the server
-  // has stopped sending bytes. The token may outlive this request.
+  // has stopped sending bytes. Detach in finally so shared CancelTokens never
+  // retain closed iterators or buffered payloads across requests.
   StreamIterator<String>? activeIterator = iterator;
-  final Future<DioException>? cancellation = cancelToken?.whenCancel;
-  if (cancellation != null) {
-    cancellation.then((_) => activeIterator?.cancel()).ignore();
-  }
+  final void Function()? detachCancellation = cancelToken == null
+      ? null
+      : CancellationListener.listen(
+          cancelToken,
+          () => activeIterator?.cancel(),
+        );
   try {
     final DioException? existingCancellation = cancelToken?.cancelError;
     if (existingCancellation != null) throw existingCancellation;
     bool done = false;
+    bool isFirstLine = true;
     while (!done && await iterator.moveNext()) {
       final DioException? cancellationError = cancelToken?.cancelError;
       if (cancellationError != null) throw cancellationError;
-      final String line = iterator.current;
+      String line = iterator.current;
+      if (isFirstLine) {
+        isFirstLine = false;
+        if (line.startsWith('\uFEFF')) {
+          line = line.substring(1);
+        }
+      }
       if (isBufferedJson || (!sawSseFrame && line.trimLeft().startsWith('{'))) {
         isBufferedJson = true;
         jsonBuffer.writeln(line);
@@ -124,6 +155,10 @@ Future<Map<String, dynamic>> decodeChatCompletionStream({
         sawSseFrame = true;
         final String data = line == 'data' ? '' : line.substring(5);
         eventData.add(data.startsWith(' ') ? data.substring(1) : data);
+      } else if (line.startsWith('event:') ||
+          line.startsWith('id:') ||
+          line.startsWith('retry:')) {
+        sawSseFrame = true;
       }
     }
     final DioException? cancellationError = cancelToken?.cancelError;
@@ -150,6 +185,11 @@ Future<Map<String, dynamic>> decodeChatCompletionStream({
     );
   } finally {
     activeIterator = null;
+    detachCancellation?.call();
+    jsonBuffer.clear();
+    eventData.clear();
+    contentBuffer.clear();
+    reasoningBuffer.clear();
     await iterator.cancel();
   }
 }

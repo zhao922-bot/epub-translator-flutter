@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -143,6 +145,21 @@ class _NumericSettingsFieldState extends State<_NumericSettingsField> {
 
   @override
   void dispose() {
+    final onChanged = widget.onChanged;
+    if (onChanged != null) {
+      final value = int.tryParse(_text.text.trim(), radix: 10);
+      if (value != null &&
+          value >= widget.min &&
+          value <= widget.max &&
+          value != _committedValue) {
+        final onChangeEnd = widget.onChangeEnd;
+        final doubleValue = value.toDouble();
+        scheduleMicrotask(() {
+          onChanged(doubleValue);
+          onChangeEnd?.call(doubleValue);
+        });
+      }
+    }
     _focus.removeListener(_onFocusChanged);
     _focus.dispose();
     _text.dispose();

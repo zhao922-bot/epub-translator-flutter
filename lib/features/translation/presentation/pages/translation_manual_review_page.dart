@@ -178,56 +178,65 @@ class _TranslationManualReviewPageState
   @override
   Widget build(BuildContext context) {
     final strings = _strings;
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(strings.manualReviewTitle),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(
-              context,
-              ManualReviewSelection(Map.of(_edits), Set.of(_reviewed)),
+    return PopScope<ManualReviewSelection>(
+      canPop: false,
+      onPopInvokedWithResult: (bool didPop, ManualReviewSelection? result) {
+        if (didPop) return;
+        Navigator.of(context).pop(
+          ManualReviewSelection(Map.of(_edits), Set.of(_reviewed)),
+        );
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(strings.manualReviewTitle),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(
+                context,
+                ManualReviewSelection(Map.of(_edits), Set.of(_reviewed)),
+              ),
+              child: Text(strings.manualReviewKeepChoices),
             ),
-            child: Text(strings.manualReviewKeepChoices),
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(strings.manualReviewHelp),
-                const SizedBox(height: 12),
-                TextField(
-                  decoration: InputDecoration(
-                    labelText: strings.manualReviewSearch,
-                    prefixIcon: const Icon(Icons.search),
+          ],
+        ),
+        body: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(strings.manualReviewHelp),
+                  const SizedBox(height: 12),
+                  TextField(
+                    decoration: InputDecoration(
+                      labelText: strings.manualReviewSearch,
+                      prefixIcon: const Icon(Icons.search),
+                    ),
+                    onChanged: (value) =>
+                        _search.update(value, () => setState(_filterBlocks)),
                   ),
-                  onChanged: (value) =>
-                      _search.update(value, () => setState(_filterBlocks)),
-                ),
-                Text(
-                  strings.manualReviewCounts(
-                    _matches.length,
-                    _reviewed.length,
-                    _edits.length,
+                  Text(
+                    strings.manualReviewCounts(
+                      _matches.length,
+                      _reviewed.length,
+                      _edits.length,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-          Expanded(
-            child: _matches.isEmpty && _search.query.isNotEmpty
-                ? Center(child: Text(strings.reviewNoSearchMatches))
-                : ListView.builder(
-                    itemCount: _matches.length,
-                    itemBuilder: (context, index) =>
-                        _paragraph(_matches[index], strings),
-                  ),
-          ),
-        ],
+            Expanded(
+              child: _matches.isEmpty && _search.query.isNotEmpty
+                  ? Center(child: Text(strings.reviewNoSearchMatches))
+                  : ListView.builder(
+                      itemCount: _matches.length,
+                      itemBuilder: (context, index) =>
+                          _paragraph(_matches[index], strings),
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }

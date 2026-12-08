@@ -350,7 +350,9 @@ class TranslationConfig {
   static void validateApiUrl(String value) {
     final String trimmed = value.trim();
     if (trimmed.isEmpty) return;
-    final Uri? uri = Uri.tryParse(trimmed);
+    final Uri? uri = Uri.tryParse(
+      trimmed.contains('://') ? trimmed : 'https://$trimmed',
+    );
     // A malformed URL cannot be inspected reliably for embedded credentials.
     // Keep it as an unsaved UI draft rather than persisting sensitive text.
     if (uri == null) {

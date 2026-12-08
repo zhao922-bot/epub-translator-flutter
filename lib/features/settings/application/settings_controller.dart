@@ -942,16 +942,38 @@ class SettingsController extends StateNotifier<TranslationConfig> {
           : loadedValue;
     }
 
+    final String restoredDeepSeek = slots.contains(SettingsSecretSlot.deepSeek)
+        ? restoredSecret(SettingsSecretSlot.deepSeek, loaded.deepseekApiKey)
+        : state.deepseekApiKey;
+    final String restoredCustom = slots.contains(SettingsSecretSlot.custom)
+        ? restoredSecret(SettingsSecretSlot.custom, loaded.customApiKey)
+        : state.customApiKey;
+    final bool restoreActiveApiKey =
+        slots.contains(SettingsSecretSlot.legacy) ||
+        (state.apiProviderSelection == ApiProviderSelection.deepseek &&
+            slots.contains(SettingsSecretSlot.deepSeek)) ||
+        (state.apiProviderSelection == ApiProviderSelection.custom &&
+            slots.contains(SettingsSecretSlot.custom));
+    final String activeProviderKey =
+        state.apiProviderSelection == ApiProviderSelection.deepseek
+        ? restoredDeepSeek
+        : restoredCustom;
+    final String? restoredActiveApiKey = restoreActiveApiKey
+        ? (activeProviderKey.isNotEmpty
+              ? activeProviderKey
+              : (slots.contains(SettingsSecretSlot.legacy)
+                    ? restoredSecret(SettingsSecretSlot.legacy, loaded.apiKey)
+                    : loaded.apiKey))
+        : null;
+
     credentialDiscardRevision++;
     state = state.copyWith(
-      apiKey: slots.contains(SettingsSecretSlot.legacy)
-          ? restoredSecret(SettingsSecretSlot.legacy, loaded.apiKey)
-          : null,
+      apiKey: restoredActiveApiKey,
       deepseekApiKey: slots.contains(SettingsSecretSlot.deepSeek)
-          ? restoredSecret(SettingsSecretSlot.deepSeek, loaded.deepseekApiKey)
+          ? restoredDeepSeek
           : null,
       customApiKey: slots.contains(SettingsSecretSlot.custom)
-          ? restoredSecret(SettingsSecretSlot.custom, loaded.customApiKey)
+          ? restoredCustom
           : null,
       httpProxy: slots.contains(SettingsSecretSlot.proxy)
           ? restoredSecret(SettingsSecretSlot.proxy, loaded.httpProxy)
@@ -968,6 +990,11 @@ class SettingsController extends StateNotifier<TranslationConfig> {
   Future<bool> setApiBaseUrl(String value) async {
     if (!_loaded) await _initialLoad;
     if (!mounted) return false;
+    final Future<void>? ongoingLoad = _reloadLoadPhase?.future;
+    if (ongoingLoad != null) {
+      await ongoingLoad;
+      if (!mounted) return false;
+    }
     // P1-#5: capture the active key at edit time. The direct call keeps the
     // N8 behavior (the user's current key moves to the custom slot), but the
     // replay closure must not re-read key material from the fresh snapshot —
@@ -1031,12 +1058,10 @@ class SettingsController extends StateNotifier<TranslationConfig> {
   Future<bool> setModel(String value) => _update((config) {
     final String nextModel = value.trim();
     return config.copyWith(
-      apiProviderSelection: ApiProviderSelection.custom,
-      apiBaseUrl: config.apiBaseUrl,
-      customApiBaseUrl: config.apiBaseUrl,
-      customApiKey: config.apiKey,
       model: nextModel,
-      customModel: nextModel,
+      customModel: config.apiProviderSelection == ApiProviderSelection.custom
+          ? nextModel
+          : null,
     );
   });
 

@@ -195,7 +195,10 @@ class TranslationCacheStore {
   // Also serializes checkpoint saves against checkpoint pruning (see
   // [saveJobState] / [pruneJobCheckpointsForTest]).
   Future<T> _withFileGate<T>(File file, Future<T> Function() action) {
-    final String key = file.path;
+    final String normalized = path.normalize(path.absolute(file.path));
+    final String key = Platform.isWindows
+        ? normalized.toLowerCase()
+        : normalized;
     final Future<void> previous = _fileGates[key] ?? Future<void>.value();
     final Completer<void> gate = Completer<void>();
     _fileGates[key] = gate.future;
@@ -401,9 +404,10 @@ class TranslationCacheStore {
             } else {
               _resetBackoffIfNoTempPressure();
             }
-          } else if (!scanned ||
-              generation == _writeGeneration ||
-              capacityFollowUp) {
+          } else if (!lightOnly &&
+              (!scanned ||
+                  generation == _writeGeneration ||
+                  capacityFollowUp)) {
             // No reclaimable space (or a failed pass): don't rescan on every
             // put. Concurrent writes get one immediate follow-up pass first,
             // but cannot keep no-effect scans spinning indefinitely.
@@ -596,7 +600,8 @@ class TranslationCacheStore {
               final FileStat promoted = await File(target).stat();
               if (promoted.type == FileSystemEntityType.file &&
                   promoted.size == temp.value.size &&
-                  promoted.modified == temp.value.modified) {
+                  promoted.modified == temp.value.modified &&
+                  !changes.containsKey(target)) {
                 scannedSizes[target] = promoted.size;
                 _mtimes[target] = promoted.modified;
               }
@@ -725,6 +730,10 @@ class TranslationCacheStore {
         }
       }
 
+      tempBytes = await reconcileTemps();
+      scannedSizes.addAll(changes);
+      scannedSizes.removeWhere((_, size) => size == 0);
+
       _sizes
         ..clear()
         ..addAll(scannedSizes);
@@ -759,6 +768,8 @@ class TranslationCacheStore {
         if (rel == cacheIndexFileName ||
             rel == 'jobs' ||
             rel.startsWith('jobs/') ||
+            rel == 'book_usage' ||
+            rel.startsWith('book_usage/') ||
             rel.startsWith('..')) {
           continue;
         }

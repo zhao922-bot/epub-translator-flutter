@@ -184,8 +184,8 @@ Future<CacheIsolateScanResult> _scanDirectoryOnWorker({
     );
   }
 
-  final ({Map<String, CacheIndexEntry> entries, bool hadFile}) loaded =
-      await _loadCacheIndexOnWorker(rootPath);
+  final ({Map<String, CacheIndexEntry> entries, bool hadFile, bool corrupt})
+  loaded = await _loadCacheIndexOnWorker(rootPath);
   final List<ScannedCacheEntry> scannedEntries = <ScannedCacheEntry>[];
   final Map<String, ScannedTempEntry> liveTemps = <String, ScannedTempEntry>{};
   final Map<String, CacheIndexEntry> nextIndex = <String, CacheIndexEntry>{};
@@ -193,7 +193,7 @@ Future<CacheIsolateScanResult> _scanDirectoryOnWorker({
   int indexReusedCount = 0;
   int hashedCount = 0;
   int sweptTempCount = 0;
-  bool indexDirty = false;
+  bool indexDirty = loaded.corrupt;
 
   try {
     await for (final FileSystemEntity entity in root.list(
@@ -230,6 +230,21 @@ Future<CacheIsolateScanResult> _scanDirectoryOnWorker({
         continue;
       }
 
+      if (relativePath == 'jobs' ||
+          relativePath.startsWith('jobs/') ||
+          relativePath == 'book_usage' ||
+          relativePath.startsWith('book_usage/')) {
+        if (baseName.contains('.tmp.') && modifiedUs < staleCutoffUs) {
+          try {
+            await entity.delete();
+            sweptTempCount++;
+          } catch (_) {
+            // Best effort; ignore locked temps.
+          }
+        }
+        continue;
+      }
+
       if (baseName.contains('.tmp.')) {
         if (modifiedUs < staleCutoffUs) {
           try {
@@ -245,10 +260,6 @@ Future<CacheIsolateScanResult> _scanDirectoryOnWorker({
           size: stat.size,
           modifiedUs: modifiedUs,
         );
-        continue;
-      }
-
-      if (relativePath == 'jobs' || relativePath.startsWith('jobs/')) {
         continue;
       }
 
@@ -366,23 +377,23 @@ Future<({String digestHex, int size, int modifiedUs})?> _hashFileWithStability(
   }
 }
 
-Future<({Map<String, CacheIndexEntry> entries, bool hadFile})>
+Future<({Map<String, CacheIndexEntry> entries, bool hadFile, bool corrupt})>
 _loadCacheIndexOnWorker(String rootPath) async {
   final File file = File(path.join(rootPath, cacheIndexFileName));
   try {
     if (!await file.exists()) {
-      return (entries: <String, CacheIndexEntry>{}, hadFile: false);
+      return (entries: <String, CacheIndexEntry>{}, hadFile: false, corrupt: false);
     }
     final Object? decoded = jsonDecode(await file.readAsString());
     if (decoded is! Map<Object?, Object?>) {
-      return (entries: <String, CacheIndexEntry>{}, hadFile: true);
+      return (entries: <String, CacheIndexEntry>{}, hadFile: true, corrupt: true);
     }
     if (decoded['v'] != _cacheIndexVersion) {
-      return (entries: <String, CacheIndexEntry>{}, hadFile: true);
+      return (entries: <String, CacheIndexEntry>{}, hadFile: true, corrupt: true);
     }
     final Object? rawEntries = decoded['entries'];
     if (rawEntries is! Map<Object?, Object?>) {
-      return (entries: <String, CacheIndexEntry>{}, hadFile: true);
+      return (entries: <String, CacheIndexEntry>{}, hadFile: true, corrupt: true);
     }
     final Map<String, CacheIndexEntry> parsed = <String, CacheIndexEntry>{};
     for (final MapEntry<Object?, Object?> entry in rawEntries.entries) {
@@ -392,9 +403,13 @@ _loadCacheIndexOnWorker(String rootPath) async {
         parsed[entry.key! as String] = value;
       }
     }
-    return (entries: parsed, hadFile: true);
+    return (entries: parsed, hadFile: true, corrupt: false);
   } catch (_) {
-    return (entries: <String, CacheIndexEntry>{}, hadFile: false);
+    bool exists = false;
+    try {
+      exists = await file.exists();
+    } catch (_) {}
+    return (entries: <String, CacheIndexEntry>{}, hadFile: exists, corrupt: exists);
   }
 }
 

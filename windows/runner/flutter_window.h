@@ -36,11 +36,16 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       window_drop_channel_;
   std::unique_ptr<WindowsPlatformBridge> windows_platform_bridge_;
-  WindowDropTarget* drop_target_ = nullptr;
+  WindowDropTarget* parent_drop_target_ = nullptr;
+  WindowDropTarget* child_drop_target_ = nullptr;
+  HWND drop_parent_hwnd_ = nullptr;
   HWND drop_child_hwnd_ = nullptr;
   bool ole_drop_registered_ = false;
   bool ole_child_drop_registered_ = false;
+  bool parent_drag_active_ = false;
+  bool child_drag_active_ = false;
 
+  void UpdateDragState(bool is_child, bool entered, UINT file_count);
   void SendDroppedFilePath(const std::wstring& file_path, UINT file_count);
   void SendDragState(bool entered, UINT file_count);
 };

@@ -2,14 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../shared/localization/app_strings.dart';
+import '../../../translation/application/translation_dashboard_controller.dart';
 import '../../../translation/domain/models/translation_config.dart';
 import '../../application/settings_controller.dart';
 import 'settings_copy.dart';
 
 class SettingsReasoningControls extends ConsumerWidget {
-  const SettingsReasoningControls({super.key, required this.enabled});
+  const SettingsReasoningControls({
+    super.key,
+    required this.enabled,
+    this.commitPendingApiFields,
+  });
 
   final bool enabled;
+  final Future<bool> Function()? commitPendingApiFields;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -50,16 +56,37 @@ class SettingsReasoningControls extends ConsumerWidget {
             config.apiBaseUrl.trim().isNotEmpty &&
             config.model.trim().isNotEmpty
         ? () async {
+            FocusManager.instance.primaryFocus?.unfocus();
+            await commitPendingApiFields?.call();
+            await controller.flushSliderChanges();
+            if (!context.mounted) return;
+            final freshConfig = ref.read(settingsProvider);
+            if (ref.read(translationDashboardProvider).isRunActive ||
+                freshConfig.apiBaseUrl.trim().isEmpty ||
+                freshConfig.model.trim().isEmpty) {
+              return;
+            }
+            final freshCustom = freshConfig.customReasoning;
+            final freshMatching =
+                freshConfig.apiProviderSelection ==
+                    ApiProviderSelection.custom &&
+                freshCustom?.matches(
+                      freshConfig.apiBaseUrl,
+                      freshConfig.model,
+                    ) ==
+                    true;
             final parameters = await showDialog<CustomReasoningParameters>(
               context: context,
               builder: (_) => _CustomReasoningDialog(
-                strings: strings,
-                baseUrl: config.apiBaseUrl,
-                model: config.model,
-                existing: matchingCustom ? customReasoning : null,
+                strings: ref.read(appStringsProvider),
+                baseUrl: freshConfig.apiBaseUrl,
+                model: freshConfig.model,
+                existing: freshMatching ? freshCustom : null,
               ),
             );
-            if (context.mounted && parameters != null) {
+            if (context.mounted &&
+                parameters != null &&
+                !ref.read(translationDashboardProvider).isRunActive) {
               await controller.setCustomReasoning(parameters);
             }
           }

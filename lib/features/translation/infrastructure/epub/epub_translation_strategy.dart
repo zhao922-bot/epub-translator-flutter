@@ -2218,7 +2218,7 @@ class _EpubTranslationStrategy {
   static String _boundedSlotNeighbor(String text) =>
       text.length <= _slotContextLimit
       ? text
-      : text.substring(0, _slotContextLimit);
+      : unicodeSafePrefix(text, _slotContextLimit);
 
   static String _blockContextSummary(
     ExtractedBlock block, {
@@ -2275,7 +2275,7 @@ class _EpubTranslationStrategy {
       end = text.length;
       start = end - limit;
     }
-    return text.substring(start, end);
+    return unicodeSafeSlice(text, start, end);
   }
 
   /// Index in [text] where the [slotIndex]-th slot's own normalized text

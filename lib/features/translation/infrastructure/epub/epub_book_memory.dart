@@ -76,35 +76,21 @@ class _EpubBookMemory {
     bool includeStyleProfile = true,
     bool useCache = true,
   }) async {
-    final List<Map<String, String>> sourceChapters =
-        _initialMemorySourceChapters(chapters);
-    if (sourceChapters.isEmpty) {
+    final spec = _initialBookMemoryRequestSpec(
+      config: config,
+      chapters: chapters,
+      includeStyleProfile: includeStyleProfile,
+    );
+    if (spec == null) {
       return _BookMemory.empty;
     }
-
-    final Map<String, dynamic> payload = <String, dynamic>{
-      'kind': 'initialBookMemory',
-      'targetLanguage': config.targetLanguage,
-      'styleProfileEnabled': config.styleProfileEnabled,
-      'chapters': sourceChapters,
-      ...BookSourceIndex.promptHints(owner._run.sourceHints),
-    };
-    final includeProfile = config.styleProfileEnabled && includeStyleProfile;
-    final String styleProfilePrompt = includeProfile
-        ? ' Also return styleProfile as an object with keys: primaryGenre, secondaryGenres, tone, sentenceStyle, translationConstraints, avoid, confidence. primaryGenre should be a practical book type such as business nonfiction, science fiction, romance, historical fiction, literary fiction, mystery, fantasy, memoir, or self-help. secondaryGenres is a short string array. tone and sentenceStyle are short phrases. translationConstraints and avoid are short actionable string arrays for translators. confidence must be one of: high, medium, low. If evidence is weak, set confidence to low and keep constraints conservative. Prefer executable style rules over marketing labels. Never instruct translators to keep whole English quotations, dialogue, or epigraphs untranslated when the target language is not English; only proper names, work titles, URLs, and short technical terms may remain in the source language.'
-        : ' Do not invent a styleProfile.';
     final Map<String, dynamic> jsonPayload = await requestJson(
       dio: dio,
       config: config,
-      payload: payload,
-      systemPrompt:
-          'Create a compact translation memory for an EPUB before chapter translation begins. Return strict JSON only with keys: bookSummary, styleGuide, glossary, recentChapters${includeProfile ? ', styleProfile' : ''}. Keep bookSummary under 80 words. styleGuide is at most 4 short rules. glossary is an array of at most 32 objects with source and target. Include repeated single-word surnames and brands from recurringNames as separate aliases, even when their longer names also appear. Keep each alias translation consistent with the full name. Prioritize recurringTerms (brands, places, character names and aliases) and choose one canonical target for each repeated entity. Each source must be an actual contiguous name, not slash-separated alternatives. Use relationshipEvidence to record family age/order in styleGuide; do not infer older/younger relatives from an unqualified English word. An unqualified cousin has no established side or age order: choose one neutral target and never alternate between 堂/表 or 兄/弟/姐/妹 without explicit evidence. Do not invent medical diagnoses or choose a plant/object meaning unsupported by context. Preserve currency units, numbers, negation and emotional contrasts. recentChapters should be empty for the initial memory. Write target terms and notes for ${config.targetLanguage}.$styleProfilePrompt',
+      payload: spec.payload,
+      systemPrompt: spec.systemPrompt,
       cancelToken: cancelToken,
-      cacheScope: [
-        for (final c in chapters)
-          if (c.includeInTranslation)
-            '${c.path}:${c.sourceIdentity?.sha256 ?? ''}',
-      ],
+      cacheScope: spec.cacheScope,
       useCache: useCache,
     );
     var memory = _canonicalizeNames(_BookMemory.fromJson(jsonPayload));
@@ -135,6 +121,75 @@ class _EpubBookMemory {
       return memory.copyWith(clearStyleProfile: true);
     }
     return memory;
+  }
+
+  /// Reads an already-cached initial book memory artifact without making any
+  /// network/API request so token-saving block restoration can reuse the exact
+  /// initial context digest when a job checkpoint is missing.
+  Future<_BookMemory?> readCachedInitialBookMemory({
+    required TranslationConfig config,
+    required List<InspectedChapter> chapters,
+    bool includeStyleProfile = true,
+  }) async {
+    final spec = _initialBookMemoryRequestSpec(
+      config: config,
+      chapters: chapters,
+      includeStyleProfile: includeStyleProfile,
+    );
+    if (spec == null) return null;
+    final key = TranslationArtifactCache.key(config, 'memory-json-v2', [
+      spec.cacheScope,
+      spec.systemPrompt,
+      spec.payload,
+    ]);
+    final cached = await owner._artifactCache.read(key);
+    if (cached == null) return null;
+    final memory = _canonicalizeNames(_BookMemory.fromJson(cached));
+    if (!config.styleProfileEnabled) {
+      return memory.copyWith(clearStyleProfile: true);
+    }
+    return memory;
+  }
+
+  ({
+    Map<String, dynamic> payload,
+    String systemPrompt,
+    List<String> cacheScope,
+  })?
+  _initialBookMemoryRequestSpec({
+    required TranslationConfig config,
+    required List<InspectedChapter> chapters,
+    required bool includeStyleProfile,
+  }) {
+    final List<Map<String, String>> sourceChapters =
+        _initialMemorySourceChapters(chapters);
+    if (sourceChapters.isEmpty) {
+      return null;
+    }
+
+    final Map<String, dynamic> payload = <String, dynamic>{
+      'kind': 'initialBookMemory',
+      'targetLanguage': config.targetLanguage,
+      'styleProfileEnabled': config.styleProfileEnabled,
+      'chapters': sourceChapters,
+      ...BookSourceIndex.promptHints(owner._run.sourceHints),
+    };
+    final includeProfile = config.styleProfileEnabled && includeStyleProfile;
+    final String styleProfilePrompt = includeProfile
+        ? ' Also return styleProfile as an object with keys: primaryGenre, secondaryGenres, tone, sentenceStyle, translationConstraints, avoid, confidence. primaryGenre should be a practical book type such as business nonfiction, science fiction, romance, historical fiction, literary fiction, mystery, fantasy, memoir, or self-help. secondaryGenres is a short string array. tone and sentenceStyle are short phrases. translationConstraints and avoid are short actionable string arrays for translators. confidence must be one of: high, medium, low. If evidence is weak, set confidence to low and keep constraints conservative. Prefer executable style rules over marketing labels. Never instruct translators to keep whole English quotations, dialogue, or epigraphs untranslated when the target language is not English; only proper names, work titles, URLs, and short technical terms may remain in the source language.'
+        : ' Do not invent a styleProfile.';
+    final systemPrompt =
+        'Create a compact translation memory for an EPUB before chapter translation begins. Return strict JSON only with keys: bookSummary, styleGuide, glossary, recentChapters${includeProfile ? ', styleProfile' : ''}. Keep bookSummary under 80 words. styleGuide is at most 4 short rules. glossary is an array of at most 32 objects with source and target. Include repeated single-word surnames and brands from recurringNames as separate aliases, even when their longer names also appear. Keep each alias translation consistent with the full name. Prioritize recurringTerms (brands, places, character names and aliases) and choose one canonical target for each repeated entity. Each source must be an actual contiguous name, not slash-separated alternatives. Use relationshipEvidence to record family age/order in styleGuide; do not infer older/younger relatives from an unqualified English word. An unqualified cousin has no established side or age order: choose one neutral target and never alternate between 堂/表 or 兄/弟/姐/妹 without explicit evidence. Do not invent medical diagnoses or choose a plant/object meaning unsupported by context. Preserve currency units, numbers, negation and emotional contrasts. recentChapters should be empty for the initial memory. Write target terms and notes for ${config.targetLanguage}.$styleProfilePrompt';
+    final cacheScope = <String>[
+      for (final c in chapters)
+        if (c.includeInTranslation)
+          '${c.path}:${c.sourceIdentity?.sha256 ?? ''}',
+    ];
+    return (
+      payload: payload,
+      systemPrompt: systemPrompt,
+      cacheScope: cacheScope,
+    );
   }
 
   Future<_BookMemory> updateBookMemoryAfterChapter({
@@ -917,7 +972,7 @@ class _EpubBookMemory {
         // Read one extra normalized character to preserve the old <= limit
         // boundary (an exactly-full sample must not acquire an ellipsis).
         if (buffer.length > limit) {
-          return '${buffer.toString().substring(0, limit - 3)}...';
+          return '${unicodeSafePrefix(buffer.toString(), limit - 3)}...';
         }
       }
       pendingSpace = buffer.isNotEmpty;
@@ -1409,15 +1464,13 @@ class _BookMemory {
       'lru-with-bounded-source-entities-v2';
 
   _BookMemory withLockedGlossary(String mappings) {
+    final parsed = parseLockedGlossary(mappings);
     final locked = <Map<String, String>>[];
-    for (final line in mappings.split('\n')) {
-      final match = RegExp(
-        r'^\s*(.+?)\s*(?:=>|=|→|：|:)\s*(.+?)\s*$',
-      ).firstMatch(line);
-      if (match != null) {
+    for (final entry in parsed.entries) {
+      for (final variant in expandLockedGlossaryVariants(entry.source)) {
         locked.add({
-          'source': match[1]!,
-          'target': match[2]!,
+          'source': variant,
+          'target': entry.target,
           'locked': 'true',
         });
       }

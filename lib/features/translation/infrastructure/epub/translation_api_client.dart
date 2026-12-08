@@ -575,6 +575,7 @@ class TranslationApiClient {
       reasoningModel:
           !budgetedBody && dio.options.extra['reasoningModel'] == true,
     );
+    _clampCustomReasoningBudget(request, request[outputLimitField] as int);
     // A length-truncated answer cannot be cached as complete. Retry at most
     // once with a genuinely larger budget, never repeat an identical paid call.
     var kind = 'translation';
@@ -610,7 +611,10 @@ class TranslationApiClient {
         streaming: streamingActive,
         cancelToken: cancelToken,
         onStreamDelta: onStreamDelta,
-        onStreamUnsupported: () => streamingActive = false,
+        onStreamUnsupported: () {
+          streamingActive = false;
+          dio.options.extra['useStreamingApi'] = false;
+        },
       );
       final body = response.data;
       final choices = body is Map ? body['choices'] : null;
@@ -651,6 +655,44 @@ class TranslationApiClient {
         cap,
         max(budget * 2, reasoningOnly ? 4096 : 0),
       );
+      _clampCustomReasoningBudget(request, request[outputLimitField] as int);
+    }
+  }
+
+  static void _clampCustomReasoningBudget(
+    Map<String, dynamic> request,
+    int outputLimit,
+  ) {
+    final Object? rawBudget = request['thinking_budget'];
+    if (rawBudget is int && rawBudget >= outputLimit) {
+      if (outputLimit > 1) {
+        request['thinking_budget'] = outputLimit - 1;
+      } else {
+        request.remove('thinking_budget');
+      }
+    }
+    final Object? rawReasoning = request['reasoning'];
+    if (rawReasoning is Map) {
+      final Object? nested = rawReasoning['max_tokens'];
+      if (nested is int && nested >= outputLimit) {
+        if (outputLimit > 1) {
+          request['reasoning'] = <String, dynamic>{
+            for (final MapEntry<Object?, Object?> entry in rawReasoning.entries)
+              '${entry.key}': entry.value,
+            'max_tokens': outputLimit - 1,
+          };
+        } else {
+          final Map<String, dynamic> updated = <String, dynamic>{
+            for (final MapEntry<Object?, Object?> entry in rawReasoning.entries)
+              '${entry.key}': entry.value,
+          }..remove('max_tokens');
+          if (updated.isEmpty) {
+            request.remove('reasoning');
+          } else {
+            request['reasoning'] = updated;
+          }
+        }
+      }
     }
   }
 

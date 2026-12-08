@@ -41,6 +41,7 @@ class TranslationBookBudget {
   bool _storageFailed = false;
   Future<void> _writes = Future.value();
   Completer<void> _settled = Completer<void>();
+  Future<void>? _closeFuture;
 
   static Future<TranslationBookBudget> open({
     required Future<File> file,
@@ -52,14 +53,18 @@ class TranslationBookBudget {
     try {
       final ledger = await file;
       await ledger.parent.create(recursive: true);
-      final lockPath = '${ledger.absolute.path}.lock';
+      final lockPath = paths.normalize('${ledger.absolute.path}.lock');
       final key = Platform.isWindows ? lockPath.toLowerCase() : lockPath;
       final wait = Stopwatch()..start();
       while (lock == null) {
         throwIfCancelled();
         if (_openFiles.add(key)) {
           lockKey = key;
-          lock = _tryAcquireLock(lockPath);
+          lock = _tryAcquireLock(
+            lockPath,
+            allowAccessDeniedRetry:
+                wait.elapsed < const Duration(milliseconds: 1200),
+          );
           if (lock == null) {
             _openFiles.remove(key);
             lockKey = null;
@@ -195,17 +200,29 @@ class TranslationBookBudget {
     }
   }
 
-  Future<void> close() async {
+  Future<void> close() => _closeFuture ??= _closeInternal();
+
+  Future<void> _closeInternal() async {
     await _writes;
     try {
       _lock?.call();
     } finally {
-      _openFiles.remove(_lockKey);
+      if (_lockKey != null) {
+        _openFiles.remove(_lockKey);
+      }
     }
   }
 
-  static void Function()? _tryAcquireLock(String path) {
-    if (Platform.isWindows) return _tryAcquireWindowsLock(path);
+  static void Function()? _tryAcquireLock(
+    String path, {
+    required bool allowAccessDeniedRetry,
+  }) {
+    if (Platform.isWindows) {
+      return _tryAcquireWindowsLock(
+        path,
+        allowAccessDeniedRetry: allowAccessDeniedRetry,
+      );
+    }
     final lock = File(path).openSync(mode: FileMode.append);
     try {
       lock.lockSync(FileLock.exclusive);
@@ -216,13 +233,16 @@ class TranslationBookBudget {
     }
   }
 
-  static void Function()? _tryAcquireWindowsLock(String path) => using((arena) {
+  static void Function()? _tryAcquireWindowsLock(
+    String path, {
+    required bool allowAccessDeniedRetry,
+  }) => using((arena) {
     // Open with no sharing, so another process cannot acquire this name
     // until the handle closes. The kernel then removes the temporary file,
     // including when the process exits without running Dart cleanup.
     final result = win32.CreateFile(
       win32.PCWSTR(_extendedWindowsPath(path).toNativeUtf16(allocator: arena)),
-      win32.GENERIC_WRITE,
+      win32.GENERIC_WRITE | win32.DELETE,
       win32.FILE_SHARE_NONE,
       null,
       win32.OPEN_ALWAYS,
@@ -230,14 +250,16 @@ class TranslationBookBudget {
       null,
     );
     if (result.value == win32.INVALID_HANDLE_VALUE) {
-      if (result.error == win32.ERROR_SHARING_VIOLATION ||
-          result.error == win32.ERROR_DELETE_PENDING) {
+      final int err = result.error;
+      if (err == win32.ERROR_SHARING_VIOLATION ||
+          err == win32.ERROR_DELETE_PENDING ||
+          (allowAccessDeniedRetry && err == win32.ERROR_ACCESS_DENIED)) {
         return null;
       }
       throw FileSystemException(
         'Could not open translation usage lock',
         path,
-        OSError('', result.error),
+        OSError('', err),
       );
     }
     return () {

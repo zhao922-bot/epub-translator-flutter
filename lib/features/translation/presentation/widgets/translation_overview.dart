@@ -87,7 +87,13 @@ class TranslationOverview extends StatelessWidget {
       title: strings.runOverview,
       icon: Icons.timeline_rounded,
       variant: SectionCardVariant.standard,
-      trailing: canExport
+      trailing: canCancel
+          ? FilledButton.tonalIcon(
+              onPressed: onCancelPressed,
+              icon: const Icon(Icons.stop_circle_outlined, size: 18),
+              label: Text(strings.cancelRun),
+            )
+          : canExport
           ? FilledButton.tonalIcon(
               // H2: null onPressed renders the button disabled while a
               // share is in flight.
@@ -101,12 +107,6 @@ class TranslationOverview extends StatelessWidget {
               label: Text(
                 PlatformUtils.isAndroid ? strings.shareEpub : strings.openEpub,
               ),
-            )
-          : canCancel
-          ? FilledButton.tonalIcon(
-              onPressed: onCancelPressed,
-              icon: const Icon(Icons.stop_circle_outlined, size: 18),
-              label: Text(strings.cancelRun),
             )
           : null,
       child: Column(

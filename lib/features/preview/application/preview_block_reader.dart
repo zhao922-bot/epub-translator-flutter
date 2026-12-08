@@ -34,7 +34,10 @@ class PreviewBlockReader {
       return source;
     }
     final restored = await (_restoredSource ??= _restoreSource());
-    return restored?.blocks[index].sourceText ?? '';
+    if (restored == null || index < 0 || index >= restored.blocks.length) {
+      return '';
+    }
+    return restored.blocks[index].sourceText;
   }
 
   Future<InspectedChapter?> _restoreSource() async {
@@ -43,7 +46,8 @@ class PreviewBlockReader {
         chapter: chapter.copyWith(includeInTranslation: true),
         isCancelled: _isCancelled,
       );
-    } on Exception {
+    } catch (_) {
+      _restoredSource = null;
       // The input archive may have been moved or changed after translation.
       // Keep the translated block available independently of its source.
       return null;

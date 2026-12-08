@@ -14,7 +14,9 @@ import 'settings_sections.dart';
 import 'settings_slider.dart';
 
 class SettingsTranslationSection extends ConsumerWidget {
-  const SettingsTranslationSection({super.key});
+  const SettingsTranslationSection({super.key, this.commitPendingApiFields});
+
+  final Future<bool> Function()? commitPendingApiFields;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -96,7 +98,12 @@ class SettingsTranslationSection extends ConsumerWidget {
           ExpansionTile(
             tilePadding: EdgeInsets.zero,
             title: Text(strings.advancedTuning),
-            children: [_AdvancedTuning(isRunActive: isRunActive)],
+            children: [
+              _AdvancedTuning(
+                isRunActive: isRunActive,
+                commitPendingApiFields: commitPendingApiFields,
+              ),
+            ],
           ),
           const SizedBox(height: 4),
           Text(
@@ -139,9 +146,13 @@ class _TuningPresetSelector extends ConsumerWidget {
 }
 
 class _AdvancedTuning extends ConsumerWidget {
-  const _AdvancedTuning({required this.isRunActive});
+  const _AdvancedTuning({
+    required this.isRunActive,
+    this.commitPendingApiFields,
+  });
 
   final bool isRunActive;
+  final Future<bool> Function()? commitPendingApiFields;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -162,7 +173,10 @@ class _AdvancedTuning extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SettingsReasoningControls(enabled: !isRunActive),
+        SettingsReasoningControls(
+          enabled: !isRunActive,
+          commitPendingApiFields: commitPendingApiFields,
+        ),
         SettingsSlider(
           inputKey: const ValueKey('settings-maxOutputTokens'),
           select: (c) => c.maxOutputTokens.toDouble(),

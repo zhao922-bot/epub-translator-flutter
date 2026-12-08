@@ -168,6 +168,13 @@ class _TranslationInputsState extends State<TranslationInputs> {
     }
   }
 
+  void _unfocusAndRun(VoidCallback? callback) {
+    _inputPathFocusNode.unfocus();
+    _outputDirectoryFocusNode.unfocus();
+    FocusScope.of(context).unfocus();
+    callback?.call();
+  }
+
   @override
   void dispose() {
     // Capture drafts before releasing the fields. Provider updates must run
@@ -224,7 +231,9 @@ class _TranslationInputsState extends State<TranslationInputs> {
           child: InkWell(
             key: const ValueKey<String>('translation-import-zone'),
             borderRadius: importRadius,
-            onTap: widget.enabled ? widget.onPickInputPressed : null,
+            onTap: widget.enabled && widget.onPickInputPressed != null
+                ? () => _unfocusAndRun(widget.onPickInputPressed)
+                : null,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
               child: Column(
@@ -273,8 +282,9 @@ class _TranslationInputsState extends State<TranslationInputs> {
                   ),
                   const SizedBox(height: 16),
                   OutlinedButton.icon(
-                    onPressed: widget.enabled
-                        ? widget.onPickInputPressed
+                    onPressed:
+                        widget.enabled && widget.onPickInputPressed != null
+                        ? () => _unfocusAndRun(widget.onPickInputPressed)
                         : null,
                     icon: const Icon(Icons.folder_open_outlined, size: 17),
                     label: Text(widget.strings.browse),
@@ -354,7 +364,9 @@ class _TranslationInputsState extends State<TranslationInputs> {
         if (PlatformUtils.supportsDirectoryPicker)
           IconButton(
             tooltip: widget.strings.chooseOutputDirectory,
-            onPressed: widget.enabled ? widget.onPickOutputPressed : null,
+            onPressed: widget.enabled && widget.onPickOutputPressed != null
+                ? () => _unfocusAndRun(widget.onPickOutputPressed)
+                : null,
             icon: const Icon(Icons.edit_outlined, size: 18),
           ),
       ],

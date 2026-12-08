@@ -376,6 +376,9 @@ class _DashboardStyleProfile extends ConsumerWidget {
           styleProfile: s.styleProfile,
           styleProfileConfirmed: s.styleProfileConfirmed,
           isGeneratingStyleProfile: s.isGeneratingStyleProfile,
+          isJobActive:
+              s.job?.status == TranslationJobStatus.queued ||
+              s.job?.status == TranslationJobStatus.running,
           isRunActive: s.isRunActive,
         ),
       ),
@@ -404,7 +407,7 @@ class _DashboardStyleProfile extends ConsumerWidget {
           profile: profile.styleProfile,
           confirmed: profile.styleProfileConfirmed,
           enabled: true,
-          editable: !profile.isRunActive,
+          editable: !profile.isJobActive,
           isGenerating: profile.isGeneratingStyleProfile,
           canGenerate: hasInspected && !profile.isRunActive,
           onGenerate: controller.generateStyleProfile,

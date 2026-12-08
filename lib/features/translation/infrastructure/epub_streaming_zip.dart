@@ -249,14 +249,14 @@ int findValidatedEocdEnd(RandomAccessBytesReader reader) {
 _resolveCentralDirectoryRange(RandomAccessBytesReader reader, int end) {
   final Uint8List eocd = reader.readRange(end, end + 22);
   if (eocd.length < 22) _invalidZipDirectory();
-  if (_readU16(eocd, 4) != 0 || _readU16(eocd, 6) != 0) {
-    _invalidZipDirectory();
-  }
+  final int eocdDisk = _readU16(eocd, 4);
+  final int eocdCentralDisk = _readU16(eocd, 6);
   int declaredOnDisk = _readU16(eocd, 8);
   int declaredTotal = _readU16(eocd, 10);
   int centralSize = _readU32(eocd, 12);
   int centralOffset = _readU32(eocd, 16);
   int directoryEnd = end;
+  bool hasZip64 = false;
 
   if (end >= 20) {
     final Uint8List locator = reader.readRange(end - 20, end);
@@ -273,12 +273,21 @@ _resolveCentralDirectoryRange(RandomAccessBytesReader reader, int end) {
       if (_readU32(zip64, 16) != 0 || _readU32(zip64, 20) != 0) {
         _invalidZipDirectory();
       }
+      hasZip64 = true;
       declaredOnDisk = _readU64(zip64, 24);
       declaredTotal = _readU64(zip64, 32);
       centralSize = _readU64(zip64, 40);
       centralOffset = _readU64(zip64, 48);
       directoryEnd = zip64Offset;
     }
+  }
+
+  final bool validEocdDisk = hasZip64
+      ? (eocdDisk == 0 || eocdDisk == 0xFFFF) &&
+          (eocdCentralDisk == 0 || eocdCentralDisk == 0xFFFF)
+      : eocdDisk == 0 && eocdCentralDisk == 0;
+  if (!validEocdDisk) {
+    _invalidZipDirectory();
   }
 
   if (centralOffset < 0 ||
@@ -465,7 +474,7 @@ DecodedEpubArchive finalizeDecodedArchiveWithLimits({
       final ArchiveFile entry = name.endsWith('/') || name.endsWith('\\')
           ? ArchiveFile.directory(name)
           : ArchiveFile.file(name, header.uncompressedSize, file);
-      entry.mode = header.externalFileAttributes;
+      entry.mode = header.externalFileAttributes >> 16;
       entry.lastModTime =
           (header.lastModifiedFileDate << 16) | header.lastModifiedFileTime;
       entry.crc32 = file.crc32;

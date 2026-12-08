@@ -60,29 +60,50 @@ bool FlutterWindow::OnCreate() {
           &flutter::StandardMethodCodec::GetInstance());
   windows_platform_bridge_ = std::make_unique<WindowsPlatformBridge>(
       GetHandle(), flutter_controller_->engine()->messenger());
+  HWND parent_hwnd = GetHandle();
   HWND child_hwnd = flutter_controller_->view()->GetNativeWindow();
   SetChildContent(child_hwnd);
 
-  drop_target_ = new WindowDropTarget(
-      [this](const std::wstring& first_path, UINT file_count) {
-        SendDroppedFilePath(first_path, file_count);
-      },
-      [this](bool entered, UINT file_count) {
-        SendDragState(entered, file_count);
-      });
-  if (SUCCEEDED(::RegisterDragDrop(GetHandle(), drop_target_))) {
+  auto make_drop_target = [this](bool is_child) {
+    return new WindowDropTarget(
+        [this](const std::wstring& first_path, UINT file_count) {
+          if (parent_drag_active_ || child_drag_active_) {
+            parent_drag_active_ = false;
+            child_drag_active_ = false;
+            SendDragState(false, 0);
+          }
+          SendDroppedFilePath(first_path, file_count);
+        },
+        [this, is_child](bool entered, UINT file_count) {
+          UpdateDragState(is_child, entered, file_count);
+        });
+  };
+
+  parent_drop_target_ = make_drop_target(false);
+  if (parent_hwnd != nullptr &&
+      SUCCEEDED(::RegisterDragDrop(parent_hwnd, parent_drop_target_))) {
+    drop_parent_hwnd_ = parent_hwnd;
     ole_drop_registered_ = true;
+  } else {
+    parent_drop_target_->Release();
+    parent_drop_target_ = nullptr;
   }
-  if (child_hwnd != nullptr &&
-      SUCCEEDED(::RegisterDragDrop(child_hwnd, drop_target_))) {
-    drop_child_hwnd_ = child_hwnd;
-    ole_child_drop_registered_ = true;
+
+  if (child_hwnd != nullptr && child_hwnd != parent_hwnd) {
+    child_drop_target_ = make_drop_target(true);
+    if (SUCCEEDED(::RegisterDragDrop(child_hwnd, child_drop_target_))) {
+      drop_child_hwnd_ = child_hwnd;
+      ole_child_drop_registered_ = true;
+    } else {
+      child_drop_target_->Release();
+      child_drop_target_ = nullptr;
+    }
   }
-  if (!ole_drop_registered_ && !ole_child_drop_registered_) {
+
+  if (!ole_drop_registered_ && !ole_child_drop_registered_ &&
+      parent_hwnd != nullptr) {
     // Fallback to WM_DROPFILES if OLE drop registration fails.
-    drop_target_->Release();
-    drop_target_ = nullptr;
-    ::DragAcceptFiles(GetHandle(), TRUE);
+    ::DragAcceptFiles(parent_hwnd, TRUE);
   }
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -98,20 +119,27 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  parent_drag_active_ = false;
+  child_drag_active_ = false;
   if (ole_child_drop_registered_ && drop_child_hwnd_ != nullptr) {
     ::RevokeDragDrop(drop_child_hwnd_);
     ole_child_drop_registered_ = false;
     drop_child_hwnd_ = nullptr;
   }
-  if (ole_drop_registered_ && GetHandle()) {
-    ::RevokeDragDrop(GetHandle());
+  if (ole_drop_registered_ && drop_parent_hwnd_ != nullptr) {
+    ::RevokeDragDrop(drop_parent_hwnd_);
     ole_drop_registered_ = false;
+    drop_parent_hwnd_ = nullptr;
   } else if (GetHandle()) {
     DragAcceptFiles(GetHandle(), FALSE);
   }
-  if (drop_target_ != nullptr) {
-    drop_target_->Release();
-    drop_target_ = nullptr;
+  if (child_drop_target_ != nullptr) {
+    child_drop_target_->Release();
+    child_drop_target_ = nullptr;
+  }
+  if (parent_drop_target_ != nullptr) {
+    parent_drop_target_->Release();
+    parent_drop_target_ = nullptr;
   }
   windows_platform_bridge_ = nullptr;
   window_drop_channel_ = nullptr;
@@ -181,6 +209,21 @@ void FlutterWindow::SendDroppedFilePath(const std::wstring& file_path,
       flutter::EncodableValue(static_cast<int32_t>(file_count));
   window_drop_channel_->InvokeMethod(
       "fileDropped", std::make_unique<flutter::EncodableValue>(args));
+}
+
+void FlutterWindow::UpdateDragState(bool is_child,
+                                    bool entered,
+                                    UINT file_count) {
+  const bool was_active = parent_drag_active_ || child_drag_active_;
+  if (is_child) {
+    child_drag_active_ = entered;
+  } else {
+    parent_drag_active_ = entered;
+  }
+  const bool is_active = parent_drag_active_ || child_drag_active_;
+  if (is_active != was_active) {
+    SendDragState(is_active, file_count);
+  }
 }
 
 void FlutterWindow::SendDragState(bool entered, UINT file_count) {

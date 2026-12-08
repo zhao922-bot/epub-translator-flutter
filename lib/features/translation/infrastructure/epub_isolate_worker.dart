@@ -125,7 +125,8 @@ Future<void> _cancellableAsyncWorkEntry<T>(
     final T result = await work.operation((int done, int total) {
       work.messages.send(<Object>['progress', done, total]);
     }, () => cancelled);
-    work.messages.send(<Object?>['result', result]);
+    control.close();
+    Isolate.exit(work.messages, <Object?>['result', result]);
   } catch (error, stack) {
     work.messages.send(<Object>['error', error, stack]);
   } finally {
@@ -451,7 +452,12 @@ class EpubIsolateWorker {
           if (files.containsKey(name)) return;
           final file = archive.find(name);
           if (file == null || !file.isFile) return;
-          final content = _fileBytes(file, inputPath: inputPath);
+          final int remainingBudget = totalLimit - totalInflatedBytes;
+          final content = _fileBytes(
+            file,
+            inputPath: inputPath,
+            limitBytesOverride: remainingBudget < 0 ? 0 : remainingBudget,
+          );
           totalInflatedBytes += content.length;
           if (totalInflatedBytes > totalLimit) {
             throw EpubDecompressionLimitException(
@@ -461,7 +467,12 @@ class EpubIsolateWorker {
               limitBytes: totalLimit,
             );
           }
-          files[name] = Uint8List.fromList(content);
+          files[name] =
+              content is Uint8List &&
+                  content.offsetInBytes == 0 &&
+                  content.buffer.lengthInBytes == content.length
+              ? content
+              : Uint8List.fromList(content);
         }
 
         read('META-INF/container.xml');
@@ -1361,9 +1372,19 @@ class EpubIsolateWorker {
         if (!file.isFile) {
           continue;
         }
-        final Uint8List inflated = Uint8List.fromList(
-          _fileBytes(file, inputPath: inputPath),
+        final int remainingBudget =
+            _kMaxEpubUncompressedBytes - totalInflatedBytes;
+        final List<int> content = _fileBytes(
+          file,
+          inputPath: inputPath,
+          limitBytesOverride: remainingBudget < 0 ? 0 : remainingBudget,
         );
+        final Uint8List inflated =
+            content is Uint8List &&
+                content.offsetInBytes == 0 &&
+                content.buffer.lengthInBytes == content.length
+            ? content
+            : Uint8List.fromList(content);
         totalInflatedBytes += inflated.length;
         if (totalInflatedBytes > _kMaxEpubUncompressedBytes) {
           throw EpubDecompressionLimitException(

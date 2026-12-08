@@ -32,7 +32,8 @@ class AppShell extends ConsumerStatefulWidget {
   ConsumerState<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends ConsumerState<AppShell> {
+class _AppShellState extends ConsumerState<AppShell>
+    with WidgetsBindingObserver {
   static const MethodChannel _windowDropChannel = MethodChannel(
     'epub_translator/window_drop',
   );
@@ -50,6 +51,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // Global handler so drop works on any shell route (Translate/Jobs/Preview/Settings).
     _windowDropChannel.setMethodCallHandler(_handleWindowDrop);
     // The corrupt-settings reset can fire during provider initialization,
@@ -71,22 +73,46 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _windowDropChannel.setMethodCallHandler(null);
     _fileDragging.dispose();
     _shortcutFocus.dispose();
     super.dispose();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _fileDragging.value = false;
+    }
+  }
+
+  bool _isReviewRouteActive() {
+    final String? activePath = GoRouter.maybeOf(
+      context,
+    )?.routerDelegate.currentConfiguration.uri.path;
+    return activePath != null &&
+        (activePath == '/review' || activePath.startsWith('/review/'));
+  }
+
   Future<void> _handleWindowDrop(MethodCall call) async {
     switch (call.method) {
       case 'dragEntered':
-        _fileDragging.value = true;
+        if (!_isReviewRouteActive()) {
+          _fileDragging.value = true;
+        }
         return;
       case 'dragExited':
         _fileDragging.value = false;
         return;
       case 'fileDropped':
         _fileDragging.value = false;
+        if (_isReviewRouteActive()) {
+          return;
+        }
       default:
         return;
     }
@@ -296,9 +322,25 @@ class _AppShellState extends ConsumerState<AppShell> {
       child: shell,
     );
     return switch (theme.platform) {
-      TargetPlatform.windows ||
-      TargetPlatform.linux ||
       TargetPlatform.macOS => CallbackShortcuts(
+        bindings: {
+          for (final (key, destination) in _navigationShortcuts)
+            SingleActivator(key, meta: true, includeRepeats: false): () =>
+                context.go(items[destination].location),
+          const SingleActivator(
+            LogicalKeyboardKey.keyO,
+            meta: true,
+            includeRepeats: false,
+          ): _openEpubFromShortcut,
+        },
+        child: Focus(
+          focusNode: _shortcutFocus,
+          autofocus: true,
+          skipTraversal: true,
+          child: dropRegion,
+        ),
+      ),
+      TargetPlatform.windows || TargetPlatform.linux => CallbackShortcuts(
         bindings: {
           for (final (key, destination) in _navigationShortcuts)
             SingleActivator(key, control: true, includeRepeats: false): () =>

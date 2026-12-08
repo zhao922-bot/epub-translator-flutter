@@ -1562,6 +1562,31 @@ class EpubChapterTranslator {
         }
       }
 
+      if (config.tokenSavingMode && restoredMemory == null) {
+        final _BookMemory? cachedInitial = await _memory
+            .readCachedInitialBookMemory(
+              config: config,
+              chapters: chapters,
+              includeStyleProfile: userStyleProfile == null,
+            );
+        throwIfCancelled();
+        if (cachedInitial != null) {
+          final _BookMemory seeded =
+              (userStyleProfile == null
+                      ? cachedInitial
+                      : cachedInitial.copyWith(
+                          styleProfile: userStyleProfile,
+                          styleProfileConfirmed: true,
+                        ))
+                  .withLockedGlossary(config.lockedGlossary);
+          initialMemoryForRun ??= seeded;
+          bookMemory = seeded;
+          if (!config.autoApplyVerifiedCorrections) {
+            initialBookMemoryAttempted = true;
+          }
+        }
+      }
+
       final CacheRestorationResult restoration =
           await CacheRestorationScanner(
             readTranslation: _cacheStore.getBlockTranslation,
@@ -2522,7 +2547,7 @@ class EpubChapterTranslator {
                         : 'Chapter memory skipped for repeated content.',
                   );
                 } else {
-                  bookMemory = await trackMemoryRequests(
+                  final _BookMemory updatedMemory = await trackMemoryRequests(
                     () => _memory.updateBookMemoryBatch(
                       dio: dio,
                       config: config,
@@ -2534,9 +2559,9 @@ class EpubChapterTranslator {
                   throwIfCancelled();
                   chapterMemoryBatch.rememberUpdate(
                     crossedBoundary:
-                        footnotesNext || identical(bookMemory, memory),
+                        footnotesNext || identical(updatedMemory, memory),
                   );
-                  bookMemory = bookMemory!.withLockedGlossary(
+                  bookMemory = updatedMemory.withLockedGlossary(
                     config.lockedGlossary,
                   );
                   recordMemoryTimeline(chapter.path, bookMemory!);
@@ -2579,7 +2604,7 @@ class EpubChapterTranslator {
           if (!memoryChapters.contains(chapter.path)) {
             try {
               final Stopwatch memoryStopwatch = Stopwatch()..start();
-              bookMemory = await trackMemoryRequests(
+              final _BookMemory updatedMemory = await trackMemoryRequests(
                 () => _memory.updateBookMemoryAfterChapter(
                   dio: dio,
                   config: config,
@@ -2593,11 +2618,12 @@ class EpubChapterTranslator {
                 ),
               );
               memoryStopwatch.stop();
+              throwIfCancelled();
               memoryChapters.add(chapter.path);
               // Resolve user locks before recording so the timeline entry
               // carries them (previously achieved by recording after the
               // persist, which applied the locks inside persistBookMemory).
-              bookMemory = bookMemory!.withLockedGlossary(
+              bookMemory = updatedMemory.withLockedGlossary(
                 config.lockedGlossary,
               );
               // Record BEFORE persist (A-2): no persist happens after the run
@@ -2615,7 +2641,11 @@ class EpubChapterTranslator {
                 ),
               );
             } catch (error) {
-              if (error is TranslationBookBudgetException) rethrow;
+              if (error is TranslationBookBudgetException ||
+                  error is TranslationCancelledException ||
+                  _isCancelError(error)) {
+                rethrow;
+              }
               emit(
                 chapterDoneJob,
                 s.runLogBookMemoryChapterSkipped(
@@ -2632,7 +2662,21 @@ class EpubChapterTranslator {
           );
         }
         throwIfCancelled();
-        await saveResumeStateBestEffort(chapterDoneJob, force: true);
+        await saveResumeStateBestEffort(
+          currentJob.copyWith(
+            progress: completedBlocks / totalBlocks,
+            currentChapter: chapter.title,
+            currentBlock: null,
+            completedFiles: completedFiles,
+            totalFiles: selectedChapters.length,
+            completedBlocks: completedBlocks,
+            totalBlocks: totalBlocks,
+            apiDegradedBlocks: _apiDegradedBlocks,
+            cachedBlocks: cachedBlocks,
+            resumedBlocks: resumedBlocks,
+          ),
+          force: true,
+        );
         // This chapter is fully translated and cached: release its
         // per-block source strings (see _releaseChapterSourceStrings).
         selectedChapters[chapterIndex] = _releaseChapterSourceStrings(chapter);
@@ -2701,15 +2745,9 @@ class EpubChapterTranslator {
               parallelGroup.add(chapterIndex + parallelGroup.length);
             }
             if (parallelGroup.length >= 2) {
-              final bool anyPending = parallelGroup.any((int idx) {
-                final InspectedChapter candidate = selectedChapters[idx];
-                final Map<String, String>? cached =
-                    restoration.translationsByChapter[candidate.path];
-                return candidate.blocks.any(
-                  (ExtractedBlock block) =>
-                      cached == null || !cached.containsKey(block.id),
-                );
-              });
+              final bool anyPending = parallelGroup.any(
+                restoration.hasPendingBlocksInChapter,
+              );
               if (anyPending) {
                 await ensureInitialBookMemory();
               }
@@ -3829,6 +3867,8 @@ class EpubChapterTranslator {
             'chapterTitle': bounded(context.chapterTitle, 512),
             'before': bounded(context.before.map((s) => s.toJson()).toList(), 2048),
             'after': bounded(context.after.map((s) => s.toJson()).toList(), 2048),
+            if (context.lockedGlossary.isNotEmpty) 'lockedGlossary': bounded(context.lockedGlossary, 4096),
+            if (context.lockedGlossaryNotes.isNotEmpty) 'lockedGlossaryNotes': bounded(context.lockedGlossaryNotes, 2048),
             'bookMemory': <String, Object?>{if (memory.containsKey('glossary')) 'glossary': bounded(memory['glossary'], 8192), if (memory.containsKey('bookSummary')) 'bookSummary': bounded(memory['bookSummary'], 1024), if (memory.containsKey('recentChapters')) 'recentChapters': bounded(memory['recentChapters'], 2048), if (memory.containsKey('styleGuide')) 'styleGuide': bounded(memory['styleGuide'], 512)},
           })}',
     };

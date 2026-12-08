@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <vector>
 
 namespace {
@@ -16,8 +17,10 @@ std::string FormatWin32Error(const char* prefix, DWORD code) {
 }
 
 std::string FormatHResultError(const char* prefix, HRESULT hr) {
-  return std::string(prefix) + " (HRESULT 0x" +
-         std::to_string(static_cast<unsigned long>(hr)) + ")";
+  char buffer[16] = {};
+  std::snprintf(buffer, sizeof(buffer), "0x%08lX",
+                static_cast<unsigned long>(hr));
+  return std::string(prefix) + " (HRESULT " + buffer + ")";
 }
 
 bool ProtectSecretUtf8(const std::string& plain_utf8,

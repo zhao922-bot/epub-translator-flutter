@@ -246,12 +246,27 @@ class _PlainBodyText {
         _ => false,
       };
 
+  static final RegExp _slotDeclPattern = RegExp(r'<[!?][^>]*>');
+
   String render({
     required TranslationConfig config,
     required ExtractedBlock block,
     required String translation,
   }) {
     validateEpubXmlCharacters(translation);
+    final String trimmedTranslation = translation.trim();
+    if ((!EpubChapterTranslator._hasNonLiteralTag(text) &&
+            EpubChapterTranslator._hasNonLiteralTag(trimmedTranslation)) ||
+        (!_EpubTranslationStrategy._slotHtmlCommentPattern.hasMatch(text) &&
+            _EpubTranslationStrategy._slotHtmlCommentPattern.hasMatch(
+              trimmedTranslation,
+            )) ||
+        (!_slotDeclPattern.hasMatch(text) &&
+            _slotDeclPattern.hasMatch(trimmedTranslation))) {
+      throw const TranslationParseException(
+        'Token-saving body text contains an HTML wrapper or comment.',
+      );
+    }
     _EpubTranslationStrategy._validateIndividualSlotTranslation(
       sourceText: text,
       translatedText: translation,
@@ -489,6 +504,17 @@ class _TokenSavingBodyStrategy {
           return;
         }
         rethrow;
+      } on TranslationCancelledException {
+        rethrow;
+      } on TranslationBookBudgetException {
+        rethrow;
+      } on FormatException {
+        for (final block in blocks) {
+          if (!accepted.containsKey(block.id)) {
+            failures[block.id] = _BodyRepairReason.structure;
+          }
+        }
+        return;
       }
     }
 
