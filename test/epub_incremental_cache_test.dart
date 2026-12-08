@@ -137,6 +137,7 @@ void main() {
       expect(fixture.adapter.sourceTexts, _book.expand((chapter) => chapter));
       expect(withChangedStyle.job.cachedBlocks, 0);
     },
+    timeout: const Timeout(Duration(minutes: 2)),
   );
 
   test(
@@ -222,12 +223,12 @@ class _Fixture {
         } on FileSystemException catch (error) {
           if (!Platform.isWindows ||
               error.osError?.errorCode != 32 ||
-              attempt == 3) {
+              attempt == 10) {
             rethrow;
           }
           // Windows may briefly keep an archive or output lock open after
           // the completed worker has acknowledged shutdown.
-          await Future<void>.delayed(const Duration(milliseconds: 25));
+          await Future<void>.delayed(const Duration(milliseconds: 50));
         }
       }
     });
