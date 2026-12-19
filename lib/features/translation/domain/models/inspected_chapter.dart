@@ -30,6 +30,7 @@ class InspectedChapter {
     this.translatedBody,
     this.degradedBlockCount = 0,
     this.reviewWarningBlockCount = 0,
+    this.warningBlockIds = const [],
   });
 
   final String path;
@@ -46,6 +47,7 @@ class InspectedChapter {
   final EpubSourceIdentity? sourceIdentity;
   final int degradedBlockCount;
   final int reviewWarningBlockCount;
+  final List<String> warningBlockIds;
 
   int get translatedBlockCount => blocks
       .where((ExtractedBlock block) => block.translatedHtml != null)
@@ -64,6 +66,7 @@ class InspectedChapter {
     EpubSourceIdentity? sourceIdentity,
     int? degradedBlockCount,
     int? reviewWarningBlockCount,
+    List<String>? warningBlockIds,
   }) {
     return InspectedChapter(
       path: path ?? this.path,
@@ -78,6 +81,7 @@ class InspectedChapter {
       includeInTranslation: includeInTranslation ?? this.includeInTranslation,
       sourceIdentity: sourceIdentity ?? this.sourceIdentity,
       degradedBlockCount: degradedBlockCount ?? this.degradedBlockCount,
+      warningBlockIds: warningBlockIds ?? this.warningBlockIds,
       reviewWarningBlockCount:
           reviewWarningBlockCount ?? this.reviewWarningBlockCount,
     );

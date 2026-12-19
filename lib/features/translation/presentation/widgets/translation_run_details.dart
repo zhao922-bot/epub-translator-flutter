@@ -13,6 +13,7 @@ class TranslationRunDetails extends StatelessWidget {
     required this.apiUsage,
     required this.outputPath,
     required this.isChinese,
+    this.jobId,
     this.reportPath,
     this.elapsedMilliseconds = 0,
     this.enabled = true,
@@ -21,6 +22,7 @@ class TranslationRunDetails extends StatelessWidget {
 
   final Map<String, Object> apiUsage;
   final String outputPath;
+  final String? jobId;
   final String? reportPath;
   final bool isChinese, enabled, showReviewLink;
   final int elapsedMilliseconds;
@@ -122,6 +124,7 @@ class TranslationRunDetails extends StatelessWidget {
             onPressed: enabled
                 ? () => TranslationReviewPage.open(
                     context,
+                    jobId: jobId,
                     reportPath: reviewPath,
                     outputPath: outputPath,
                     isChinese: isChinese,

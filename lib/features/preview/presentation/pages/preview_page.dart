@@ -8,6 +8,7 @@ import '../../application/preview_provider.dart';
 import '../widgets/chapter_block_dialog.dart';
 import '../widgets/chapter_checklist.dart';
 import '../widgets/chapter_preview_content.dart';
+import '../widgets/warning_navigation.dart';
 
 class PreviewPage extends ConsumerStatefulWidget {
   const PreviewPage({super.key});
@@ -17,6 +18,27 @@ class PreviewPage extends ConsumerStatefulWidget {
 }
 
 class _PreviewPageState extends ConsumerState<PreviewPage> {
+  bool _warningRoute = false;
+  bool _warningsOnly = false;
+  bool _pendingWarning = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final warningRoute =
+        GoRouter.maybeOf(context) != null &&
+        GoRouterState.of(context).uri.queryParameters['warnings'] == '1';
+    if (warningRoute == _warningRoute) return;
+    _warningRoute = warningRoute;
+    _pendingWarning = warningRoute;
+    _warningsOnly = warningRoute;
+  }
+
+  void _select(int index) {
+    _pendingWarning = false;
+    ref.read(previewSelectedIndexProvider.notifier).state = index;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -57,7 +79,22 @@ class _PreviewPageState extends ConsumerState<PreviewPage> {
     // projecting empty excerpts / "no translation yet".
     final recovery = ref.watch(previewRecoveryProvider);
     final empty = previewState.inspectedChapters.isEmpty || chapters.isEmpty;
-    final safeIndex = selection.safeIndex;
+    final warnings = [
+      for (var i = 0; i < chapters.length; i++)
+        if (chapters[i].hasWarnings) i,
+    ];
+    // A direct link can arrive before the book. Apply it once, then leave
+    // user navigation alone when asynchronous excerpt recovery completes.
+    final focusFirst = _pendingWarning && !empty && warnings.isNotEmpty;
+    final safeIndex = focusFirst ? warnings.first : selection.safeIndex;
+    if (focusFirst) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_pendingWarning) return;
+        final current = ref.read(previewChaptersProvider);
+        final first = current.indexWhere((chapter) => chapter.hasWarnings);
+        if (first >= 0) _select(first);
+      });
+    }
     return PageScaffold(
       title: strings.previewTitle,
       subtitle: strings.previewSubtitle,
@@ -120,15 +157,45 @@ class _PreviewPageState extends ConsumerState<PreviewPage> {
                         selectedBlocks: previewState.inspectedChapters
                             .where((c) => c.includeInTranslation)
                             .fold<int>(0, (sum, c) => sum + c.blocks.length),
-                        onSelect: (value) =>
-                            ref
-                                    .read(previewSelectedIndexProvider.notifier)
-                                    .state =
-                                value,
+                        onSelect: _select,
+                        warningsOnly: _warningsOnly && warnings.isNotEmpty,
+                        onWarningsOnlyChanged: (value) => setState(() {
+                          _pendingWarning = false;
+                          _warningsOnly = value;
+                        }),
                         onToggle: controller.toggleChapterInclusion,
                         onReset: controller.resetChapterSelection,
                         onPreset: controller.applyChapterSelectionPreset,
                       );
+                      final blockChapter =
+                          inspected != null &&
+                              inspected.path == selected.path &&
+                              inspected.blocks.isNotEmpty
+                          ? inspected
+                          : null;
+                      final ids = blockChapter?.warningBlockIds.toSet();
+                      final flaggedBlocks = [
+                        if (selected.hasWarnings &&
+                            blockChapter != null &&
+                            ids != null &&
+                            ids.isNotEmpty)
+                          for (var i = 0; i < blockChapter.blocks.length; i++)
+                            if (ids.contains(blockChapter.blocks[i].id)) i,
+                      ];
+                      void browse(String query, {bool focusWarning = false}) {
+                        if (blockChapter == null) return;
+                        showDialog<void>(
+                          context: context,
+                          builder: (_) => ChapterBlockDialog(
+                            chapter: blockChapter,
+                            strings: strings,
+                            initialQuery: query,
+                            warningIndices: flaggedBlocks,
+                            focusWarning: focusWarning,
+                          ),
+                        );
+                      }
+
                       final detail = SingleChildScrollView(
                         key: ValueKey(selected.path),
                         padding: const EdgeInsets.only(bottom: 28),
@@ -136,19 +203,25 @@ class _PreviewPageState extends ConsumerState<PreviewPage> {
                           chapter: selected,
                           strings: strings,
                           parallel: parallel,
-                          onBrowseBlocks:
-                              selected.hasTruncatedExcerpt &&
-                                  inspected != null &&
-                                  inspected.path == selected.path &&
-                                  inspected.blocks.isNotEmpty
-                              ? (query) => showDialog<void>(
-                                  context: context,
-                                  builder: (_) => ChapterBlockDialog(
-                                    chapter: inspected,
-                                    strings: strings,
-                                    initialQuery: query,
-                                  ),
+                          warningNavigation:
+                              warnings.isNotEmpty &&
+                                  (_warningsOnly || selected.hasWarnings)
+                              ? WarningNavigation(
+                                  strings: strings,
+                                  indices: warnings,
+                                  current: safeIndex,
+                                  onSelect: _select,
+                                  onOpenBlock: flaggedBlocks.isEmpty
+                                      ? null
+                                      : () => browse('', focusWarning: true),
                                 )
+                              : null,
+                          onBrowseBlocks:
+                              blockChapter != null &&
+                                  (selected.hasTruncatedExcerpt ||
+                                      selected.hasWarnings &&
+                                          flaggedBlocks.isEmpty)
+                              ? browse
                               : null,
                         ),
                       );

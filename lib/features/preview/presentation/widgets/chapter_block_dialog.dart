@@ -8,6 +8,7 @@ import '../../application/preview_block_reader.dart';
 import '../preview_strings.dart';
 import 'preview_passages.dart';
 import 'preview_search_field.dart';
+import 'warning_navigation.dart';
 
 class ChapterBlockDialog extends StatefulWidget {
   const ChapterBlockDialog({
@@ -15,11 +16,15 @@ class ChapterBlockDialog extends StatefulWidget {
     required this.chapter,
     required this.strings,
     required this.initialQuery,
+    this.warningIndices = const [],
+    this.focusWarning = false,
   });
 
   final InspectedChapter chapter;
   final AppStrings strings;
   final String initialQuery;
+  final List<int> warningIndices;
+  final bool focusWarning;
 
   @override
   State<ChapterBlockDialog> createState() => _ChapterBlockDialogState();
@@ -38,6 +43,9 @@ class _ChapterBlockDialogState extends State<ChapterBlockDialog> {
   void initState() {
     super.initState();
     _reader = PreviewBlockReader(widget.chapter, () => !mounted);
+    if (widget.focusWarning && widget.warningIndices.isNotEmpty) {
+      _block = widget.warningIndices.first;
+    }
     _search = TextEditingController(text: widget.initialQuery);
     _pattern = previewSearchPattern(widget.initialQuery);
     _content = _reader.read(_block);
@@ -128,6 +136,14 @@ class _ChapterBlockDialogState extends State<ChapterBlockDialog> {
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (widget.warningIndices.isNotEmpty)
+                        WarningNavigation(
+                          strings: strings,
+                          indices: widget.warningIndices,
+                          current: _block,
+                          blocks: true,
+                          onSelect: _selectBlock,
+                        ),
                       _navigation(
                         position: strings.chapterBlockPosition(
                           _block + 1,

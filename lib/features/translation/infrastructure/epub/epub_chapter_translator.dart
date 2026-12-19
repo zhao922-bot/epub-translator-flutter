@@ -3028,16 +3028,28 @@ class EpubChapterTranslator {
       // now so a late error or cancellation below still reports the finished
       // output instead of an aborted translation.
       final degradedByChapter = _countBlocksByChapter(_degradedBlocks);
-      final reviewWarningsByChapter = _countBlocksByChapter({
+      final reviewKeys = {
         ..._run.semanticUnreviewed,
         ..._run.consistencyFindings.keys,
         for (final item in _run.semanticCorrections)
           if (item case {'chapter': final String path, 'id': final String id})
             EpubRepacker.degradedKeyForBlock(chapterPath: path, blockId: id),
-      });
+      };
+      final reviewWarningsByChapter = _countBlocksByChapter(reviewKeys);
+      final warningKeys = {...reviewKeys, ..._degradedBlocks};
       for (var index = 0; index < updatedChapters.length; index++) {
         final chapter = updatedChapters[index];
         updatedChapters[index] = chapter.copyWith(
+          warningBlockIds: [
+            if (reviewWarningsByChapter.containsKey(chapter.path) ||
+                degradedByChapter.containsKey(chapter.path))
+              for (final block in chapter.blocks)
+                if (warningKeys.contains(EpubRepacker.degradedKeyForBlock(
+                  chapterPath: chapter.path,
+                  blockId: block.id,
+                )))
+                  block.id,
+          ],
           originalHtml:
               chapter.sourceIdentity != null && chapter.includeInTranslation
               ? ''

@@ -863,10 +863,8 @@ class TranslationDashboardController
       paused.runStartedAt + 1,
     ),
     recordRevision: 0,
-    apiUsage: {
-      ...paused.apiUsage,
-      'maxBookTokens': maxBookTokens,
-    }..remove('nextRequestEstimatedTokens'),
+    apiUsage: {...paused.apiUsage, 'maxBookTokens': maxBookTokens}
+      ..remove('nextRequestEstimatedTokens'),
   );
 
   void syncSettings(TranslationConfig settingsConfig) {
@@ -1556,7 +1554,10 @@ class TranslationDashboardController
   /// Returns true when the run actually started; false when a guard stopped
   /// it (settings not ready, another run active, nothing inspected, or the
   /// style-profile confirmation gate).
-  Future<bool> startTranslation({bool logRetryContinuation = false}) async {
+  Future<bool> startTranslation({
+    bool logRetryContinuation = false,
+    bool retryReviewOnce = false,
+  }) async {
     if (!await _waitForSettingsReady()) {
       return false;
     }
@@ -1765,7 +1766,12 @@ class TranslationDashboardController
       final TranslationRunResult result = await repository.translateChapters(
         inputPath: state.inputPath,
         outputDirectory: state.outputDirectory,
-        config: state.config,
+        config: retryReviewOnce
+            ? state.config.copyWith(
+                semanticQualityCheck: true,
+                retryIncompleteReviews: true,
+              )
+            : state.config,
         chapters: state.inspectedChapters,
         confirmedStyleProfile:
             state.config.styleProfileEnabled && state.styleProfileConfirmed
@@ -2274,19 +2280,19 @@ class TranslationDashboardController
     }
   }
 
-  Future<void> retryJob(String jobId) async {
+  Future<void> retryJob(String jobId, {bool retryReviewOnce = false}) async {
     if (_isRetrying) {
       return;
     }
     _isRetrying = true;
     try {
-      await _retryJob(jobId);
+      await _retryJob(jobId, retryReviewOnce: retryReviewOnce);
     } finally {
       _isRetrying = false;
     }
   }
 
-  Future<void> _retryJob(String jobId) async {
+  Future<void> _retryJob(String jobId, {required bool retryReviewOnce}) async {
     if (!await _waitForSettingsReady()) {
       return;
     }
@@ -2300,9 +2306,16 @@ class TranslationDashboardController
       );
       return;
     }
+    if (retryReviewOnce &&
+        (!job.hasExportableEpub ||
+            job.qualityReportPath == null ||
+            job.selectedChapterPaths?.isNotEmpty != true)) {
+      return;
+    }
     if (job.status != TranslationJobStatus.failed &&
         job.status != TranslationJobStatus.cancelled &&
         job.status != TranslationJobStatus.completedWithWarnings &&
+        !retryReviewOnce &&
         !job.isBudgetPaused) {
       state = state.copyWith(
         logs: <String>[...state.logs, _s.logOnlyFailedOrCancelled],
@@ -2435,7 +2448,10 @@ class TranslationDashboardController
       // time so it always precedes run output; if the style-profile
       // confirmation gate stops startTranslation, it already logs
       // logConfirmStyleBeforeTranslate itself.
-      await startTranslation(logRetryContinuation: true);
+      await startTranslation(
+        logRetryContinuation: true,
+        retryReviewOnce: retryReviewOnce,
+      );
       return;
     }
     _pendingResumeProgressHint = null;

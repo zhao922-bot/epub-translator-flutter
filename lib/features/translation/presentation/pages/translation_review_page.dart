@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../application/translation_dashboard_controller.dart';
 import 'package:go_router/go_router.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path/path.dart' as path;
@@ -15,12 +17,14 @@ import 'translation_manual_review_page.dart';
 
 class TranslationReviewRouteData {
   const TranslationReviewRouteData({
+    this.jobId,
     required this.reportPath,
     required this.outputPath,
     required this.isChinese,
   });
 
   static const location = '/review';
+  final String? jobId;
   final String reportPath, outputPath;
   final bool isChinese;
 }
@@ -28,16 +32,19 @@ class TranslationReviewRouteData {
 class TranslationReviewPage extends StatefulWidget {
   const TranslationReviewPage({
     super.key,
+    this.jobId,
     required this.reportPath,
     required this.outputPath,
     required this.isChinese,
   });
 
+  final String? jobId;
   final String reportPath, outputPath;
   final bool isChinese;
 
   static Future<void> open(
     BuildContext context, {
+    String? jobId,
     required String reportPath,
     required String outputPath,
     required bool isChinese,
@@ -47,6 +54,7 @@ class TranslationReviewPage extends StatefulWidget {
       await router.push<void>(
         TranslationReviewRouteData.location,
         extra: TranslationReviewRouteData(
+          jobId: jobId,
           reportPath: reportPath,
           outputPath: outputPath,
           isChinese: isChinese,
@@ -57,6 +65,7 @@ class TranslationReviewPage extends StatefulWidget {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => TranslationReviewPage(
+          jobId: jobId,
           reportPath: reportPath,
           outputPath: outputPath,
           isChinese: isChinese,
@@ -316,6 +325,71 @@ class _TranslationReviewPageState extends State<TranslationReviewPage> {
     });
   }
 
+  Future<void> _retryReview(int count) async {
+    if (_busy || widget.jobId == null) return;
+    final container = ProviderScope.containerOf(context, listen: false);
+    final state = container.read(translationDashboardProvider);
+    final config = state.config;
+    final zh = widget.isChinese;
+    final id = widget.jobId!;
+    final version = _loadVersion;
+    final job = [
+      if (state.job != null) state.job!,
+      ...state.jobHistory,
+    ].where((job) => job.id == id).firstOrNull;
+    final rendering = _report?['rendering'] as Map?;
+    final target = rendering?['targetLanguage'];
+    if (state.isRunActive ||
+        job == null ||
+        !job.hasExportableEpub ||
+        job.qualityReportPath != widget.reportPath ||
+        job.outputPath != widget.outputPath ||
+        job.selectedChapterPaths?.isNotEmpty != true ||
+        (target is String && target != config.targetLanguage)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            zh
+                ? '请等待当前任务结束，确认原任务、章节范围和目标语言仍然可用。'
+                : 'Finish any active task and check the original job, chapters and target language.',
+          ),
+        ),
+      );
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(zh ? '补做复核' : 'Retry review'),
+        content: SingleChildScrollView(
+          child: Text(
+            zh
+                ? '尚有 $count 段未完成复核。将按原章节范围和当前模型 ${config.model} 重新运行，仅本次开启补审。复核上限为 ${config.maxSemanticReviewRequests} 次请求、${config.maxSemanticReviewTokens} Token。未命中缓存的内容可能重新翻译，另计 API 费用。请先导出需要保留的人工修改。'
+                : '$count blocks were not reviewed. Rerun the original chapters with ${config.model}, retrying reviews for this run only. Review limits are ${config.maxSemanticReviewRequests} requests and ${config.maxSemanticReviewTokens} tokens. Cache misses may require additional paid translation. Export any manual edits you want to keep first.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: Text(zh ? '取消' : 'Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: Text(zh ? '确认补审' : 'Retry now'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || version != _loadVersion || _busy) {
+      return;
+    }
+    final latest = container.read(translationDashboardProvider);
+    if (latest.isRunActive || latest.config != config) return;
+    final controller = container.read(translationDashboardProvider.notifier);
+    context.go('/');
+    await controller.retryJob(id, retryReviewOnce: true);
+  }
+
   Future<void> _openExport() async {
     final output = _exported;
     if (output == null || _busy) return;
@@ -401,6 +475,16 @@ class _TranslationReviewPageState extends State<TranslationReviewPage> {
           ),
         ),
         Text(strings.reviewRemaining(_manuallyReviewed.length, _remaining)),
+        if (unreviewed.isNotEmpty &&
+            widget.jobId != null &&
+            GoRouter.maybeOf(context) != null)
+          OutlinedButton.icon(
+            onPressed: _busy ? null : () => _retryReview(unreviewed.length),
+            icon: const Icon(Icons.refresh),
+            label: Text(
+              widget.isChinese ? '补做复核（使用 API）' : 'Retry review (uses API)',
+            ),
+          ),
         if (completeSnapshot)
           TextButton.icon(
             onPressed: _busy ? null : _manualReview,

@@ -120,6 +120,7 @@ class JobRow extends StatelessWidget {
         ),
         if (job.apiUsage.isNotEmpty || (!job.hasWarnings && reportPath != null))
           TranslationRunDetails(
+            jobId: job.id,
             apiUsage: job.apiUsage,
             outputPath: job.outputPath,
             reportPath: reportPath,
@@ -155,6 +156,7 @@ class JobRow extends StatelessWidget {
                         ? null
                         : () => TranslationReviewPage.open(
                             context,
+                            jobId: job.id,
                             reportPath: reportPath!,
                             outputPath: job.outputPath,
                             isChinese: strings.isChinese,

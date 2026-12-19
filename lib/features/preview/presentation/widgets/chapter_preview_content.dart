@@ -14,12 +14,14 @@ class ChapterPreviewContent extends StatefulWidget {
     required this.strings,
     required this.parallel,
     this.onBrowseBlocks,
+    this.warningNavigation,
   });
 
   final PreviewChapter chapter;
   final AppStrings strings;
   final bool parallel;
   final ValueChanged<String>? onBrowseBlocks;
+  final Widget? warningNavigation;
 
   @override
   State<ChapterPreviewContent> createState() => _ChapterPreviewContentState();
@@ -44,6 +46,7 @@ class _ChapterPreviewContentState extends State<ChapterPreviewContent> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        ?widget.warningNavigation,
         Text(chapter.title, style: theme.textTheme.titleLarge),
         const SizedBox(height: 8),
         Text(

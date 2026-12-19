@@ -137,7 +137,7 @@ class JobsPage extends ConsumerWidget {
                   },
                   onPreviewWarnings:
                       canNavigateToPreview && job.id == previewJobId
-                      ? () => context.go('/preview')
+                      ? () => context.go('/preview?warnings=1')
                       : null,
                 );
               },

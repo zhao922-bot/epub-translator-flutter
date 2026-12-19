@@ -6,6 +6,19 @@ extension PreviewStrings on AppStrings {
   String get searchBlockPage => isChinese ? '搜索此页文本' : 'Search this page';
   String get clearPreviewSearch => isChinese ? '清除搜索' : 'Clear search';
   String get warningsOnly => isChinese ? '仅显示有警告的章节' : 'Warnings only';
+  String get previousWarning => isChinese ? '上一个警告' : 'Previous warning';
+  String get nextWarning => isChinese ? '下一个警告' : 'Next warning';
+  String get openWarningBlock => isChinese ? '查看警告文本块' : 'View flagged block';
+  String warningPosition(int? current, int total, {required bool blocks}) {
+    final label = blocks
+        ? (isChinese ? '警告文本块' : 'Flagged block')
+        : (isChinese ? '警告章节' : 'Flagged chapter');
+    if (current == null) {
+      return isChinese ? '共 $total 处警告' : 'Warnings: $total';
+    }
+    return isChinese ? '$label $current / $total' : '$label $current of $total';
+  }
+
   String get noMatchingChapters =>
       isChinese ? '没有匹配的章节。' : 'No matching chapters.';
   String get noMatchingText => isChinese ? '没有匹配的文本。' : 'No matching text.';

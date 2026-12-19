@@ -9,6 +9,7 @@ import '../../../../shared/widgets/page_scaffold.dart';
 import '../../../settings/application/settings_controller.dart';
 import '../../application/translation_dashboard_controller.dart';
 import '../../domain/models/actionable_error.dart';
+import '../../domain/models/translation_config.dart';
 import '../../domain/models/translation_job.dart';
 import '../../domain/models/translation_style_profile.dart';
 import '../../domain/models/translation_token_usage.dart';
@@ -20,17 +21,42 @@ import '../widgets/translation_style_profile_card.dart';
 import '../widgets/translation_workflow_steps.dart';
 import '../workbench_strings.dart';
 
+bool _hasApiSettings(TranslationConfig config) =>
+    config.apiBaseUrl.trim().isNotEmpty &&
+    config.apiKey.trim().isNotEmpty &&
+    config.model.trim().isNotEmpty;
+
 /// Window drop is handled globally by [AppShell] so imports work on any page.
 ///
 /// The page itself only watches the strings and the permission-notice id.
 /// Each section below selects just the state slice it renders, so the
 /// high-frequency log ticks (one per translated batch) rebuild only the log
 /// area instead of the whole page.
-class TranslationDashboardPage extends ConsumerWidget {
+class TranslationDashboardPage extends ConsumerStatefulWidget {
   const TranslationDashboardPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<TranslationDashboardPage> createState() =>
+      _TranslationDashboardPageState();
+}
+
+class _TranslationDashboardPageState
+    extends ConsumerState<TranslationDashboardPage> {
+  final _styleKey = GlobalKey();
+
+  void _reviewStyle() {
+    final target = _styleKey.currentContext;
+    if (target != null) {
+      Scrollable.ensureVisible(
+        target,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final strings = ref.watch(appStringsProvider);
 
     // Storage permission permanently denied (Android 6-9): guide the user to
@@ -56,14 +82,14 @@ class TranslationDashboardPage extends ConsumerWidget {
     return PageScaffold(
       title: strings.translationPageTitle,
       subtitle: strings.translationPageSubtitle,
-      child: const Column(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          _DashboardOverview(),
-          _DashboardWorkflow(),
-          _DashboardInputs(),
-          _DashboardStyleProfile(),
-          _DashboardLogs(),
+          const _DashboardOverview(),
+          const _DashboardWorkflow(),
+          _DashboardInputs(onReviewStyle: _reviewStyle),
+          _DashboardStyleProfile(key: _styleKey),
+          const _DashboardLogs(),
         ],
       ),
     );
@@ -123,7 +149,7 @@ class _DashboardOverview extends ConsumerWidget {
           onPreviewWarnings:
               overview.inspectedChapters.isNotEmpty &&
                   GoRouter.maybeOf(context) != null
-              ? () => context.go('/preview')
+              ? () => context.go('/preview?warnings=1')
               : null,
           estimate: overview.estimate,
           maxBookTokens: overview.maxBookTokens,
@@ -173,7 +199,8 @@ class _DashboardOverview extends ConsumerWidget {
                 await controller.startTranslation();
               case ActionableErrorKind.retryInspection:
                 controller.clearActionableError();
-                await controller.startInspection();
+                // A failed local inspection must never retry with a paid call.
+                await controller.startInspection(generateStyle: false);
               case ActionableErrorKind.dismiss:
                 controller.clearActionableError();
             }
@@ -186,7 +213,9 @@ class _DashboardOverview extends ConsumerWidget {
 }
 
 class _DashboardInputs extends ConsumerWidget {
-  const _DashboardInputs();
+  const _DashboardInputs({required this.onReviewStyle});
+
+  final VoidCallback onReviewStyle;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -203,6 +232,9 @@ class _DashboardInputs extends ConsumerWidget {
           reviewRequests: s.config.maxSemanticReviewRequests,
           reviewTokens: s.config.maxSemanticReviewTokens,
           budgetPaused: s.job?.isBudgetPaused ?? false,
+          canResume: s.job?.canResumeTranslation ?? false,
+          styleEnabled: s.config.styleProfileEnabled,
+          hasApiSettings: _hasApiSettings(s.config),
           bilingual: s.config.bilingual,
           isRunActive: s.isRunActive,
           inspectedChapters: s.inspectedChapters,
@@ -217,53 +249,117 @@ class _DashboardInputs extends ConsumerWidget {
       0,
       (int sum, chapter) => sum + chapter.blocks.length,
     );
-    final bool canTranslate =
-        selectedChapters.isNotEmpty &&
-        (selectedBlocks == 0 || !inputs.requiresStyleProfileConfirmation);
-    final bool isRunActive = inputs.isRunActive;
-    final bool hasInput = inputs.inputPath.isNotEmpty;
+    final isRunActive = inputs.isRunActive;
+    final inspected = inputs.inspectedChapters.isNotEmpty;
+    final needsStyle =
+        selectedBlocks > 0 && inputs.requiresStyleProfileConfirmation;
+    final needsApi =
+        !inputs.hasApiSettings &&
+        (inspected ? selectedBlocks > 0 : inputs.styleEnabled);
+    final autoStyle = inputs.styleEnabled && inputs.hasApiSettings;
+    final zh = strings.isChinese;
+    final primaryActions = <Widget>[];
+    String? notice;
 
-    // Primary actions only when they add value beyond the drop zone.
-    final List<Widget> primaryActions = <Widget>[];
-    // Path edits commit on blur/submit, and tapping a button does not move
-    // focus — unfocus first so a run started right after typing reads the
-    // freshly typed paths instead of silently using stale ones.
-    void unfocusBeforeRun() => FocusScope.of(context).unfocus();
-    if (!isRunActive && canTranslate) {
-      if (!inputs.budgetPaused) {
+    void inspect({required bool generateStyle}) {
+      FocusScope.of(context).unfocus();
+      controller.startInspection(generateStyle: generateStyle);
+    }
+
+    void translate() {
+      FocusScope.of(context).unfocus();
+      controller.startTranslation();
+    }
+
+    if (!isRunActive && inputs.inputPath.isNotEmpty && !inputs.budgetPaused) {
+      if (!inspected) {
         primaryActions.add(
           FilledButton.icon(
-            onPressed: () {
-              unfocusBeforeRun();
-              controller.startTranslation();
-            },
-            icon: const Icon(Icons.translate_rounded),
-            label: Text(strings.translateSelected),
+            onPressed: () => inspect(generateStyle: autoStyle),
+            icon: const Icon(Icons.playlist_add_check_circle_rounded),
+            label: Text(
+              autoStyle
+                  ? (zh ? '检查并分析风格（API）' : 'Inspect and analyze style (API)')
+                  : strings.inspectEpub,
+            ),
+          ),
+        );
+        if (autoStyle) {
+          notice = zh
+              ? '自动分析风格会将书籍片段发送给 API 服务商，可能产生费用。仅本地检查不会调用 API。'
+              : 'Style analysis sends excerpts to your API provider and may incur charges. Local inspection makes no API calls.';
+          primaryActions.add(
+            TextButton(
+              onPressed: () => inspect(generateStyle: false),
+              child: Text(zh ? '仅本地检查' : 'Inspect locally only'),
+            ),
+          );
+        }
+      } else if (selectedChapters.isEmpty) {
+        primaryActions.add(
+          FilledButton.icon(
+            onPressed: () => context.go('/preview'),
+            icon: const Icon(Icons.checklist_rounded),
+            label: Text(zh ? '选择章节' : 'Choose chapters'),
+          ),
+        );
+      } else if (needsStyle) {
+        primaryActions.add(
+          FilledButton.icon(
+            onPressed: onReviewStyle,
+            icon: const Icon(Icons.edit_note_rounded),
+            label: Text(zh ? '查看并确认风格' : 'Review book style'),
           ),
         );
       }
-      if (hasInput) {
+
+      if (needsApi) {
+        notice = zh
+            ? '请在设置中填写 API 地址、密钥和模型。仍可在本地检查 EPUB、选择章节和编辑风格。'
+            : 'Set the API URL, key and model in Settings. You can still inspect locally, select chapters and edit the style.';
+        final label = Text(zh ? '配置 API' : 'Set up API');
+        void openSettings() => context.go('/settings');
+        primaryActions.add(
+          primaryActions.isEmpty
+              ? FilledButton.icon(
+                  onPressed: openSettings,
+                  icon: const Icon(Icons.settings_outlined),
+                  label: label,
+                )
+              : TextButton(onPressed: openSettings, child: label),
+        );
+      }
+      if (selectedChapters.isNotEmpty && !needsStyle) {
+        final label = Text(
+          inputs.canResume
+              ? (zh ? '继续翻译' : 'Continue translation')
+              : strings.translateSelected,
+        );
+        // Cache restoration and chapters with no text can run locally.
+        primaryActions.add(
+          needsApi
+              ? TextButton(onPressed: translate, child: label)
+              : FilledButton.icon(
+                  onPressed: translate,
+                  icon: const Icon(Icons.translate_rounded),
+                  label: label,
+                ),
+        );
+      }
+      if (inspected) {
+        // Re-inspection only refreshes the local chapter list. Users can
+        // explicitly request a new analysis from the style card afterwards.
         primaryActions.add(
           TextButton(
-            onPressed: () {
-              unfocusBeforeRun();
-              controller.startInspection();
-            },
-            child: Text(strings.reinspectEpub),
+            onPressed: () => inspect(generateStyle: false),
+            child: Text(
+              inputs.styleEnabled
+                  ? (zh ? '重新本地检查' : 'Re-inspect locally')
+                  : strings.reinspectEpub,
+            ),
           ),
         );
       }
-    } else if (!isRunActive && hasInput && !inputs.budgetPaused) {
-      primaryActions.add(
-        FilledButton.icon(
-          onPressed: () {
-            unfocusBeforeRun();
-            controller.startInspection();
-          },
-          icon: const Icon(Icons.playlist_add_check_circle_rounded),
-          label: Text(strings.inspectEpub),
-        ),
-      );
     }
 
     return Column(
@@ -272,6 +368,7 @@ class _DashboardInputs extends ConsumerWidget {
         TranslationInputs(
           key: const ValueKey<String>('translation-inputs'),
           actions: primaryActions,
+          actionNotice: notice,
           reviewBudget: inputs.reviewEnabled
               ? Tooltip(
                   message: strings.reviewBudgetDescription,
@@ -337,6 +434,8 @@ class _DashboardWorkflow extends ConsumerWidget {
           inputPath: s.inputPath,
           inspectedChapters: s.inspectedChapters,
           job: s.job,
+          generatingStyle: s.isGeneratingStyleProfile,
+          hasApiSettings: _hasApiSettings(s.config),
           requiresStyleProfileConfirmation: s.requiresStyleProfileConfirmation,
         ),
       ),
@@ -355,13 +454,17 @@ class _DashboardWorkflow extends ConsumerWidget {
       canTranslate:
           selectedChapters.isNotEmpty &&
           (selectedBlocks == 0 || !workflow.requiresStyleProfileConfirmation),
+      needsStyleReview:
+          selectedBlocks > 0 && workflow.requiresStyleProfileConfirmation,
+      generatingStyle: workflow.generatingStyle,
+      needsApiSetup: selectedBlocks > 0 && !workflow.hasApiSettings,
       job: workflow.job,
     );
   }
 }
 
 class _DashboardStyleProfile extends ConsumerWidget {
-  const _DashboardStyleProfile();
+  const _DashboardStyleProfile({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -371,6 +474,7 @@ class _DashboardStyleProfile extends ConsumerWidget {
       translationDashboardProvider.select(
         (s) => (
           styleProfileEnabled: s.config.styleProfileEnabled,
+          hasApiSettings: _hasApiSettings(s.config),
           inspectedChapters: s.inspectedChapters,
           requiresStyleProfileConfirmation: s.requiresStyleProfileConfirmation,
           styleProfile: s.styleProfile,
@@ -402,6 +506,16 @@ class _DashboardStyleProfile extends ConsumerWidget {
               style: Theme.of(context).textTheme.bodyMedium,
             ),
           ),
+        if (!profile.styleProfileConfirmed && profile.hasApiSettings)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              strings.isChinese
+                  ? '自动生成风格会调用 API，可能产生费用。也可手动填写。'
+                  : 'Generating a style profile uses the API and may incur charges. You can also fill it in manually.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
         TranslationStyleProfileCard(
           strings: strings,
           profile: profile.styleProfile,
@@ -409,7 +523,7 @@ class _DashboardStyleProfile extends ConsumerWidget {
           enabled: true,
           editable: !profile.isJobActive,
           isGenerating: profile.isGeneratingStyleProfile,
-          canGenerate: hasInspected && !profile.isRunActive,
+          canGenerate: profile.hasApiSettings && !profile.isRunActive,
           onGenerate: controller.generateStyleProfile,
           onConfirm: controller.confirmStyleProfile,
           onEdit: controller.clearStyleProfileConfirmation,

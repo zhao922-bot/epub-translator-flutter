@@ -104,6 +104,8 @@ class TranslationManualReviewPage extends StatefulWidget {
       _TranslationManualReviewPageState();
 }
 
+enum _ReviewFilter { all, pending, reviewed, edited }
+
 class _TranslationManualReviewPageState
     extends State<TranslationManualReviewPage> {
   final _search = ReviewSearch();
@@ -111,6 +113,9 @@ class _TranslationManualReviewPageState
   late final _reviewed = Set<String>.of(widget.reviewed);
   late List<ManualReviewBlock> _blocks;
   late List<ManualReviewBlock> _matches;
+  late Set<String> _chapters;
+  String _chapter = '';
+  _ReviewFilter _filter = _ReviewFilter.all;
 
   AppStrings get _strings =>
       AppStrings(widget.isChinese ? UiLanguage.chinese : UiLanguage.english);
@@ -118,16 +123,14 @@ class _TranslationManualReviewPageState
   @override
   void initState() {
     super.initState();
-    _blocks = widget._prepared ?? _prepareBlocks();
-    _filterBlocks();
+    _loadBlocks(widget._prepared);
   }
 
   @override
   void didUpdateWidget(covariant TranslationManualReviewPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.blocks, widget.blocks)) {
-      _blocks = _prepareBlocks();
-      _filterBlocks();
+      _loadBlocks();
     }
   }
 
@@ -137,43 +140,189 @@ class _TranslationManualReviewPageState
     super.dispose();
   }
 
-  List<ManualReviewBlock> _prepareBlocks() =>
-      prepareManualReviewBlocks((blocks: widget.blocks, edits: _edits));
+  void _loadBlocks([List<ManualReviewBlock>? prepared]) {
+    _blocks =
+        prepared ??
+        prepareManualReviewBlocks((blocks: widget.blocks, edits: _edits));
+    _chapters = {
+      for (final block in _blocks)
+        if (block.chapter.isNotEmpty) block.chapter,
+    };
+    if (!_chapters.contains(_chapter)) _chapter = '';
+    _filterBlocks();
+  }
+
+  bool _inScope(ManualReviewBlock block) =>
+      (_chapter.isEmpty || block.chapter == _chapter) &&
+      (_search.query.isEmpty || block.searchText.contains(_search.query));
+
+  bool _matchesStatus(ManualReviewBlock block) => switch (_filter) {
+    _ReviewFilter.all => true,
+    _ReviewFilter.pending => !_reviewed.contains(block.key),
+    _ReviewFilter.reviewed => _reviewed.contains(block.key),
+    _ReviewFilter.edited => _edits.containsKey(block.key),
+  };
 
   void _filterBlocks() {
-    final query = _search.query;
-    _matches = query.isEmpty
+    _matches =
+        _filter == _ReviewFilter.all &&
+            _chapter.isEmpty &&
+            _search.query.isEmpty
         ? _blocks
-        : _blocks.where((block) => block.searchText.contains(query)).toList();
+        : _blocks
+              .where((block) => _inScope(block) && _matchesStatus(block))
+              .toList();
   }
+
+  // The saved block can disappear from the filtered list. Use book order
+  // and wrap once so an earlier pending paragraph isn't missed.
+  ManualReviewBlock? _nextPending(int index) {
+    for (var offset = 1; offset < _blocks.length; offset++) {
+      final block = _blocks[(index + offset) % _blocks.length];
+      if (!_reviewed.contains(block.key) && _inScope(block)) return block;
+    }
+    return null;
+  }
+
+  Widget _preview(ManualReviewBlock block, AppStrings strings) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxHeight: 180),
+      child: SingleChildScrollView(
+        primary: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              [
+                if (block.chapter.isNotEmpty) block.chapter,
+                block.id,
+              ].join(' · '),
+              style: Theme.of(context).textTheme.labelMedium,
+            ),
+            SelectableText(block.source),
+            if (block.editableText == null) ...[
+              const SizedBox(height: 8),
+              Text(
+                strings.manualReviewCurrent,
+                style: Theme.of(context).textTheme.labelMedium,
+              ),
+              SelectableText(block.text),
+            ],
+          ],
+        ),
+      ),
+    ),
+  );
 
   Future<void> _edit(ManualReviewBlock block) async {
     final strings = _strings;
-    final initial = block.editableText;
-    final markup = block.markup;
-    final result = await showDialog<String>(
-      context: context,
-      builder: (_) => initial == null
-          ? ReviewReplaceDialog(markup: markup, strings: strings)
-          : ReviewTextDialog(
-              initialText: initial,
-              strings: strings,
-              title: strings.manualReviewEditTitle,
-              saveLabel: strings.manualReviewSave,
-              maxLines: 8,
+    while (mounted) {
+      final initial = block.editableText;
+      final markup = block.markup;
+      final preview = _preview(block, strings);
+      var advance = false;
+      void onAdvance() => advance = true;
+      final result = await showDialog<String>(
+        context: context,
+        builder: (_) => initial == null
+            ? ReviewReplaceDialog(
+                markup: markup,
+                strings: strings,
+                preview: preview,
+                onAdvance: onAdvance,
+              )
+            : ReviewTextDialog(
+                initialText: initial,
+                strings: strings,
+                title: strings.manualReviewEditTitle,
+                saveLabel: strings.manualReviewSave,
+                maxLines: 8,
+                preview: preview,
+                onAdvance: onAdvance,
+              ),
+      );
+      if (!mounted || result == null) return;
+      final index = _blocks.indexOf(block);
+      if (index < 0) return;
+      final edit = initial == null
+          ? result
+          : TranslationReviewStore.editText(markup, result);
+      setState(() {
+        _edits[block.key] = edit;
+        _reviewed.add(block.key);
+        block.updateEdit(edit);
+        _filterBlocks();
+      });
+      if (!advance) return;
+      final next = _nextPending(index);
+      if (next == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              strings.isChinese
+                  ? '当前范围内没有待核对段落。'
+                  : 'No pending paragraphs in this selection.',
             ),
-    );
-    if (!mounted || result == null || !_blocks.contains(block)) return;
-    final edit = initial == null
-        ? result
-        : TranslationReviewStore.editText(markup, result);
-    setState(() {
-      _edits[block.key] = edit;
-      _reviewed.add(block.key);
-      block.updateEdit(edit);
-      _filterBlocks();
-    });
+          ),
+        );
+        return;
+      }
+      block = next;
+    }
   }
+
+  Widget _filters(AppStrings strings) => Row(
+    children: [
+      Expanded(
+        child: DropdownButton<_ReviewFilter>(
+          isExpanded: true,
+          value: _filter,
+          items: [
+            for (final filter in _ReviewFilter.values)
+              DropdownMenuItem(
+                value: filter,
+                child: Text(switch (filter) {
+                  _ReviewFilter.all =>
+                    strings.isChinese ? '全部段落' : 'All paragraphs',
+                  _ReviewFilter.pending => strings.manualReviewPending,
+                  _ReviewFilter.reviewed => strings.manualReviewReviewed,
+                  _ReviewFilter.edited => strings.manualReviewEdited,
+                }, overflow: TextOverflow.ellipsis),
+              ),
+          ],
+          onChanged: (value) => setState(() {
+            _filter = value!;
+            _filterBlocks();
+          }),
+        ),
+      ),
+      if (_chapters.isNotEmpty) ...[
+        const SizedBox(width: 12),
+        Expanded(
+          child: DropdownButton<String>(
+            isExpanded: true,
+            value: _chapter,
+            items: [
+              DropdownMenuItem(
+                value: '',
+                child: Text(strings.isChinese ? '全部章节' : 'All chapters'),
+              ),
+              for (final chapter in _chapters)
+                DropdownMenuItem(
+                  value: chapter,
+                  child: Text(chapter, overflow: TextOverflow.ellipsis),
+                ),
+            ],
+            onChanged: (value) => setState(() {
+              _chapter = value!;
+              _filterBlocks();
+            }),
+          ),
+        ),
+      ],
+    ],
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -182,9 +331,9 @@ class _TranslationManualReviewPageState
       canPop: false,
       onPopInvokedWithResult: (bool didPop, ManualReviewSelection? result) {
         if (didPop) return;
-        Navigator.of(context).pop(
-          ManualReviewSelection(Map.of(_edits), Set.of(_reviewed)),
-        );
+        Navigator.of(
+          context,
+        ).pop(ManualReviewSelection(Map.of(_edits), Set.of(_reviewed)));
       },
       child: Scaffold(
         appBar: AppBar(
@@ -216,6 +365,7 @@ class _TranslationManualReviewPageState
                     onChanged: (value) =>
                         _search.update(value, () => setState(_filterBlocks)),
                   ),
+                  _filters(strings),
                   Text(
                     strings.manualReviewCounts(
                       _matches.length,
@@ -227,9 +377,10 @@ class _TranslationManualReviewPageState
               ),
             ),
             Expanded(
-              child: _matches.isEmpty && _search.query.isNotEmpty
+              child: _matches.isEmpty
                   ? Center(child: Text(strings.reviewNoSearchMatches))
                   : ListView.builder(
+                      key: ValueKey((_filter, _chapter, _search.query)),
                       itemCount: _matches.length,
                       itemBuilder: (context, index) =>
                           _paragraph(_matches[index], strings),
@@ -284,6 +435,7 @@ class _TranslationManualReviewPageState
                     } else {
                       _reviewed.remove(key);
                     }
+                    _filterBlocks();
                   }),
                 ),
                 Wrap(

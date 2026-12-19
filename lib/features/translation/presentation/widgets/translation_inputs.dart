@@ -26,6 +26,7 @@ class TranslationInputs extends StatefulWidget {
     required this.onPickInputPressed,
     required this.onPickOutputPressed,
     this.actions = const <Widget>[],
+    this.actionNotice,
     this.chapterSummary,
     this.onPreviewPressed,
     this.reviewBudget,
@@ -50,6 +51,7 @@ class TranslationInputs extends StatefulWidget {
   final VoidCallback? onPickInputPressed;
   final VoidCallback? onPickOutputPressed;
   final List<Widget> actions;
+  final String? actionNotice;
   final String? chapterSummary;
   final VoidCallback? onPreviewPressed;
   final Widget? reviewBudget;
@@ -398,6 +400,21 @@ class _TranslationInputsState extends State<TranslationInputs> {
           const SizedBox(height: 24),
           const Divider(),
           const SizedBox(height: 16),
+          if (widget.actionNotice case final notice?) ...[
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.info_outline,
+                  size: 18,
+                  color: scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 8),
+                Expanded(child: Text(notice, style: theme.textTheme.bodySmall)),
+              ],
+            ),
+            const SizedBox(height: 12),
+          ],
           LayoutBuilder(
             builder: (context, constraints) {
               final actions = Wrap(

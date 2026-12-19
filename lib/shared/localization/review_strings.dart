@@ -25,8 +25,8 @@ extension ReviewStrings on AppStrings {
       ? '无法打开文件，请检查阅读器或文件位置。'
       : 'Could not open the file. Check the reader or file location.';
   String get reviewSuggestionsHelp => isChinese
-      ? '逐条对照原文，勾选要采用的建议。本地导出不调用 API，也不会继续复核；取消勾选后导出即可撤销修改。需要重试未通过的复核时，请在设置中开启重试，再继续翻译。'
-      : 'Compare suggestions with the source. Local export makes no API calls or further reviews. Uncheck to undo. Enable retry in Settings and resume translation to retry rejected reviews.';
+      ? '逐条对照原文，勾选要采用的建议。本地导出不调用 API，也不会继续复核；取消勾选后导出即可撤销修改。补做复核会使用 API，可能产生额外费用。'
+      : 'Compare suggestions with the source. Local export makes no API calls or further reviews. Uncheck to undo. Retrying review uses the API and may incur additional charges.';
   String automaticReviewCorrections(int count) => isChinese
       ? '已自动修正 $count 段（独立请求复核通过）'
       : '$count automatically corrected blocks (separately verified)';

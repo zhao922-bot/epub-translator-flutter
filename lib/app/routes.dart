@@ -35,6 +35,7 @@ final GoRouter appRouter = GoRouter(
           return const _MissingReviewData();
         }
         return TranslationReviewPage(
+          jobId: data.jobId,
           reportPath: data.reportPath,
           outputPath: data.outputPath,
           isChinese: data.isChinese,

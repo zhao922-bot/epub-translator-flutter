@@ -1777,6 +1777,40 @@ void main() {
   );
 
   test(
+    'one-off review retry keeps original scope and leaves settings alone',
+    () async {
+      final repository = _SuccessfulInspectionRepository();
+      final controller = TranslationDashboardController(
+        repository: repository,
+        historyStore: _MemoryJobHistoryStore(
+          initial: const [
+            TranslationJob(
+              id: 'review-job',
+              phase: TranslationJobPhase.translation,
+              selectedChapterPaths: ['chapter.xhtml'],
+              inputPath: 'book.epub',
+              outputPath: 'output.epub',
+              qualityReportPath: 'output.epub.quality.json',
+              status: TranslationJobStatus.completedWithWarnings,
+              progress: 1,
+              styleProfile: TranslationStyleProfile(primaryGenre: 'novel'),
+              styleProfileConfirmed: true,
+            ),
+          ],
+        ),
+      );
+      addTearDown(controller.dispose);
+      await Future<void>.delayed(Duration.zero);
+      await controller.retryJob('review-job', retryReviewOnce: true);
+      expect(repository.translateCount, 1);
+      expect(repository.lastTranslationConfig!.semanticQualityCheck, isTrue);
+      expect(repository.lastTranslationConfig!.retryIncompleteReviews, isTrue);
+      expect(controller.state.config.retryIncompleteReviews, isFalse);
+      expect(controller.state.config.semanticQualityCheck, isFalse);
+    },
+  );
+
+  test(
     'retries a failed translation by inspecting then translating again',
     testOn: 'windows',
     () async {

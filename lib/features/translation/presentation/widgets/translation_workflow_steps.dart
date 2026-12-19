@@ -14,6 +14,9 @@ class TranslationWorkflowSteps extends StatelessWidget {
     required this.hasInspectedChapters,
     required this.canTranslate,
     required this.job,
+    this.needsStyleReview = false,
+    this.generatingStyle = false,
+    this.needsApiSetup = false,
   });
 
   final AppStrings strings;
@@ -21,6 +24,9 @@ class TranslationWorkflowSteps extends StatelessWidget {
   final bool hasInspectedChapters;
   final bool canTranslate;
   final TranslationJob? job;
+  final bool needsStyleReview;
+  final bool generatingStyle;
+  final bool needsApiSetup;
 
   @override
   Widget build(BuildContext context) {
@@ -35,7 +41,12 @@ class TranslationWorkflowSteps extends StatelessWidget {
 
     final int step;
     final String label;
-    if (translationComplete) {
+    if (generatingStyle) {
+      step = 2;
+      label = strings.isChinese
+          ? '正在分析书籍风格（API）'
+          : 'Analyzing book style via API…';
+    } else if (translationComplete) {
       step = 4;
       label = strings.stepExportDone;
     } else if (runActive && phase == TranslationJobPhase.inspection) {
@@ -47,9 +58,19 @@ class TranslationWorkflowSteps extends StatelessWidget {
     } else if (runActive && phase == TranslationJobPhase.translation) {
       step = 3;
       label = strings.stepTranslating;
+    } else if (job?.isBudgetPaused == true) {
+      step = phase == TranslationJobPhase.inspection ? 2 : 3;
+      label = strings.jobStatusLabel(TranslationJobStatus.budgetPaused);
+    } else if (hasInspectedChapters && needsStyleReview) {
+      step = 2;
+      label = strings.isChinese ? '待确认书籍风格' : 'Book style needs review';
     } else if (hasInspectedChapters && canTranslate) {
       step = 3;
-      label = strings.stepReadyToTranslate;
+      label = needsApiSetup
+          ? (strings.isChinese ? '请设置翻译 API' : 'Set up the translation API')
+          : job?.canResumeTranslation == true
+          ? (strings.isChinese ? '可继续翻译' : 'Ready to resume translation')
+          : strings.stepReadyToTranslate;
     } else if (hasInspectedChapters) {
       step = 2;
       label = strings.stepReviewChapters;

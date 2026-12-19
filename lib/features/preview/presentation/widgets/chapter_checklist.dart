@@ -16,6 +16,8 @@ class ChapterChecklist extends StatefulWidget {
     required this.strings,
     required this.enabled,
     required this.onSelect,
+    required this.warningsOnly,
+    required this.onWarningsOnlyChanged,
     required this.onToggle,
     required this.onReset,
     required this.onPreset,
@@ -26,6 +28,8 @@ class ChapterChecklist extends StatefulWidget {
   final AppStrings strings;
   final bool enabled;
   final ValueChanged<int> onSelect;
+  final bool warningsOnly;
+  final ValueChanged<bool> onWarningsOnlyChanged;
   final void Function(String, bool) onToggle;
   final VoidCallback onReset;
   final ValueChanged<ChapterSelectionPreset> onPreset;
@@ -37,7 +41,6 @@ class ChapterChecklist extends StatefulWidget {
 class _ChapterChecklistState extends State<ChapterChecklist> {
   final _search = TextEditingController();
   String _query = '';
-  bool _warningsOnly = false;
 
   @override
   void dispose() {
@@ -46,7 +49,7 @@ class _ChapterChecklistState extends State<ChapterChecklist> {
   }
 
   bool _isVisible(PreviewChapter chapter) {
-    if (_warningsOnly && !chapter.hasWarnings) return false;
+    if (widget.warningsOnly && !chapter.hasWarnings) return false;
     return _query.isEmpty ||
         chapter.title.toLowerCase().contains(_query) ||
         chapter.path.toLowerCase().contains(_query) ||
@@ -117,12 +120,11 @@ class _ChapterChecklistState extends State<ChapterChecklist> {
                     _query = text.trim().toLowerCase();
                   }),
                 ),
-                if (hasWarnings || _warningsOnly)
+                if (hasWarnings || widget.warningsOnly)
                   FilterChip(
                     label: Text(strings.warningsOnly),
-                    selected: _warningsOnly,
-                    onSelected: (value) =>
-                        setState(() => _warningsOnly = value),
+                    selected: widget.warningsOnly,
+                    onSelected: widget.onWarningsOnlyChanged,
                   ),
                 const SizedBox(height: 10),
                 Wrap(

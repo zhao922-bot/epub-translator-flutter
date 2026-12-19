@@ -215,6 +215,7 @@ class TranslationOverview extends StatelessWidget {
                       onPressed: canExport && !canCancel
                           ? () => TranslationReviewPage.open(
                               context,
+                              jobId: job!.id,
                               reportPath: reportPath!,
                               outputPath: job!.outputPath,
                               isChinese: strings.isChinese,
@@ -295,6 +296,7 @@ class TranslationOverview extends StatelessWidget {
           if (job != null &&
               (job!.apiUsage.isNotEmpty || job!.qualityReportPath != null))
             TranslationRunDetails(
+              jobId: job!.id,
               apiUsage: job!.apiUsage,
               outputPath: job!.outputPath,
               reportPath: job!.qualityReportPath,
