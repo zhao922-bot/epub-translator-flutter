@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../translation/domain/models/api_provider_preset.dart';
 import '../../translation/domain/models/translation_config.dart';
+import '../../translation/domain/models/model_pricing.dart';
+import '../../translation/domain/models/translation_profile.dart';
 import '../../translation/domain/repositories/translation_repository.dart';
 import '../../translation/infrastructure/repositories/epub_translation_repository.dart';
 import 'connection_test_controller.dart';
@@ -85,6 +87,7 @@ Set<String> _changedFields(TranslationConfig before, TranslationConfig after) {
     changed.add('lockedGlossary');
   }
   if (before.httpProxy != after.httpProxy) changed.add('httpProxy');
+  if (before.prices != after.prices) changed.add('modelPrices');
   if (before.maxBookTokens != after.maxBookTokens) changed.add('maxBookTokens');
   if (before.tokenSavingMode != after.tokenSavingMode) {
     changed.add('tokenSavingMode');
@@ -1065,6 +1068,17 @@ class SettingsController extends StateNotifier<TranslationConfig> {
     );
   });
 
+  Future<bool> setModelPrice(String key, ModelPricing? price) =>
+      _update((config) {
+        final prices = {...config.prices};
+        if (price == null) {
+          prices.remove(key);
+        } else {
+          prices[key] = price;
+        }
+        return config.copyWith(prices: Map.unmodifiable(prices));
+      });
+
   Future<bool> setMaxBookTokens(int value) => _update(
     (config) => config.copyWith(
       maxBookTokens: value.clamp(0, TranslationConfig.maxBookTokenBudget),
@@ -1088,6 +1102,11 @@ class SettingsController extends StateNotifier<TranslationConfig> {
 
   Future<void> setBilingual(bool value) =>
       _update((config) => config.copyWith(bilingual: value));
+
+  Future<bool> applyTranslationProfile(TranslationProfile profile) =>
+      profile == TranslationProfile.custom
+      ? Future.value(true)
+      : _update(profile.applyTo);
 
   Future<void> applyTuningPreset(TranslationTuningPreset preset) =>
       _update(preset.applyTo);

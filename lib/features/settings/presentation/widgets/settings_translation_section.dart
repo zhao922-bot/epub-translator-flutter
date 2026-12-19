@@ -12,6 +12,7 @@ import 'settings_fields.dart';
 import 'settings_reasoning_controls.dart';
 import 'settings_sections.dart';
 import 'settings_slider.dart';
+import 'translation_profile_selector.dart';
 
 class SettingsTranslationSection extends ConsumerWidget {
   const SettingsTranslationSection({super.key, this.commitPendingApiFields});
@@ -41,6 +42,8 @@ class SettingsTranslationSection extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
+          TranslationProfileSelector(enabled: !isRunActive),
+          const SizedBox(height: 8),
           SwitchListTile.adaptive(
             key: const ValueKey('settings-token-saving-mode'),
             contentPadding: EdgeInsets.zero,
@@ -77,6 +80,10 @@ class SettingsTranslationSection extends ConsumerWidget {
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 8),
+          Text(
+            strings.tuningPresets,
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
           _TuningPresetSelector(enabled: !isRunActive),
           const SizedBox(height: 8),
           SwitchListTile.adaptive(

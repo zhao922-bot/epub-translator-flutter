@@ -32,6 +32,97 @@ const _translations = {
 };
 
 void main() {
+  test(
+    'offline preflight reads the real cache without writing files',
+    () async {
+      final fixture = await _Fixture.create();
+      await fixture.writeBook();
+      final chapters = await fixture.inspect(fixture.config);
+      final root = Directory(p.join(fixture.root.path, 'cache'));
+      final store = TranslationCacheStore(cacheRoot: root);
+      const style = TranslationStyleProfile(tone: 'Measured documentary prose');
+      Future<int> count({
+        List<InspectedChapter>? selected,
+        TranslationStyleProfile? profile = style,
+      }) => countReusableBlocks(
+        cacheStore: store,
+        inputPath: fixture.source.path,
+        chapters: selected ?? chapters,
+        config: fixture.config.copyWith(apiKey: ''),
+        confirmedStyleProfile: profile,
+      );
+      expect(await count(), 0);
+      expect(await root.exists(), isFalse);
+      await fixture.run(style: style);
+      await fixture.cache.waitForMaintenanceForTest();
+      Map<String, String> snapshot() => {
+        for (final file in root.listSync(recursive: true).whereType<File>())
+          file.path: base64Encode(file.readAsBytesSync()),
+      };
+      final original = snapshot();
+      expect(await count(), 3);
+      expect(await count(selected: [chapters.first]), 0);
+      expect(await count(profile: null), 0);
+      expect(snapshot(), original);
+      await fixture.writeBook(revision: 2, repack: true);
+      await expectLater(count(), throwsA(isA<EpubSourceChangedException>()));
+    },
+  );
+
+  test(
+    'preflight excludes non-translation replies and damaged proofs',
+    () async {
+      final fixture = await _Fixture.create();
+      await fixture.writeBook();
+      await fixture.run();
+      final row = fixture.cache.writes.entries.singleWhere(
+        (entry) => entry.value == '<p>${_translations[_book.first.single]}</p>',
+      );
+      await fixture.cache.putBlockTranslation(
+        row.key,
+        '<p>Please provide the text to translate.</p>',
+      );
+      final chapters = await fixture.inspect(fixture.config);
+      fixture.cache.writes.clear();
+      expect(
+        await countReusableBlocks(
+          cacheStore: fixture.cache,
+          inputPath: fixture.source.path,
+          chapters: chapters,
+          config: fixture.config,
+        ),
+        2,
+      );
+      expect(fixture.cache.writes, isEmpty);
+      final result = await fixture.run(chapters: chapters);
+      expect(result.job.cachedBlocks, 2);
+    },
+  );
+
+  test(
+    'preflight honors semantic retry policy without migrating old rows',
+    () async {
+      final fixture = await _Fixture.create();
+      await fixture.writeBook(chapters: [_book.first]);
+      final config = fixture.config.copyWith(
+        tokenSavingMode: false,
+        semanticQualityCheck: true,
+        semanticReviewScope: SemanticReviewScope.all,
+      );
+      final chapters = await fixture.inspect(config);
+      final store = _LegacyReviewCache(fixture.root);
+      Future<int> count(bool retry) => countReusableBlocks(
+        cacheStore: store,
+        inputPath: fixture.source.path,
+        chapters: chapters,
+        config: config.copyWith(retryIncompleteReviews: retry),
+      );
+      expect(await count(false), 1);
+      expect(await count(true), 0);
+      expect(store.writes, isEmpty);
+    },
+  );
+
   for (final identifier in [true, false]) {
     test(
       'metadata repack reuses paid bodies (package ID: $identifier)',
@@ -89,7 +180,15 @@ void main() {
         _book.last,
       ],
     );
-    final next = await fixture.run();
+    final inspected = await fixture.inspect(fixture.config);
+    final predicted = await countReusableBlocks(
+      cacheStore: fixture.cache,
+      inputPath: fixture.source.path,
+      chapters: inspected,
+      config: fixture.config,
+    );
+    final next = await fixture.run(chapters: inspected);
+    expect(predicted, next.job.cachedBlocks);
     expect(fixture.adapter.sourceTexts, [_editedText]);
     expect(next.job.cachedBlocks, 2);
     expect(_exportedChapters(next)['OPS/chapter-1.xhtml'], contains('铜水壶'));
@@ -351,6 +450,28 @@ class _RecordingCache extends TranslationCacheStore {
   ) async {
     await super.putBlockTranslation(cacheKey, translatedHtml);
     writes[cacheKey] = translatedHtml;
+  }
+}
+
+/// A single HTML row with an incomplete review predating checksVersion.
+class _LegacyReviewCache extends _RecordingCache {
+  _LegacyReviewCache(super.root);
+
+  String? _primary;
+  @override
+  Future<String?> getBlockTranslation(String cacheKey) async {
+    _primary ??= cacheKey;
+    if (cacheKey == _primary) {
+      return '<p>${_translations[_book.first.single]}</p>';
+    }
+    return jsonEncode({
+      'artifactVersion': 1,
+      'payload': base64Encode(
+        utf8.encode(
+          jsonEncode({'status': 'needsAttention', 'reason': 'invalidResponse'}),
+        ),
+      ),
+    });
   }
 }
 

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
@@ -60,6 +61,8 @@ part 'epub_response_dom_locker.dart';
 part 'epub_translator_paths.dart';
 part 'epub_token_saving_strategy.dart';
 part 'epub_incremental_cache.dart';
+part 'epub_trial.dart';
+part 'epub_cache_preflight.dart';
 part 'epub_chapter_memory_batch.dart';
 
 /// Orchestrates cache, book-memory, batch planning, and API translation.
@@ -1067,37 +1070,11 @@ class EpubChapterTranslator {
       for (int i = 0; i < invocationChapters.length; i++) {
         invocationIndexByPath.putIfAbsent(invocationChapters[i].path, () => i);
       }
-      final List<InspectedChapter> selectedChapters = chapters
-          .where((InspectedChapter chapter) => chapter.includeInTranslation)
-          .map(
-            (InspectedChapter chapter) => _prepareChapterForTarget(
-              chapter,
-              targetLanguage: config.targetLanguage,
-            ),
-          )
-          .toList();
-      // Book-order positions for the positional memory snapshots below.
-      // Entries are replaced, never reordered, so this stays valid.
-      final Map<String, int> selectedPositionByPath = <String, int>{};
-      for (int i = 0; i < selectedChapters.length; i++) {
-        selectedPositionByPath.putIfAbsent(selectedChapters[i].path, () => i);
-      }
+      final selectedChapters = _EpubCacheContext.prepare(chapters, config);
       final int totalBlocks = selectedChapters.fold<int>(
         0,
         (int sum, InspectedChapter chapter) => sum + chapter.blocks.length,
       );
-      // Stable across checkpoints/retries, but changes when the initial memory
-      // sample or preceding rolling-memory chapters change with the selection.
-      final String contextIdentity = sha256
-          .convert(
-            utf8.encode(
-              jsonEncode(
-                selectedChapters.map((chapter) => chapter.path).toList(),
-              ),
-            ),
-          )
-          .toString();
-
       if (selectedChapters.isEmpty) {
         throw const FormatException(
           'No chapters are selected. Check at least one chapter before starting translation.',
@@ -1374,50 +1351,14 @@ class EpubChapterTranslator {
         emit(currentJob, s.runLogCheckpointUnreadable);
       }
 
-      _run.sourceHints = BookSourceIndex.build(
-        selectedChapters,
-        trackMemorySignals: config.tokenSavingMode,
-      );
-      if (config.semanticQualityCheck) {
-        for (final chapter in selectedChapters) {
-          final seen = <String>{};
-          for (var index = 0; index < chapter.blocks.length; index++) {
-            final block = chapter.blocks[index];
-            _run.semanticEvidence.add(
-              block.sourceText,
-              before: index > 0 ? chapter.blocks[index - 1].sourceText : '',
-              after: index + 1 < chapter.blocks.length
-                  ? chapter.blocks[index + 1].sourceText
-                  : '',
-            );
-            // Audit a bounded sample of distinct substantial paragraphs, even
-            // without a deterministic risk flag. Repeated boilerplate is free.
-            if (seen.length < 4096 &&
-                block.sourceText.length >= 120 &&
-                seen.add(block.sourceText) &&
-                seen.length % 8 == 0) {
-              _run.semanticAuditSamples.add(
-                EpubRepacker.degradedKeyForBlock(
-                  chapterPath: chapter.path,
-                  blockId: block.id,
-                ),
-              );
-            }
-          }
-        }
-      }
+      _EpubCacheContext.indexSources(this, selectedChapters, config);
       emit(
         currentJob,
         s.runLogRestoringCache(selectedChapters.length, totalBlocks),
       );
       throwIfCancelled();
 
-      _BookMemory? bookMemory = userStyleProfile == null
-          ? null
-          : _BookMemory.empty.copyWith(
-              styleProfile: userStyleProfile,
-              styleProfileConfirmed: true,
-            );
+      _BookMemory? bookMemory = _EpubCacheContext.styleMemory(userStyleProfile);
       bool initialBookMemoryAttempted = false;
       _BookMemory? initialMemoryForRun = restoredMemory?.initialMemory;
       final chapterMemoryBatch = _ChapterMemoryBatch(
@@ -1439,6 +1380,22 @@ class EpubChapterTranslator {
       final List<({String path, _BookMemory memory})> memoryTimeline = [
         ...?restoredMemory?.timeline,
       ];
+      final cache = _EpubCacheContext(
+        owner: this,
+        config: config,
+        inputPath: inputPath,
+        chapters: selectedChapters,
+        selection: selectedChapters,
+        fingerprint: inputFingerprint,
+        style: userStyleProfile,
+        timeline: memoryTimeline,
+        hasCheckpoint: restoredMemory != null,
+        initialMemory: () => initialMemoryForRun,
+        liveMemory: () => bookMemory,
+      );
+      final selectedPositionByPath = cache.positions;
+      final bookMemorySnapshotFor = cache.snapshotFor;
+      final cacheContextForChapter = cache.contextFor;
       // 性能-#52: incremental write cursor for [recordMemoryTimeline].
       // Entries are append-only with strictly increasing positions (a
       // re-recorded earlier chapter is dropped, never rewritten), so the
@@ -1459,63 +1416,6 @@ class EpubChapterTranslator {
           'Restored book memory; skipping initial API generation.',
           tag: 'book-memory',
         );
-      }
-
-      /// Rolling-memory snapshot for [chapter]'s own time position: the
-      /// newest timeline entry strictly before the chapter in book order.
-      ///
-      /// 性能-#38: chapters are translated in book order and the timeline
-      /// only appends entries with strictly increasing positions, so the
-      /// selection cursor only moves forward — each timeline entry is
-      /// examined once per run instead of once per chapter (O(n) total,
-      /// not O(n^2)). A non-monotonic call resyncs via a fresh scan.
-      ///
-      /// P2-#16: when no earlier entry exists, the live memory is used as
-      /// the fallback only for a fresh run (or a restore that never
-      /// recorded a chapter, where the live memory is still the initial
-      /// memory). After a checkpoint restore with a non-empty timeline the
-      /// live rolling memory may already contain later chapters, so a
-      /// chapter with no earlier entry receives no memory rather than
-      /// leaking future content (positional snapshot isolation).
-      final MemorySnapshotCursor snapshotCursorState =
-          EpubChapterTranslator.memorySnapshotCursorForTest();
-
-      final snapshots = Expando<Map<String, Object?>>();
-      Map<String, Object?> serializeSnapshot(_BookMemory memory) =>
-          snapshots[memory] ??= memory.toJson();
-
-      Map<String, Object?>? snapshotFallback() {
-        final initial = initialMemoryForRun;
-        if (config.tokenSavingMode && initial != null) {
-          return serializeSnapshot(initial);
-        }
-        return EpubChapterTranslator.memorySnapshotFallbackForTest(
-          hasRestoredMemory: restoredMemory != null,
-          timelineIsEmpty: memoryTimeline.isEmpty,
-          liveMemory: bookMemory?.toJson(),
-        );
-      }
-
-      Map<String, Object?>? bookMemorySnapshotFor(InspectedChapter chapter) {
-        return EpubChapterTranslator.selectMemorySnapshotForTest(
-          timeline: memoryTimeline,
-          positionByPath: selectedPositionByPath,
-          chapterPath: chapter.path,
-          cursor: snapshotCursorState,
-          serialize: (Object memory) => config.tokenSavingMode
-              ? serializeSnapshot(memory as _BookMemory)
-              : (memory as _BookMemory).toJson(),
-          fallback: snapshotFallback,
-        );
-      }
-
-      final contextIds = Expando<String>();
-      String cacheContextForChapter(InspectedChapter chapter) {
-        if (!config.tokenSavingMode) return contextIdentity;
-        final snapshot = bookMemorySnapshotFor(chapter);
-        if (snapshot == null) return '$contextIdentity:unavailable';
-        return contextIds[snapshot] ??=
-            '$contextIdentity:${sha256.convert(utf8.encode(jsonEncode(snapshot)))}';
       }
 
       /// Records a chapter's post-update memory in the positional timeline.
@@ -1563,22 +1463,13 @@ class EpubChapterTranslator {
       }
 
       if (config.tokenSavingMode && restoredMemory == null) {
-        final _BookMemory? cachedInitial = await _memory
-            .readCachedInitialBookMemory(
-              config: config,
-              chapters: chapters,
-              includeStyleProfile: userStyleProfile == null,
-            );
-        throwIfCancelled();
-        if (cachedInitial != null) {
-          final _BookMemory seeded =
-              (userStyleProfile == null
-                      ? cachedInitial
-                      : cachedInitial.copyWith(
-                          styleProfile: userStyleProfile,
-                          styleProfileConfirmed: true,
-                        ))
-                  .withLockedGlossary(config.lockedGlossary);
+        final seeded = await _EpubCacheContext.cachedSeed(
+          this,
+          config,
+          chapters,
+          userStyleProfile,
+        );
+        if (seeded != null) {
           initialMemoryForRun ??= seeded;
           bookMemory = seeded;
           if (!config.autoApplyVerifiedCorrections) {
@@ -1587,63 +1478,31 @@ class EpubChapterTranslator {
         }
       }
 
-      final CacheRestorationResult restoration =
-          await CacheRestorationScanner(
-            readTranslation: _cacheStore.getBlockTranslation,
-            configuredApiKey: config.apiKey,
-          ).scan(
-            chapters: selectedChapters,
-            persistChapter: cacheSpool.save,
-            acceptCached: (chapter, block, html) async {
-              // Recheck this narrow guard on old cache entries without
-              // invalidating an otherwise reusable whole-book cache.
-              if (TranslationResponseGuard.isNonTranslationReply(
-                sourceText: block.sourceText,
-                translatedText: _ResponseHtml.parse(html).plainText,
-              )) {
-                return false;
-              }
-              return !config.semanticQualityCheck ||
-                  await _semanticReviewer.restore(
-                    config,
-                    chapter.path,
-                    block,
-                    html,
-                  );
-            },
-            cacheKeyFor: (InspectedChapter chapter, ExtractedBlock block) =>
-                _blockCacheKey(
-                  config,
-                  block,
-                  chapterPath: chapter.path,
-                  inputFingerprint: inputFingerprint,
-                  contextIdentity: cacheContextForChapter(chapter),
-                  confirmedStyleProfile: userStyleProfile,
-                ),
-            throwIfCancelled: throwIfCancelled,
-            onProgress: (CacheRestorationProgress progress) {
-              emit(
-                currentJob.copyWith(
-                  phase: TranslationJobPhase.cacheRestoration,
-                  progress: checkpointBlocks / totalBlocks,
-                  completedBlocks: checkpointBlocks,
-                  cachedBlocks: progress.cachedBlocks,
-                  resumedBlocks: previousState == null
-                      ? 0
-                      : progress.cachedBlocks,
-                  cacheScanScannedBlocks: progress.scannedBlocks,
-                  cacheScanTotalBlocks: progress.totalBlocks,
-                  currentChapter: s.runProgressRestoringCache,
-                  currentBlock: null,
-                ),
-                s.runLogCacheScanProgress(
-                  progress.scannedBlocks,
-                  progress.totalBlocks,
-                  progress.cachedBlocks,
-                ),
-              );
-            },
+      final restoration = await cache.scan(
+        chapters: selectedChapters,
+        spool: cacheSpool,
+        persistMigrations: true,
+        onProgress: (CacheRestorationProgress progress) {
+          emit(
+            currentJob.copyWith(
+              phase: TranslationJobPhase.cacheRestoration,
+              progress: checkpointBlocks / totalBlocks,
+              completedBlocks: checkpointBlocks,
+              cachedBlocks: progress.cachedBlocks,
+              resumedBlocks: previousState == null ? 0 : progress.cachedBlocks,
+              cacheScanScannedBlocks: progress.scannedBlocks,
+              cacheScanTotalBlocks: progress.totalBlocks,
+              currentChapter: s.runProgressRestoringCache,
+              currentBlock: null,
+            ),
+            s.runLogCacheScanProgress(
+              progress.scannedBlocks,
+              progress.totalBlocks,
+              progress.cachedBlocks,
+            ),
           );
+        },
+      );
       throwIfCancelled();
 
       int completedBlocks = restoration.cachedBlocks;
@@ -2199,12 +2058,6 @@ class EpubChapterTranslator {
         return endChapterIndex;
       }
 
-      final incrementalBookScope = _EpubIncrementalCache.bookScopeFor(
-        config: config,
-        inputPath: inputPath,
-        chapters: selectedChapters,
-      );
-
       Future<void> translateSingleChapter(int chapterIndex) async {
         throwIfCancelled();
         final InspectedChapter chapter = selectedChapters[chapterIndex];
@@ -2280,33 +2133,12 @@ class EpubChapterTranslator {
           contextIdentity: chapterCacheContext,
           confirmedStyleProfile: userStyleProfile,
         );
-        final incrementalCache = incrementalBookScope == null
-            ? null
-            : _EpubIncrementalCache(
-                artifacts: _artifactCache,
-                apiClient: _apiClient,
-                config: config,
-                bookScope: incrementalBookScope,
-                chapter: chapter,
-                cacheKeyFor: cacheKeyForBlock,
-                throwIfCancelled: throwIfCancelled,
-              );
-        final incrementalHits = <String>{};
-        final int chunkSize = config.tokenSavingMode
-            ? _bodyBudget(config).plannedChunkSize
-            : config.chunkSize;
-        final List<TranslationBlockBatch> batches = _batchPlanner.plan(
-          pendingBlocks: pendingBlocks,
-          chunkSize: chunkSize,
-          chapterBlocks: chapter.blocks,
-          chapterTitle: chapter.title,
-          estimateBlockBudget: config.tokenSavingMode
-              ? _strategy._estimateTokenSavingBlockBudget
-              : null,
-          // Positional snapshot: a retranslated earlier chapter must not
-          // see rolling memory that already contains later chapters.
-          bookMemory: bookMemorySnapshotFor(chapter),
+        final incrementalCache = cache.incrementalFor(
+          chapter,
+          cacheKeyFor: cacheKeyForBlock,
         );
+        final incrementalHits = <String>{};
+        final batches = cache.plan(chapter, pendingBlocks);
         emit(
           currentJob.copyWith(
             currentChapter: chapter.title,
@@ -3044,10 +2876,12 @@ class EpubChapterTranslator {
             if (reviewWarningsByChapter.containsKey(chapter.path) ||
                 degradedByChapter.containsKey(chapter.path))
               for (final block in chapter.blocks)
-                if (warningKeys.contains(EpubRepacker.degradedKeyForBlock(
-                  chapterPath: chapter.path,
-                  blockId: block.id,
-                )))
+                if (warningKeys.contains(
+                  EpubRepacker.degradedKeyForBlock(
+                    chapterPath: chapter.path,
+                    blockId: block.id,
+                  ),
+                ))
                   block.id,
           ],
           originalHtml:

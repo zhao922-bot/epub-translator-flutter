@@ -113,6 +113,7 @@ class TranslationDashboardState {
     // reported; UI layers can listen and show a Snackbar with an
     // "open app settings" action.
     this.permissionNoticeId = 0,
+    this.pendingReviewRetry = false,
   });
 
   final TranslationConfig config;
@@ -130,6 +131,9 @@ class TranslationDashboardState {
   final bool isSaving;
   final bool isSharing;
   final int permissionNoticeId;
+
+  /// One-shot consent while waiting for style confirmation on this inspection.
+  final bool pendingReviewRetry;
 
   bool get isRunActive {
     final TranslationJobStatus? status = job?.status;
@@ -177,8 +181,16 @@ class TranslationDashboardState {
     bool? isSaving,
     bool? isSharing,
     int? permissionNoticeId,
+    bool? pendingReviewRetry,
   }) {
     return TranslationDashboardState(
+      pendingReviewRetry:
+          (pendingReviewRetry ?? this.pendingReviewRetry) &&
+          (job == _unset || identical(job, this.job)) &&
+          (config == null || identical(config, this.config)) &&
+          (inputPath == null || inputPath == this.inputPath) &&
+          (inspectedChapters == null ||
+              identical(inspectedChapters, this.inspectedChapters)),
       config: config ?? this.config,
       inputPath: inputPath ?? this.inputPath,
       outputDirectory: outputDirectory ?? this.outputDirectory,
@@ -1584,8 +1596,10 @@ class TranslationDashboardController
       );
       return false;
     }
+    final retryReviews = retryReviewOnce || state.pendingReviewRetry;
     if (selectedBlocks > 0 && state.requiresStyleProfileConfirmation) {
       state = state.copyWith(
+        pendingReviewRetry: retryReviews,
         logs: <String>[...state.logs, _s.logConfirmStyleBeforeTranslate],
       );
       return false;
@@ -1766,7 +1780,7 @@ class TranslationDashboardController
       final TranslationRunResult result = await repository.translateChapters(
         inputPath: state.inputPath,
         outputDirectory: state.outputDirectory,
-        config: retryReviewOnce
+        config: retryReviews
             ? state.config.copyWith(
                 semanticQualityCheck: true,
                 retryIncompleteReviews: true,
@@ -2390,11 +2404,12 @@ class TranslationDashboardController
       chapterSelection: wasTranslationFailure || job.isBudgetPaused
           ? job.selectedChapterPaths
           : null,
+      // A one-off review must not silently buy a new style analysis.
+      // Missing profiles can be edited or generated at the confirmation step.
       generateStyle:
-          !wasTranslationFailure ||
-          // Unknown selection (pre-1.4.3 job): the old job predates style
-          // profiles, so generate one rather than silently skipping.
-          (job.selectedChapterPaths?.isNotEmpty ?? true),
+          !retryReviewOnce &&
+          (!wasTranslationFailure ||
+              (job.selectedChapterPaths?.isNotEmpty ?? true)),
       preserveResumeHint: true,
       preservedJobId: resumePausedInspection ? job.id : null,
       preservedApiUsage: resumePausedInspection ? job.apiUsage : null,

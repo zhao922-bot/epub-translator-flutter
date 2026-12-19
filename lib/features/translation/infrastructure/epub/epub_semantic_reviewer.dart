@@ -222,6 +222,7 @@ class _EpubSemanticReviewer {
     String draft, {
     bool allowSkip = true,
     bool resumeVerification = false,
+    bool persistMigrations = true,
     Map<String, String> knownTerms = const {},
   }) async {
     final key = _scopeKey(chapter, block.id);
@@ -244,7 +245,7 @@ class _EpubSemanticReviewer {
         }
       }
     }
-    if (sanitized) {
+    if (persistMigrations && sanitized) {
       await owner._artifactCache.write(
         _reviewKey(config, chapter, block, draft),
         entry!,
@@ -289,7 +290,7 @@ class _EpubSemanticReviewer {
     } else {
       owner._run.consistencyFindings[key] = findings;
     }
-    if (entry != null && entry['checksVersion'] != 2) {
+    if (persistMigrations && entry != null && entry['checksVersion'] != 2) {
       await owner._artifactCache.write(
         _reviewKey(config, chapter, block, draft),
         {

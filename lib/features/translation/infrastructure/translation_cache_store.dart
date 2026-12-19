@@ -1242,6 +1242,10 @@ class TranslationCacheStore {
     return File(path.join(root.path, 'book_usage', '$key.json'));
   }
 
+  /// Resolve the platform directory on the main isolate before a read-only
+  /// worker opens its own store. This does not create the cache directory.
+  Future<String> cacheRootPath() async => (await _cacheRoot()).path;
+
   Future<Directory> _cacheRoot() async {
     if (_rootOverride != null) return _rootOverride;
     final Future<Directory>? pending = _rootFuture;

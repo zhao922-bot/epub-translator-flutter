@@ -11,6 +11,38 @@ class _ProtectedSlotRenderException extends FormatException {
   const _ProtectedSlotRenderException(super.message);
 }
 
+/// Protected anchors use a separate request format with no incremental proof.
+class _BodyBatchParts {
+  final htmlBlocks = <ExtractedBlock>[];
+  final plainText = <String, _PlainBodyText>{};
+  final slotRequests = <_ProtectedSlotRequest>[];
+
+  void add(ExtractedBlock block, TranslationConfig config, String chapterPath) {
+    final plain = config.tokenSavingMode
+        ? _PlainBodyText.fromBlock(block)
+        : null;
+    if (plain != null) {
+      plainText[block.id] = plain;
+    } else {
+      final template = _EpubTranslationStrategy._tryParseProtectedSlots(
+        block.sourceHtml,
+      );
+      if (template != null && template.hasProtectedAnchors) {
+        slotRequests.add(
+          _ProtectedSlotRequest(
+            id: block.id,
+            block: block,
+            template: template,
+            chapterPath: chapterPath,
+          ),
+        );
+        return;
+      }
+    }
+    htmlBlocks.add(block);
+  }
+}
+
 /// Owns HTML, protected-slot, and cross-file footnote translation strategies,
 /// including response validation, prompt rules, splitting, retries, and fallback.
 /// Every request goes through the invocation owner; child work shares the outer
@@ -285,9 +317,10 @@ class _EpubTranslationStrategy {
     _ReadReusableBody? readReusable,
     _RememberReusableBody? rememberReusable,
   }) async {
-    final List<ExtractedBlock> htmlBlocks = <ExtractedBlock>[];
-    final plainText = <String, _PlainBodyText>{};
-    final List<_ProtectedSlotRequest> slotRequests = <_ProtectedSlotRequest>[];
+    final parts = _BodyBatchParts();
+    final htmlBlocks = parts.htmlBlocks;
+    final plainText = parts.plainText;
+    final slotRequests = parts.slotRequests;
     final Map<String, String> translatedById = <String, String>{};
     final blocksById = {for (final block in batch.blocks) block.id: block};
     final Future<void> Function(String, String)? onDraftValidated =
@@ -316,29 +349,7 @@ class _EpubTranslationStrategy {
           continue;
         }
       }
-      final plain = config.tokenSavingMode
-          ? _PlainBodyText.fromBlock(block)
-          : null;
-      if (plain != null) {
-        plainText[block.id] = plain;
-        htmlBlocks.add(block);
-        continue;
-      }
-      final ProtectedAnchorTextSlots? template = _tryParseProtectedSlots(
-        block.sourceHtml,
-      );
-      if (template != null && template.hasProtectedAnchors) {
-        slotRequests.add(
-          _ProtectedSlotRequest(
-            id: block.id,
-            block: block,
-            template: template,
-            chapterPath: chapterPath ?? '',
-          ),
-        );
-        continue;
-      }
-      htmlBlocks.add(block);
+      parts.add(block, config, chapterPath ?? '');
     }
 
     if (htmlBlocks.isNotEmpty) {

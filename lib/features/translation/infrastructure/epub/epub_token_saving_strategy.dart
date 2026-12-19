@@ -303,6 +303,12 @@ typedef _RememberReusableBody =
       Map<String, String> translated,
     );
 
+typedef _BodyGroup = ({
+  List<ExtractedBlock> blocks,
+  Map<String, dynamic> data,
+  _BodyRequestSize size,
+});
+
 /// Keeps checked rows and sends at most one smaller grouped repair for
 /// the remaining body blocks before using the existing atomic fallback.
 class _TokenSavingBodyStrategy {
@@ -311,31 +317,18 @@ class _TokenSavingBodyStrategy {
   final _EpubTranslationStrategy strategy;
   EpubChapterTranslator get owner => strategy.owner;
 
-  Future<List<String>> translate({
-    required Dio dio,
-    required TranslationConfig config,
-    required TranslationBlockBatch batch,
-    required Map<String, _PlainBodyText> plainText,
-    String? chapterPath,
-    Duration? retryDelayOverride,
-    CancelToken? cancelToken,
-    int? fallbackWindow,
-    Future<void> Function(String, String)? onValidated,
-    _ReadReusableBody? readReusable,
-    _RememberReusableBody? rememberReusable,
-  }) async {
-    final accepted = <String, String>{};
+  /// Split lazily so each previous response can still update the adaptive
+  /// budget before the next request is planned, including cache-only reads.
+  Iterable<_BodyGroup> planGroups(
+    TranslationConfig config,
+    TranslationBlockBatch batch,
+    Map<String, _PlainBodyText> plainText, {
+    List<ExtractedBlock>? repairBlocks,
+    Map<String, _BodyRepairReason> failures = const {},
+  }) {
     final budget = owner._bodyBudget(config);
-    final failures = <String, _BodyRepairReason>{};
-    final originals = {for (final block in batch.blocks) block.id: block};
-    if (originals.length != batch.blocks.length) {
-      throw const FormatException('Requested block ids must be unique.');
-    }
-
-    Future<void> runGroup(
-      List<ExtractedBlock> blocks, {
-      required bool repair,
-    }) async {
+    final repair = repairBlocks != null;
+    Iterable<_BodyGroup> split(List<ExtractedBlock> blocks) sync* {
       owner._run.throwIfCancelled();
       final TranslationBatchContext context = strategy._bodyRequestContext(
         config,
@@ -369,11 +362,41 @@ class _TokenSavingBodyStrategy {
       if (blocks.length > 1 &&
           (!size.fits || size.bodyEstimate > budget.targetBodyTokens)) {
         final int half = blocks.length ~/ 2;
-        await runGroup(blocks.sublist(0, half), repair: repair);
-        await runGroup(blocks.sublist(half), repair: repair);
+        yield* split(blocks.sublist(0, half));
+        yield* split(blocks.sublist(half));
         return;
       }
       data['max_tokens'] = size.wireOutput;
+      yield (blocks: blocks, data: data, size: size);
+    }
+
+    return split(repairBlocks ?? batch.blocks);
+  }
+
+  Future<List<String>> translate({
+    required Dio dio,
+    required TranslationConfig config,
+    required TranslationBlockBatch batch,
+    required Map<String, _PlainBodyText> plainText,
+    String? chapterPath,
+    Duration? retryDelayOverride,
+    CancelToken? cancelToken,
+    int? fallbackWindow,
+    Future<void> Function(String, String)? onValidated,
+    _ReadReusableBody? readReusable,
+    _RememberReusableBody? rememberReusable,
+  }) async {
+    final accepted = <String, String>{};
+    final budget = owner._bodyBudget(config);
+    final failures = <String, _BodyRepairReason>{};
+    final originals = {for (final block in batch.blocks) block.id: block};
+    if (originals.length != batch.blocks.length) {
+      throw const FormatException('Requested block ids must be unique.');
+    }
+
+    Future<void> runGroup(_BodyGroup group, {required bool repair}) async {
+      final (:blocks, :data, :size) = group;
+      final textById = repair ? const <String, _PlainBodyText>{} : plainText;
       if (!repair && readReusable != null) {
         final reused = await readReusable(blocks, data);
         if (blocks.every((block) => reused.containsKey(block.id))) {
@@ -518,7 +541,9 @@ class _TokenSavingBodyStrategy {
       }
     }
 
-    await runGroup(batch.blocks, repair: false);
+    for (final group in planGroups(config, batch, plainText)) {
+      await runGroup(group, repair: false);
+    }
     final pending = [
       for (final block in batch.blocks)
         if (failures.containsKey(block.id)) block,
@@ -532,7 +557,15 @@ class _TokenSavingBodyStrategy {
           .any((block) => failures[block.id] == _BodyRepairReason.truncated);
       final int limit = hadTruncation ? min(3, max(1, pending.length ~/ 2)) : 4;
       final int end = min(start + limit, pending.length);
-      await runGroup(pending.sublist(start, end), repair: true);
+      for (final group in planGroups(
+        config,
+        batch,
+        plainText,
+        repairBlocks: pending.sublist(start, end),
+        failures: failures,
+      )) {
+        await runGroup(group, repair: true);
+      }
       start = end;
     }
     final remaining = [

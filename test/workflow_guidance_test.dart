@@ -2,11 +2,14 @@ import 'package:epub_translator_flutter/features/settings/application/settings_c
 import 'package:epub_translator_flutter/features/settings/infrastructure/settings_store.dart';
 import 'package:epub_translator_flutter/features/translation/application/translation_dashboard_controller.dart';
 import 'package:epub_translator_flutter/features/translation/domain/models/inspected_chapter.dart';
+import 'package:epub_translator_flutter/features/translation/domain/models/model_pricing.dart';
 import 'package:epub_translator_flutter/features/translation/domain/models/translation_config.dart';
 import 'package:epub_translator_flutter/features/translation/domain/models/translation_job.dart';
 import 'package:epub_translator_flutter/features/translation/domain/models/translation_style_profile.dart';
 import 'package:epub_translator_flutter/features/translation/domain/repositories/translation_repository.dart';
 import 'package:epub_translator_flutter/features/translation/presentation/pages/translation_dashboard_page.dart';
+import 'package:epub_translator_flutter/features/translation/presentation/widgets/translation_preflight.dart';
+import 'package:epub_translator_flutter/features/translation/presentation/widgets/trial_translation_button.dart';
 import 'package:epub_translator_flutter/features/translation/presentation/workbench_strings.dart';
 import 'package:epub_translator_flutter/shared/localization/app_strings.dart';
 import 'package:flutter/material.dart';
@@ -122,6 +125,15 @@ Future<_Controller> _mount(
     ProviderScope(
       overrides: [
         settingsStoreProvider.overrideWithValue(_Settings()),
+        cacheCheckProvider.overrideWithValue(
+          ({
+            required cacheStore,
+            required inputPath,
+            required chapters,
+            required config,
+            confirmedStyleProfile,
+          }) async => chapters.single.blocks.length,
+        ),
         appStringsProvider.overrideWithValue(_strings),
         translationDashboardProvider.overrideWith((ref) => controller),
       ],
@@ -141,6 +153,49 @@ Future<void> _tap(WidgetTester tester, String text) async {
 }
 
 void main() {
+  testWidgets(
+    'preflight updates estimated fees and drops stale cache counts after a trial',
+    (tester) async {
+      final controller = await _mount(
+        tester,
+        chapter: _chapter,
+        styleEnabled: false,
+      );
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(TranslationDashboardPage)),
+        listen: false,
+      );
+      final config = container.read(translationDashboardProvider).config;
+      controller.syncSettings(
+        config.copyWith(
+          prices: {
+            config.pricingKey: const ModelPricing(
+              currency: 'CNY',
+              input: 1,
+              output: 3,
+            ),
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Try first 1 block'), findsOneWidget);
+      expect(
+        find.textContaining('Rough cost at current rates CNY'),
+        findsOneWidget,
+      );
+      await _tap(tester, 'Check local cache');
+      expect(find.textContaining('Estimated reuse 1 / 1'), findsOneWidget);
+      container.read(trialRevisionProvider.notifier).state++;
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Estimated reuse'), findsNothing);
+      controller.syncSettings(config);
+      await tester.pumpAndSettle();
+      await _tap(tester, 'Set model prices to estimate cost');
+      expect(find.text('/settings'), findsOneWidget);
+      expect(controller.translations, 0);
+    },
+  );
+
   testWidgets(
     'inspection discloses API charges and offers an explicit local path',
     (tester) async {

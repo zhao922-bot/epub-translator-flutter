@@ -1810,6 +1810,59 @@ void main() {
     },
   );
 
+  for (final change in ['none', 'chapters', 'config']) {
+    test(
+      'review retry survives style confirmation only for original scope ($change)',
+      () async {
+        final repository = _SuccessfulInspectionRepository();
+        final controller = TranslationDashboardController(
+          repository: repository,
+          historyStore: _MemoryJobHistoryStore(
+            initial: const [
+              TranslationJob(
+                id: 'previous',
+                phase: TranslationJobPhase.translation,
+                selectedChapterPaths: ['chapter.xhtml'],
+                inputPath: 'book.epub',
+                outputPath: 'out.epub',
+                qualityReportPath: 'out.quality.json',
+                status: TranslationJobStatus.completed,
+                progress: 1,
+                styleProfileEnabled: false,
+              ),
+            ],
+          ),
+        );
+        addTearDown(controller.dispose);
+        await Future<void>.delayed(Duration.zero);
+        controller.syncSettings(
+          controller.state.config.copyWith(styleProfileEnabled: true),
+        );
+        await controller.retryJob('previous', retryReviewOnce: true);
+        expect(repository.styleGenerateCount, 0);
+        expect(repository.translateCount, 0);
+        expect(controller.state.pendingReviewRetry, isTrue);
+        controller.confirmStyleProfile();
+        if (change == 'chapters') {
+          controller.toggleChapterInclusion('chapter.xhtml', false);
+          controller.toggleChapterInclusion('chapter.xhtml', true);
+        } else if (change == 'config') {
+          controller.syncSettings(
+            controller.state.config.copyWith(model: 'different'),
+          );
+        }
+        await controller.startTranslation();
+        expect(repository.translateCount, 1);
+        expect(
+          repository.lastTranslationConfig!.retryIncompleteReviews,
+          change == 'none',
+        );
+        expect(controller.state.pendingReviewRetry, isFalse);
+        expect(controller.state.config.retryIncompleteReviews, isFalse);
+      },
+    );
+  }
+
   test(
     'retries a failed translation by inspecting then translating again',
     testOn: 'windows',

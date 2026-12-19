@@ -1,5 +1,6 @@
 import '../../../../shared/logging/app_logger.dart';
 import 'model_capability_profile.dart';
+import 'model_pricing.dart';
 
 export 'model_capability_profile.dart'
     show
@@ -57,6 +58,7 @@ class TranslationConfig {
     this.useStreamingApi = false,
     this.tokenSavingMode = false,
     this.maxBookTokens = 0,
+    this.prices = const {},
   });
 
   final String apiBaseUrl;
@@ -126,6 +128,9 @@ class TranslationConfig {
   /// Cumulative estimate threshold across requests for the same book/task.
   /// A zero value leaves the book unbounded.
   final int maxBookTokens;
+  final Map<String, ModelPricing> prices;
+  String get pricingKey => ModelPricing.keyFor(apiBaseUrl, model);
+  ModelPricing? get pricing => prices[pricingKey];
 
   static const int maxBookTokenBudget = 1000000000;
 
@@ -245,6 +250,7 @@ class TranslationConfig {
     bool? useStreamingApi,
     bool? tokenSavingMode,
     int? maxBookTokens,
+    Map<String, ModelPricing>? prices,
   }) {
     return TranslationConfig(
       apiBaseUrl: apiBaseUrl ?? this.apiBaseUrl,
@@ -254,6 +260,7 @@ class TranslationConfig {
       useStreamingApi: useStreamingApi ?? this.useStreamingApi,
       tokenSavingMode: tokenSavingMode ?? this.tokenSavingMode,
       maxBookTokens: maxBookTokens ?? this.maxBookTokens,
+      prices: prices ?? this.prices,
       apiKey: apiKey ?? this.apiKey,
       model: model ?? this.model,
       apiProviderSelection: apiProviderSelection ?? this.apiProviderSelection,
@@ -334,6 +341,10 @@ class TranslationConfig {
       'useStreamingApi': useStreamingApi,
       'tokenSavingMode': tokenSavingMode,
       'maxBookTokens': maxBookTokens,
+      if (prices.isNotEmpty)
+        'modelPrices': prices.map(
+          (key, value) => MapEntry(key, value.toJson()),
+        ),
     };
   }
 
@@ -554,6 +565,7 @@ class TranslationConfig {
       httpProxy: _readTrimmedStringAllowEmpty(json['httpProxy']),
       useStreamingApi: json['useStreamingApi'] == true,
       tokenSavingMode: json['tokenSavingMode'] == true,
+      prices: ModelPricing.readAll(json['modelPrices']),
       maxBookTokens: _readBoundedInt(
         json['maxBookTokens'],
         fallback: 0,

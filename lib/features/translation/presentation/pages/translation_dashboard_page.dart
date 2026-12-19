@@ -17,6 +17,8 @@ import '../widgets/book_token_budget_dialog.dart';
 import '../widgets/translation_inputs.dart';
 import '../widgets/translation_logs.dart';
 import '../widgets/translation_overview.dart';
+import '../widgets/translation_preflight.dart';
+import '../widgets/trial_translation_button.dart';
 import '../widgets/translation_style_profile_card.dart';
 import '../widgets/translation_workflow_steps.dart';
 import '../workbench_strings.dart';
@@ -232,6 +234,7 @@ class _DashboardInputs extends ConsumerWidget {
           reviewRequests: s.config.maxSemanticReviewRequests,
           reviewTokens: s.config.maxSemanticReviewTokens,
           budgetPaused: s.job?.isBudgetPaused ?? false,
+          pendingReviewRetry: s.pendingReviewRetry,
           canResume: s.job?.canResumeTranslation ?? false,
           styleEnabled: s.config.styleProfileEnabled,
           hasApiSettings: _hasApiSettings(s.config),
@@ -416,6 +419,17 @@ class _DashboardInputs extends ConsumerWidget {
               ? null
               : controller.pickOutputDirectory,
         ),
+        if (inputs.pendingReviewRetry)
+          Text(
+            zh
+                ? '已选仅本次补审。确认风格后开始翻译将补做未完成的复核，可能产生 API 费用。更改设置或章节选择会取消补审。'
+                : 'One-time review retry selected. After confirming the style, starting translation will retry incomplete reviews and may incur API charges. Changing settings or chapters cancels this retry.',
+          )
+        else if (selectedBlocks > 0) ...[
+          if (!isRunActive && !inputs.budgetPaused)
+            const TrialTranslationButton(),
+          const TranslationPreflight(),
+        ],
         const SizedBox(height: 12),
       ],
     );

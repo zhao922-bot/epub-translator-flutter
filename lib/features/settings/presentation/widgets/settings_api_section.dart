@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'model_price_button.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../shared/localization/app_strings.dart';
@@ -321,6 +322,7 @@ class SettingsApiSectionState extends ConsumerState<SettingsApiSection> {
               },
             ),
           ),
+          ModelPriceButton(enabled: endpointEditingEnabled),
           SwitchListTile.adaptive(
             key: const ValueKey('settings-use-streaming-api'),
             contentPadding: EdgeInsets.zero,

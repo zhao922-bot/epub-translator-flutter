@@ -16,7 +16,7 @@
 
 ## 下载与升级
 
-当前源码版本：**1.7.8+61**。已发布的 Android 安装包与 SHA-256 校验文件见 [1.7.7 发布页](https://github.com/zhao922-bot/epub-translator-flutter/releases/tag/v1.7.7)。
+当前源码版本：**1.8.0+62**。已发布的 Android 安装包与 SHA-256 校验文件见 [1.7.7 发布页](https://github.com/zhao922-bot/epub-translator-flutter/releases/tag/v1.7.7)。
 
 | 平台 | 下载 | 使用方式 |
 | --- | --- | --- |
@@ -36,7 +36,13 @@
 4. **确认风格并翻译**：按需生成、修改书籍风格档案，再开始翻译。中断后可继续，符合当前配置的有效缓存会被复用。
 5. **检查并导出**：查看完成状态、警告和可选复核建议，将导出的 EPUB 保存到下载目录或交给阅读器打开。
 
-首次使用建议先选一个短章节，确认模型、译文风格与费用符合预期。
+检查书籍并按需确认风格后，可一键试译已选章节的前 3 个文本块，也可以自选某一章的起止块或试译整章。试译结果逐块展示原文和译文，继续翻译时沿用原来的章节选择。试译不导出 EPUB，API 用量计入本书预算。
+
+### 规划翻译用量
+
+- 经济方案开启 Token 节省模式，关闭风格分析和语义复核。均衡方案启用风格档案并复核风险段落，高质量方案将复核范围扩大到全部段落。复核仍受请求数和 Token 预算限制。切换前可查看具体改动，手动修改后可保留自定义组合。
+- 在接口设置中为当前模型填写每百万 Token 的输入、输出和可选缓存命中价格，支持人民币和美元。工作台根据所选章节的 Token 区间与最低、最高单价粗估费用。缓存预检查的结果单独展示。历史用量按当前单价折算，切换模型或服务商未完整返回用量时，估算可能偏离实际账单。
+- 本地缓存预检查无需调用模型。更换模型、风格或术语后请重新检查。试译与正式翻译的上下文一致且校验通过时可以复用译文。节省模式下，缺少全书记忆的试译缓存会单独保存。实际复用以正式运行时的校验为准，复核等步骤仍可能发起请求。
 
 ## 主要功能
 
@@ -106,7 +112,7 @@ Windows 需要 Visual Studio 的“使用 C++ 的桌面开发”组件。打包�
 powershell -ExecutionPolicy Bypass -File tool\package_windows.ps1
 
 # Windows EXE 安装包：需 Inno Setup 6.3+，先完成上述打包
-ISCC /DAppVersion=1.7.8 tool\windows_installer.iss
+ISCC /DAppVersion=1.8.0 tool\windows_installer.iss
 
 # Android：需 Android SDK 与 JDK（发布使用 JDK 21）
 # 将 android/key.properties.example 复制为 android/key.properties，填写本机签名配置
