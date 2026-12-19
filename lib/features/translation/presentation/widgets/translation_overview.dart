@@ -5,11 +5,14 @@ import '../../../../shared/localization/app_strings.dart';
 import '../../../../shared/localization/book_budget_strings.dart';
 import '../../../../shared/platform/platform_utils.dart';
 import '../../../../shared/widgets/section_card.dart';
+import '../../domain/models/model_pricing.dart';
 import '../../domain/models/translation_job.dart';
 import '../../domain/models/translation_run_estimate.dart';
+import '../../domain/models/translation_token_usage.dart';
 import '../pages/translation_review_page.dart';
 import '../workbench_strings.dart';
 import 'translation_run_details.dart';
+import 'translation_runtime_progress.dart';
 
 class TranslationOverview extends StatelessWidget {
   const TranslationOverview({
@@ -20,6 +23,8 @@ class TranslationOverview extends StatelessWidget {
     required this.onSaveToDownloadsPressed,
     required this.canTranslate,
     this.estimate,
+    this.isPaused = false,
+    this.pricing,
     this.maxBookTokens = 0,
     this.onResumeBudgetPaused,
     this.onPreviewWarnings,
@@ -45,6 +50,8 @@ class TranslationOverview extends StatelessWidget {
   final bool isSaving;
   final bool isSharing;
   final TranslationRunEstimate? estimate;
+  final bool isPaused;
+  final ModelPricing? pricing;
   final int maxBookTokens;
   final VoidCallback? onResumeBudgetPaused;
   final VoidCallback? onPreviewWarnings;
@@ -63,24 +70,25 @@ class TranslationOverview extends StatelessWidget {
     final TranslationJobStatus status =
         job?.status ?? TranslationJobStatus.idle;
     final bool canExport = job?.hasExportableEpub ?? false;
-    final bool paused = job?.isBudgetPaused ?? false;
+    final bool liveRun =
+        job != null &&
+        job!.phase != TranslationJobPhase.inspection &&
+        (status == TranslationJobStatus.running ||
+            status == TranslationJobStatus.queued);
+    final bool manuallyPaused = liveRun && isPaused;
+    final usage = TranslationTokenUsage(job?.apiUsage ?? const {});
     final bool hasWarnings =
         status == TranslationJobStatus.completedWithWarnings;
     final String? reportPath = job?.qualityReportPath;
-    final String statusText = strings.jobStatusLabel(status);
+    final String statusText = manuallyPaused
+        ? (strings.isChinese ? '已暂停' : 'Paused')
+        : strings.jobStatusLabel(status);
     final double progress = (job?.progress ?? 0).clamp(0.0, 1.0);
     final int percent = (progress * 100).round();
     final bool restoringCache =
         job?.phase == TranslationJobPhase.cacheRestoration;
-    final bool continuingFromCache =
-        job?.phase == TranslationJobPhase.translation &&
-        (job?.cachedBlocks ?? 0) > 0 &&
-        (job?.cacheScanTotalBlocks ?? 0) > 0 &&
-        job!.cacheScanScannedBlocks >= job!.cacheScanTotalBlocks;
     final String? progressTitle = restoringCache
         ? strings.cacheRestorationTitle
-        : continuingFromCache
-        ? strings.continuingTranslation
         : job?.currentChapter;
 
     return SectionCard(
@@ -162,7 +170,7 @@ class TranslationOverview extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 12),
-          if (paused) ...<Widget>[
+          if (job?.isBudgetPaused == true) ...<Widget>[
             Semantics(liveRegion: true, child: Text(strings.budgetPausedBody)),
             if (onResumeBudgetPaused != null)
               FilledButton.tonalIcon(
@@ -250,38 +258,49 @@ class TranslationOverview extends StatelessWidget {
             ),
             const SizedBox(height: 12),
           ],
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: <Widget>[
-              if ((job?.totalBlocks ?? 0) > 0)
-                _MetaText(
-                  '${strings.blocksLabel}: ${job!.completedBlocks}/${job!.totalBlocks}',
-                ),
-              if (estimate case final TranslationRunEstimate e
-                  when e.hasRuntimeData && !canExport && !paused)
-                _MetaText('${strings.etaLabel}: ${e.remainingLabel(strings)}'),
-              if (estimate case final TranslationRunEstimate e
-                  when e.hasSelection && !canExport)
-                _MetaText(
-                  strings.approximateEstimateSummary(
-                    e.estimatedApiBatches,
-                    e.estimatedInputTokens,
+          if (liveRun)
+            TranslationRuntimeProgress(
+              key: ValueKey((job!.id, job!.runStartedAt)),
+              job: job!,
+              strings: strings,
+              estimate: estimate,
+              isPaused: manuallyPaused,
+              pricing: pricing,
+              maxBookTokens: maxBookTokens,
+            )
+          else
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: <Widget>[
+                if (!restoringCache && (job?.totalBlocks ?? 0) > 0)
+                  _MetaText(
+                    '${strings.blocksLabel}: ${job!.completedBlocks}/${job!.totalBlocks}',
                   ),
-                ),
-              if (estimate case final TranslationRunEstimate e
-                  when e.hasSelection && e.bookTokensHigh > 0 && !canExport)
-                _MetaText(
-                  strings.estimatedBookTokenRange(
-                    e.bookTokensLow,
-                    e.bookTokensHigh,
-                    usesObservedUsage: e.hasObservedBookUsage,
+                if (job?.phase == TranslationJobPhase.translation &&
+                    (job?.cachedBlocks ?? 0) > 0)
+                  _MetaText(strings.verifiedCacheSummary(job!.cachedBlocks)),
+                if (estimate case final TranslationRunEstimate e
+                    when e.hasSelection && !canExport)
+                  _MetaText(
+                    strings.approximateEstimateSummary(
+                      e.estimatedApiBatches,
+                      e.estimatedInputTokens,
+                    ),
                   ),
-                ),
-              if (maxBookTokens > 0 && !canExport)
-                _MetaText(strings.bookBudgetThreshold(maxBookTokens)),
-            ],
-          ),
+                if (estimate case final TranslationRunEstimate e
+                    when e.hasSelection && e.bookTokensHigh > 0 && !canExport)
+                  _MetaText(
+                    strings.estimatedBookTokenRange(
+                      e.bookTokensLow,
+                      e.bookTokensHigh,
+                      usesObservedUsage: e.hasObservedBookUsage,
+                    ),
+                  ),
+                if (maxBookTokens > 0 && !canExport && usage.maxBookTokens == 0)
+                  _MetaText(strings.bookBudgetThreshold(maxBookTokens)),
+              ],
+            ),
           if (job?.currentBlock?.isNotEmpty == true) ...<Widget>[
             const SizedBox(height: 8),
             Text(
@@ -293,7 +312,8 @@ class TranslationOverview extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
             ),
           ],
-          if (job != null &&
+          if (!liveRun &&
+              job != null &&
               (job!.apiUsage.isNotEmpty || job!.qualityReportPath != null))
             TranslationRunDetails(
               jobId: job!.id,

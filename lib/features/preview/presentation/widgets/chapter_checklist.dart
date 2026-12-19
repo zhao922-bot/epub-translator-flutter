@@ -21,6 +21,7 @@ class ChapterChecklist extends StatefulWidget {
     required this.onToggle,
     required this.onReset,
     required this.onPreset,
+    this.onClose,
   });
   final List<PreviewChapter> chapters;
   final int selectedIndex;
@@ -32,6 +33,7 @@ class ChapterChecklist extends StatefulWidget {
   final ValueChanged<bool> onWarningsOnlyChanged;
   final void Function(String, bool) onToggle;
   final VoidCallback onReset;
+  final VoidCallback? onClose;
   final ValueChanged<ChapterSelectionPreset> onPreset;
 
   @override
@@ -99,6 +101,8 @@ class _ChapterChecklistState extends State<ChapterChecklist> {
                       onPressed: widget.enabled ? widget.onReset : null,
                       child: Text(strings.resetSelection),
                     ),
+                    if (widget.onClose != null)
+                      CloseButton(onPressed: widget.onClose),
                   ],
                 ),
                 Text(

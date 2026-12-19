@@ -11,6 +11,8 @@ class JobSummary {
     required this.isActive,
     required this.canOpenOutput,
     required this.canRetry,
+    this.inputPath = '',
+    this.outputDirectory = '',
     this.retryBlocked = false,
     this.canResume = false,
     this.phaseLabel = '',
@@ -27,6 +29,8 @@ class JobSummary {
   final String title;
   final TranslationJobStatus status;
   final String progressLabel;
+  final String inputPath;
+  final String outputDirectory;
   final String outputPath;
   final String? errorMessage;
   final bool isActive;
@@ -41,4 +45,18 @@ class JobSummary {
   final int degradedBlockCount;
 
   bool get hasWarnings => status == TranslationJobStatus.completedWithWarnings;
+
+  bool matches(String query, TranslationJobStatus? filter) {
+    if (filter != null && status != filter) return false;
+    String normalize(String text) => text.toLowerCase().replaceAll(r'\', '/');
+    final needle = normalize(query.trim());
+    return needle.isEmpty ||
+        [
+          title,
+          inputPath,
+          outputDirectory,
+          outputPath,
+          ?qualityReportPath,
+        ].any((value) => normalize(value).contains(needle));
+  }
 }

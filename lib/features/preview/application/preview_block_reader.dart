@@ -6,6 +6,24 @@ import '../../translation/infrastructure/epub/xhtml_html_compatibility.dart';
 
 typedef PreviewBlockText = ({String source, String translation});
 
+/// Both the reader and the warning dialog render bounded, UTF-16-safe pages.
+const previewPageSize = 4000;
+
+String previewPageText(String text, int page) {
+  int boundary(int index) {
+    if (index >= text.length) return text.length;
+    if (index > 0 && (text.codeUnitAt(index) & 0xfc00) == 0xdc00) {
+      return index - 1;
+    }
+    return index;
+  }
+
+  return text.substring(
+    boundary(page * previewPageSize),
+    boundary((page + 1) * previewPageSize),
+  );
+}
+
 class PreviewBlockReader {
   PreviewBlockReader(this.chapter, this._isCancelled);
 

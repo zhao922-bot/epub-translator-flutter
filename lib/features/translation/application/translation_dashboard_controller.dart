@@ -28,6 +28,7 @@ import '../domain/models/translation_run_result.dart';
 import '../domain/models/translation_style_profile.dart';
 import '../domain/models/translation_token_usage.dart';
 import '../domain/repositories/translation_repository.dart';
+import '../domain/translation_pause.dart';
 import '../infrastructure/epub/translation_api_client.dart'
     show TranslationBudgetPausedException;
 import '../infrastructure/job_history_store.dart';
@@ -114,6 +115,8 @@ class TranslationDashboardState {
     // "open app settings" action.
     this.permissionNoticeId = 0,
     this.pendingReviewRetry = false,
+    this.canPause = false,
+    this.isPaused = false,
   });
 
   final TranslationConfig config;
@@ -134,6 +137,8 @@ class TranslationDashboardState {
 
   /// One-shot consent while waiting for style confirmation on this inspection.
   final bool pendingReviewRetry;
+  final bool canPause;
+  final bool isPaused;
 
   bool get isRunActive {
     final TranslationJobStatus? status = job?.status;
@@ -182,8 +187,19 @@ class TranslationDashboardState {
     bool? isSharing,
     int? permissionNoticeId,
     bool? pendingReviewRetry,
+    bool? canPause,
+    bool? isPaused,
   }) {
+    final nextJob = identical(job, _unset) ? this.job : job as TranslationJob?;
+    final pausable =
+        (canPause ?? this.canPause) &&
+        nextJob != null &&
+        _isTranslationRunPhase(nextJob.phase) &&
+        (nextJob.status == TranslationJobStatus.queued ||
+            nextJob.status == TranslationJobStatus.running);
     return TranslationDashboardState(
+      canPause: pausable,
+      isPaused: pausable && (isPaused ?? this.isPaused),
       pendingReviewRetry:
           (pendingReviewRetry ?? this.pendingReviewRetry) &&
           (job == _unset || identical(job, this.job)) &&
@@ -194,7 +210,7 @@ class TranslationDashboardState {
       config: config ?? this.config,
       inputPath: inputPath ?? this.inputPath,
       outputDirectory: outputDirectory ?? this.outputDirectory,
-      job: identical(job, _unset) ? this.job : job as TranslationJob?,
+      job: nextJob,
       jobHistory: jobHistory ?? this.jobHistory,
       runEstimate: identical(runEstimate, _unset)
           ? this.runEstimate
@@ -282,6 +298,7 @@ class TranslationDashboardController
   // off Windows, where [PlatformUtils.isWindows] is false.
   final Future<void> Function(String path)? windowsPathObserverOverride;
   bool _cancelRequested = false;
+  TranslationPause? _pause;
   int _coalescedRunGeneration = 0;
   String _coalescedRunInputPath = '';
   late final DashboardProgressCoalescer _progressCoalescer =
@@ -454,6 +471,7 @@ class TranslationDashboardController
     final activeJob = state.job;
     final shouldCancel = state.isRunActive || state.isGeneratingStyleProfile;
     _cancelRequested = true;
+    _pause?.cancel();
     _progressCoalescer.clear();
     if (shouldCancel && activeJob != null) {
       unawaited(
@@ -1749,7 +1767,10 @@ class TranslationDashboardController
     _activeTranslationChapterPaths = selectedPaths;
     _lastProgressHistoryPersistAt = null;
     final TranslationRunEstimate? estimate = _buildEstimate(job: queuedJob);
+    final pause = _pause = TranslationPause();
     state = state.copyWith(
+      canPause: selectedBlocks > 0,
+      isPaused: false,
       job: queuedJob,
       jobHistory: _jobHistoryWith(queuedJob),
       runEstimate: estimate,
@@ -1777,114 +1798,117 @@ class TranslationDashboardController
     _coalescedRunInputPath = runInputPath;
     _startTranslationForegroundService();
     try {
-      final TranslationRunResult result = await repository.translateChapters(
-        inputPath: state.inputPath,
-        outputDirectory: state.outputDirectory,
-        config: retryReviews
-            ? state.config.copyWith(
-                semanticQualityCheck: true,
-                retryIncompleteReviews: true,
-              )
-            : state.config,
-        chapters: state.inspectedChapters,
-        confirmedStyleProfile:
-            state.config.styleProfileEnabled && state.styleProfileConfirmed
-            ? state.styleProfile
-            : null,
-        onProgress: (TranslationJob job, String logLine) {
-          if (!mounted || _cancelRequested) {
-            return;
-          }
-          // P1-#3: the previous run's wind-down (terminal emits, checkpoint
-          // saves) can still be awaiting while this run is active. Its late
-          // emits carry the old job and must not overwrite the new run's
-          // state — only the current generation may apply progress.
-          // P2-02: accepted input changes and new inspections also make
-          // this run stale; verify the captured input path as well.
-          if (_isStaleTranslationRun(runGeneration, runInputPath)) {
-            return;
-          }
-          final TranslationJob progressJob = _translationHistoryJob(
-            _verifiedCacheProgress(job.copyWith(errorMessage: null)),
-          );
-          final List<String> newLogs = <String>[
-            if (logLine.isNotEmpty) _safeLogText(logLine),
-          ];
-          final bool cacheScanComplete =
-              progressJob.phase == TranslationJobPhase.cacheRestoration &&
-              progressJob.cacheScanTotalBlocks > 0 &&
-              progressJob.cacheScanScannedBlocks >=
-                  progressJob.cacheScanTotalBlocks;
-          if (!cacheRestorationLogged && cacheScanComplete) {
-            cacheRestorationLogged = true;
-            newLogs.add(
-              progressJob.cachedBlocks >= progressJob.totalBlocks
-                  ? _s.logAllBlocksRestoredNoApi(progressJob.totalBlocks)
-                  : _s.logCacheRestoredNoApi(progressJob.cachedBlocks),
+      final TranslationRunResult result = await pause.run(
+        () => repository.translateChapters(
+          inputPath: state.inputPath,
+          outputDirectory: state.outputDirectory,
+          config: retryReviews
+              ? state.config.copyWith(
+                  semanticQualityCheck: true,
+                  retryIncompleteReviews: true,
+                )
+              : state.config,
+          chapters: state.inspectedChapters,
+          confirmedStyleProfile:
+              state.config.styleProfileEnabled && state.styleProfileConfirmed
+              ? state.styleProfile
+              : null,
+          onProgress: (TranslationJob job, String logLine) {
+            if (!mounted || _cancelRequested) {
+              return;
+            }
+            // P1-#3: the previous run's wind-down (terminal emits, checkpoint
+            // saves) can still be awaiting while this run is active. Its late
+            // emits carry the old job and must not overwrite the new run's
+            // state — only the current generation may apply progress.
+            // P2-02: accepted input changes and new inspections also make
+            // this run stale; verify the captured input path as well.
+            if (_isStaleTranslationRun(runGeneration, runInputPath)) {
+              return;
+            }
+            final TranslationJob progressJob = _translationHistoryJob(
+              _verifiedCacheProgress(job.copyWith(errorMessage: null)),
             );
-          }
-          final TranslationJob? current = state.job;
-          final bool blockMilestoneReached =
-              progressJob.totalBlocks > 0 &&
-              progressJob.completedBlocks >= progressJob.totalBlocks;
-          final bool forceImmediate =
-              current == null ||
-              progressJob.phase != current.phase ||
-              progressJob.status != current.status ||
-              progressJob.status != TranslationJobStatus.running ||
-              progressJob.completedFiles != current.completedFiles ||
-              cacheScanComplete ||
-              blockMilestoneReached ||
-              progressJob.progress >= 1.0;
-          _progressCoalescer.enqueue(
-            job: progressJob,
-            logLines: newLogs,
-            isTranslationRun: true,
-            forceImmediate: forceImmediate,
-          );
-        },
-        isCancelled: () => _cancelRequested,
-        // The worker spooled this chapter's sources to disk and dropped its
-        // own copies; drop the UI-side copies too instead of retaining the
-        // whole book in memory. `body` stays: it is only a <=6K preview
-        // excerpt and the preview has no recovery path for finished
-        // chapters (unlike the worker, which restores from spool/archive).
-        onChapterSourcesReleased: (String chapterPath) {
-          if (!mounted || _isStaleTranslationRun(runGeneration, runInputPath)) {
-            return;
-          }
-          final List<InspectedChapter> chapters = state.inspectedChapters;
-          final int index = chapters.indexWhere(
-            (InspectedChapter chapter) => chapter.path == chapterPath,
-          );
-          if (index < 0) return;
-          final InspectedChapter chapter = chapters[index];
-          if (chapter.originalHtml.isEmpty &&
-              chapter.blocks.every(
-                (ExtractedBlock block) => block.sourceHtml.isEmpty,
-              )) {
-            return;
-          }
-          final List<InspectedChapter> next = <InspectedChapter>[...chapters];
-          next[index] = chapter.copyWith(
-            originalHtml: '',
-            blocks: <ExtractedBlock>[
-              for (final ExtractedBlock block in chapter.blocks)
-                block.copyWith(sourceHtml: '', sourceText: ''),
-            ],
-          );
-          state = state.copyWith(inspectedChapters: next);
-          // P2-#7: the static estimate was frozen from the full sources at
-          // run start. Releasing sources must not shrink the run totals
-          // (staticPart recomputes from block.sourceText) nor thrash the
-          // identical-keyed cache into a full rescan every chapter: just
-          // re-key the cache to the new list, keeping the frozen part.
-          _estimateMemoizer.markChapterSourcesReleased(
-            previousChapters: chapters,
-            updatedChapters: next,
-            chapterWasIncluded: chapter.includeInTranslation,
-          );
-        },
+            final List<String> newLogs = <String>[
+              if (logLine.isNotEmpty) _safeLogText(logLine),
+            ];
+            final bool cacheScanComplete =
+                progressJob.phase == TranslationJobPhase.cacheRestoration &&
+                progressJob.cacheScanTotalBlocks > 0 &&
+                progressJob.cacheScanScannedBlocks >=
+                    progressJob.cacheScanTotalBlocks;
+            if (!cacheRestorationLogged && cacheScanComplete) {
+              cacheRestorationLogged = true;
+              newLogs.add(
+                progressJob.cachedBlocks >= progressJob.totalBlocks
+                    ? _s.logAllBlocksRestoredNoApi(progressJob.totalBlocks)
+                    : _s.logCacheRestoredNoApi(progressJob.cachedBlocks),
+              );
+            }
+            final TranslationJob? current = state.job;
+            final bool blockMilestoneReached =
+                progressJob.totalBlocks > 0 &&
+                progressJob.completedBlocks >= progressJob.totalBlocks;
+            final bool forceImmediate =
+                current == null ||
+                progressJob.phase != current.phase ||
+                progressJob.status != current.status ||
+                progressJob.status != TranslationJobStatus.running ||
+                progressJob.completedFiles != current.completedFiles ||
+                cacheScanComplete ||
+                blockMilestoneReached ||
+                progressJob.progress >= 1.0;
+            _progressCoalescer.enqueue(
+              job: progressJob,
+              logLines: newLogs,
+              isTranslationRun: true,
+              forceImmediate: forceImmediate,
+            );
+          },
+          isCancelled: () => _cancelRequested,
+          // The worker spooled this chapter's sources to disk and dropped its
+          // own copies; drop the UI-side copies too instead of retaining the
+          // whole book in memory. `body` stays: it is only a <=6K preview
+          // excerpt and the preview has no recovery path for finished
+          // chapters (unlike the worker, which restores from spool/archive).
+          onChapterSourcesReleased: (String chapterPath) {
+            if (!mounted ||
+                _isStaleTranslationRun(runGeneration, runInputPath)) {
+              return;
+            }
+            final List<InspectedChapter> chapters = state.inspectedChapters;
+            final int index = chapters.indexWhere(
+              (InspectedChapter chapter) => chapter.path == chapterPath,
+            );
+            if (index < 0) return;
+            final InspectedChapter chapter = chapters[index];
+            if (chapter.originalHtml.isEmpty &&
+                chapter.blocks.every(
+                  (ExtractedBlock block) => block.sourceHtml.isEmpty,
+                )) {
+              return;
+            }
+            final List<InspectedChapter> next = <InspectedChapter>[...chapters];
+            next[index] = chapter.copyWith(
+              originalHtml: '',
+              blocks: <ExtractedBlock>[
+                for (final ExtractedBlock block in chapter.blocks)
+                  block.copyWith(sourceHtml: '', sourceText: ''),
+              ],
+            );
+            state = state.copyWith(inspectedChapters: next);
+            // P2-#7: the static estimate was frozen from the full sources at
+            // run start. Releasing sources must not shrink the run totals
+            // (staticPart recomputes from block.sourceText) nor thrash the
+            // identical-keyed cache into a full rescan every chapter: just
+            // re-key the cache to the new list, keeping the frozen part.
+            _estimateMemoizer.markChapterSourcesReleased(
+              previousChapters: chapters,
+              updatedChapters: next,
+              chapterWasIncluded: chapter.includeInTranslation,
+            );
+          },
+        ),
       );
       if (!mounted) return true;
       // B-P1-3: a newer run may have started while this run was suspended
@@ -2035,11 +2059,40 @@ class TranslationDashboardController
       // `return true` in the catch path above) all stop the service here —
       // but only while this run is still the current generation. A stale
       // run's finally must not stop the newer run's foreground service.
+      if (identical(_pause, pause)) _pause = null;
       if (runGeneration == _translationRunGeneration) {
         _stopTranslationForegroundService();
       }
     }
     return true;
+  }
+
+  Future<void> setTranslationPaused(bool paused) async {
+    final gate = _pause;
+    if (!mounted ||
+        gate == null ||
+        _cancelRequested ||
+        !state.canPause ||
+        gate.paused == paused) {
+      return;
+    }
+    _progressCoalescer.flush();
+    if (!state.canPause || !identical(gate, _pause) || _cancelRequested) return;
+    if (paused) {
+      gate.pause();
+      _translationStopwatch?.stop();
+    } else {
+      gate.resume();
+      _translationStopwatch?.start();
+    }
+    final message = paused
+        ? (_s.isChinese
+              ? '已暂停新请求，已发出的请求会继续结算。'
+              : 'New requests paused. Pending requests will finish.')
+        : (_s.isChinese ? '已继续翻译。' : 'Translation resumed.');
+    state = state.copyWith(isPaused: paused, logs: [...state.logs, message]);
+    _updateTranslationForegroundService(state.job!, force: true);
+    if (paused) _persistJobHistory();
   }
 
   Future<void> requestCancel() async {
@@ -2060,7 +2113,9 @@ class TranslationDashboardController
     }
 
     _cancelRequested = true;
+    _pause?.cancel();
     _progressCoalescer.clear();
+    if (state.canPause) state = state.copyWith(canPause: false);
     final int cancellationRevision = ++_cancellationRevision;
     await repository.cancelJob(activeJob.id);
     if (!mounted ||
@@ -2472,13 +2527,50 @@ class TranslationDashboardController
     _pendingResumeProgressHint = null;
   }
 
-  /// Clears the job history. Awaits the tombstone write so a user who closes
-  /// the app immediately afterwards cannot lose the clear: the old
-  /// fire-and-forget persist was dropped by the `!mounted` guard on dispose,
-  /// and the next launch resurrected the "cleared" history.
-  ///
-  /// Returns false when the clear did not happen (a run is active) or the
-  /// tombstone could not be persisted — the caller surfaces that to the user.
+  /// Delete only the snapshot confirmed by the user. Recheck after queued
+  /// writes and under the store lock so a retry cannot lose its newer entry.
+  Future<bool> deleteJobHistoryEntry(TranslationJob snapshot) async {
+    bool current() =>
+        mounted &&
+        !state.isRunActive &&
+        !state.isSaving &&
+        !state.isSharing &&
+        _ownClearTombstoneMs == 0 &&
+        state.jobHistory.contains(snapshot) &&
+        snapshot.status != TranslationJobStatus.running &&
+        snapshot.status != TranslationJobStatus.queued;
+    if (!current()) return false;
+    await _initialJobHistoryLoad;
+    if (!current()) return false;
+    final deletion = _pendingHistorySave
+        .then((_) async {
+          if (!current()) return false;
+          final store = historyStore;
+          if (store != null &&
+              !await store.deleteEntry(
+                _inferredInterruptions[snapshot] ?? snapshot,
+                clearedAtEpochMs: _lastSeenHistoryClearedAt,
+                stillCurrent: current,
+              )) {
+            return false;
+          }
+          if (mounted) {
+            _inferredInterruptions.remove(snapshot);
+            state = state.copyWith(
+              jobHistory: [
+                for (final item in state.jobHistory)
+                  if (!identical(item, snapshot)) item,
+              ],
+            );
+          }
+          return true;
+        })
+        .catchError((Object _) => false);
+    _pendingHistorySave = deletion.then<void>((_) {});
+    return deletion;
+  }
+
+  /// Wait for the clear tombstone to reach disk before signalling success.
   Future<bool> clearJobHistory() async {
     // A run in progress would re-insert its job on the next progress callback
     // and silently undo the clear.
@@ -2748,6 +2840,7 @@ class TranslationDashboardController
     // The notification Stop action reaches back into Dart through this
     // handler and cancels the run via the normal cancel path.
     AndroidServiceBridge.setNotificationCancelHandler(requestCancel);
+    AndroidServiceBridge.setNotificationPauseHandler(setTranslationPaused);
     // Android 15+ may stop the service after ~6h in the background. The
     // process then loses its foreground protection, so the run is wound
     // down through the normal cancel path instead of burning API tokens
@@ -2773,6 +2866,8 @@ class TranslationDashboardController
         title: _s.foregroundServiceTitle,
         text: path.basename(state.inputPath),
         stopLabel: _s.foregroundServiceStopAction,
+        pauseLabel: _s.isChinese ? '暂停' : 'Pause',
+        resumeLabel: _s.isChinese ? '继续' : 'Resume',
         timeoutText: _s.foregroundServiceTimeoutText,
         runId: serviceRunId,
       ).then((result) {
@@ -2794,13 +2889,17 @@ class TranslationDashboardController
 
   /// C-M7: throttled notification refresh — every 5% of progress or on
   /// chapter change, so per-block progress callbacks don't spam the channel.
-  void _updateTranslationForegroundService(TranslationJob job) {
+  void _updateTranslationForegroundService(
+    TranslationJob job, {
+    bool force = false,
+  }) {
     if (!PlatformUtils.isAndroid) {
       return;
     }
     final int percent = (job.progress.clamp(0.0, 1.0) * 100).round();
     final String? chapter = job.currentChapter;
-    if (percent - _lastFgServicePercent < 5 &&
+    if (!force &&
+        percent - _lastFgServicePercent < 5 &&
         chapter == _lastFgServiceChapter) {
       return;
     }
@@ -2809,7 +2908,15 @@ class TranslationDashboardController
     unawaited(
       AndroidServiceBridge.updateTranslationNotification(
         progress: percent,
-        text: _s.foregroundServiceText,
+        paused: state.isPaused,
+        text: [
+          if (state.isPaused) _s.isChinese ? '已暂停' : 'Paused',
+          if (job.totalFiles > 0) '${job.completedFiles}/${job.totalFiles}',
+          if (chapter != null && chapter.trim().isNotEmpty)
+            chapter
+          else
+            _s.foregroundServiceText,
+        ].join(' · '),
         runId: _fgServiceRunId,
       ),
     );
@@ -2823,6 +2930,7 @@ class TranslationDashboardController
     }
     _foregroundServiceActive = false;
     AndroidServiceBridge.setNotificationCancelHandler(null);
+    AndroidServiceBridge.setNotificationPauseHandler(null);
     AndroidServiceBridge.setForegroundServiceTimeoutHandler(null);
     unawaited(AndroidServiceBridge.stopTranslationService());
   }

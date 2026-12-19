@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:collection';
 
+import '../../domain/translation_pause.dart';
+
 /// A request budget shared by batches, retries and individual fallbacks.
 /// Acquire only around the HTTP request, never around a parent batch that can
 /// enqueue child requests (which would deadlock when all permits are held).
@@ -59,6 +61,8 @@ class TranslationRequestBudget {
       await ready.future;
     }
     try {
+      final gate = TranslationPause.current;
+      if (gate != null) await gate.wait();
       if (_clock.elapsed < _cooldownUntil || _clock.elapsed < _pacedUntil) {
         await _waitForStart(throwIfCancelled);
       } else {
@@ -96,6 +100,11 @@ class TranslationWorkQueue {
     Future<void> worker() async {
       while (failure == null && next < items.length) {
         try {
+          final gate = TranslationPause.current;
+          if (gate != null) {
+            await gate.wait();
+            if (failure != null || next >= items.length) return;
+          }
           throwIfCancelled?.call();
           final int index = next++;
           results[index] = await process(items[index], index);

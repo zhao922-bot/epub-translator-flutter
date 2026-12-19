@@ -12,6 +12,7 @@ import '../../../../shared/localization/app_strings.dart';
 import '../../domain/models/chat_api_endpoint.dart';
 import '../../domain/models/translation_config.dart';
 import '../../domain/repositories/translation_repository.dart';
+import '../../domain/translation_pause.dart';
 import '../translation_response_guard.dart';
 import 'cancellation_listener.dart';
 import 'sse_stream_decoder.dart';
@@ -843,6 +844,8 @@ class TranslationApiClient {
       }
     }
 
+    final gate = TranslationPause.current;
+    if (gate != null) await gate.wait();
     throwIfCancelled();
     final estimate = (
       input:
@@ -857,12 +860,16 @@ class TranslationApiClient {
       throwIfCancelled: throwIfCancelled,
       cancelToken: cancelToken,
     );
-    final watch = Stopwatch()..start();
+    final watch = Stopwatch();
     Object? body;
     bool sent = false;
     bool failed = true;
     try {
+      // Reservation may have waited on another worker or a disk write.
+      // Cancellation here settles the unsent reservation without charging it.
+      if (gate != null) await gate.wait();
       throwIfCancelled();
+      watch.start();
       sent = true;
       final response = await send();
       body = response.data;

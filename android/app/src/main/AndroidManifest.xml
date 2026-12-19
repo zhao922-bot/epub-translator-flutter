@@ -50,6 +50,9 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+        <receiver
+            android:name=".TranslationPauseReceiver"
+            android:exported="false" />
         <!-- Keeps long translations alive when the app goes to the
              background. Started/stopped from Dart via startTranslationService
              / stopTranslationService; progress via

@@ -1,8 +1,12 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/localization/app_strings.dart';
 import '../../translation/application/translation_dashboard_controller.dart';
 import '../domain/models/preview_chapter.dart';
+import 'preview_reading_store.dart';
 import 'preview_recovery.dart';
 
 export 'preview_recovery.dart' show previewChapterFromInspected;
@@ -16,7 +20,27 @@ final previewRecoveryProvider = FutureProvider<void>((ref) async {
   await ref.read(previewRecoveryCacheProvider).prepare(chapters);
 });
 
-final previewSelectedIndexProvider = StateProvider<int>((ref) => 0);
+final previewBookKeyProvider = Provider<String>((ref) {
+  final identity = ref.watch(
+    translationDashboardProvider.select((state) {
+      if (state.inspectedChapters.isEmpty) return '';
+      final hash = state.inspectedChapters.first.sourceIdentity?.sha256;
+      if (hash != null && hash.isNotEmpty) return 'archive:$hash';
+      return state.inputPath.isEmpty ? '' : 'path:${state.inputPath}';
+    }),
+  );
+  return identity.isEmpty
+      ? ''
+      : sha256.convert(utf8.encode(identity)).toString();
+});
+
+final previewSelectedIndexProvider = StateProvider<int>((ref) {
+  final book = ref.watch(previewBookKeyProvider);
+  if (book.isEmpty) return 0;
+  return ref.watch(
+    previewReadingProvider.select((s) => s.position(book).chapter),
+  );
+});
 
 final previewSelectionProvider = Provider<({int index, int safeIndex})>((ref) {
   final index = ref.watch(previewSelectedIndexProvider);

@@ -31,7 +31,6 @@ class ChapterBlockDialog extends StatefulWidget {
 }
 
 class _ChapterBlockDialogState extends State<ChapterBlockDialog> {
-  static const _pageSize = 4000;
   late final PreviewBlockReader _reader;
   late final TextEditingController _search;
   late Future<PreviewBlockText> _content;
@@ -63,22 +62,6 @@ class _ChapterBlockDialogState extends State<ChapterBlockDialog> {
       _page = 0;
       _content = _reader.read(_block);
     });
-  }
-
-  String _pageText(String text) {
-    final start = _page * _pageSize;
-    if (start >= text.length) return '';
-    final end = math.min(start + _pageSize, text.length);
-    return text.substring(_safeBoundary(text, start), _safeBoundary(text, end));
-  }
-
-  int _safeBoundary(String text, int index) {
-    if (index > 0 &&
-        index < text.length &&
-        (text.codeUnitAt(index) & 0xfc00) == 0xdc00) {
-      return index - 1;
-    }
-    return index;
   }
 
   @override
@@ -158,7 +141,7 @@ class _ChapterBlockDialogState extends State<ChapterBlockDialog> {
                             ? () => _selectBlock(_block + 1)
                             : null,
                       ),
-                      if (textLength > _pageSize)
+                      if (textLength > previewPageSize)
                         _navigation(
                           position: strings.chapterBlockPage(_page + 1),
                           previous: strings.previousBlockPage,
@@ -166,7 +149,7 @@ class _ChapterBlockDialogState extends State<ChapterBlockDialog> {
                           onPrevious: _page > 0
                               ? () => setState(() => _page--)
                               : null,
-                          onNext: (_page + 1) * _pageSize < textLength
+                          onNext: (_page + 1) * previewPageSize < textLength
                               ? () => setState(() => _page++)
                               : null,
                         ),
@@ -188,8 +171,8 @@ class _ChapterBlockDialogState extends State<ChapterBlockDialog> {
                         LayoutBuilder(
                           builder: (context, constraints) => PreviewPassages(
                             strings: strings,
-                            source: _pageText(source),
-                            translation: _pageText(translation),
+                            source: previewPageText(source, _page),
+                            translation: previewPageText(translation, _page),
                             sourcePlaceholder: source.isEmpty
                                 ? strings.previewSourceUnavailable
                                 : '',

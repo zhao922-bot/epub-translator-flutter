@@ -406,6 +406,85 @@ class JobHistoryStore {
     return jobs.toList(growable: false);
   }
 
+  // A stale peer may still merge a deleted row alongside legitimate new
+  // work. Retain only IDs and run timestamps until the next full clear,
+  // whose existing tombstone then protects against every older snapshot.
+  static Map<String, int> _deletedRuns(Object? envelope) {
+    final runs = envelope is Map<String, dynamic>
+        ? envelope['deletedRuns']
+        : null;
+    return <String, int>{
+      if (runs is Map<String, dynamic>)
+        for (final entry in runs.entries)
+          if (entry.value is int) entry.key: entry.value as int,
+    };
+  }
+
+  /// Removes exactly the confirmed snapshot, preserving peer additions and
+  /// unrelated JSON fields. A changed, missing or unreadable row is never
+  /// grounds to overwrite the history. No paths from the job are opened.
+  Future<bool> deleteEntry(
+    TranslationJob expected, {
+    required int clearedAtEpochMs,
+    required bool Function() stillCurrent,
+  }) => _withHistoryLock((file) async {
+    if (expected.status == TranslationJobStatus.queued ||
+        expected.status == TranslationJobStatus.running ||
+        !await file.exists()) {
+      return false;
+    }
+    final decoded = jsonDecode(stripLeadingBom(await file.readAsString()));
+    if (!_isValidHistoryStructure(decoded)) return false;
+    final envelope = decoded is Map<String, dynamic>
+        ? decoded
+        : <String, dynamic>{'version': 2, 'clearedAt': 0, 'jobs': decoded};
+    if (_readClearedAt(envelope) != clearedAtEpochMs) return false;
+    final jobs = envelope['jobs'] as List<dynamic>;
+    final matches = jobs.whereType<Map<String, dynamic>>().where(
+      (item) => item['id'] == expected.id,
+    );
+    final row = matches.singleOrNull;
+    // The model normalizes legacy fields and reorders usage counters on
+    // load. Compare both sides in that form, including the run and revision.
+    String canonical(Map<String, dynamic> json) =>
+        jsonEncode(TranslationJob.fromJson(json).toJson());
+    if (row == null ||
+        canonical(row) != canonical(expected.toJson()) ||
+        !stillCurrent()) {
+      return false;
+    }
+    jobs.remove(row);
+    envelope['deletedRuns'] = _deletedRuns(envelope)
+      ..[expected.id] = expected.runStartedAt;
+    await writeFileAtomically(
+      file,
+      const JsonEncoder.withIndent('  ').convert(envelope),
+    );
+    return true;
+  });
+
+  static Future<void> _writeHistory(
+    File file,
+    Iterable<TranslationJob> jobs,
+    int clearedAt,
+    Map<String, int> deletedRuns,
+  ) {
+    final payload = <String, Object?>{
+      'version': 2,
+      'clearedAt': clearedAt,
+      if (deletedRuns.isNotEmpty) 'deletedRuns': deletedRuns,
+      'jobs': jobs
+          .where((job) => job.runStartedAt > (deletedRuns[job.id] ?? -1))
+          .take(20)
+          .map((job) => job.toJson())
+          .toList(growable: false),
+    };
+    return writeFileAtomically(
+      file,
+      const JsonEncoder.withIndent('  ').convert(payload),
+    );
+  }
+
   /// Saves the history. [clearedAtEpochMs] preserves the clear tombstone so
   /// a concurrent app instance's `clearJobHistory` is not silently undone by
   /// this write (see `TranslationDashboardController._persistJobHistory`).
@@ -413,56 +492,47 @@ class JobHistoryStore {
   /// Throws [HistoryWriteConflict] when the file on disk carries a *newer*
   /// tombstone than [clearedAtEpochMs]: another instance cleared after this
   /// instance's last read, and writing would resurrect the cleared entries.
-  Future<void> save(
-    List<TranslationJob> jobs, {
-    int clearedAtEpochMs = 0,
-  }) async {
-    final File file = await _historyFile();
-    await file.parent.create(recursive: true);
-    int preservedClearedAt = 0;
-    if (await file.exists()) {
-      final List<int> bytes = await file.readAsBytes();
-      final String raw = utf8.decode(bytes, allowMalformed: true);
-      try {
-        final Object? decoded = jsonDecode(stripLeadingBom(raw));
-        if (!_isValidHistoryStructure(decoded)) {
-          throw const FormatException(
-            'job-history.json has an invalid structure',
-          );
+  Future<void> save(List<TranslationJob> jobs, {int clearedAtEpochMs = 0}) =>
+      _withHistoryLock((file) async {
+        var deletedRuns = <String, int>{};
+        int preservedClearedAt = 0;
+        if (await file.exists()) {
+          final List<int> bytes = await file.readAsBytes();
+          final String raw = utf8.decode(bytes, allowMalformed: true);
+          try {
+            final Object? decoded = jsonDecode(stripLeadingBom(raw));
+            if (!_isValidHistoryStructure(decoded)) {
+              throw const FormatException(
+                'job-history.json has an invalid structure',
+              );
+            }
+            if (decoded is Map<String, dynamic> &&
+                _readClearedAt(decoded) > clearedAtEpochMs) {
+              throw HistoryWriteConflict(_readClearedAt(decoded));
+            }
+            if (decoded is Map<String, dynamic> &&
+                _readClearedAt(decoded) == clearedAtEpochMs) {
+              deletedRuns = _deletedRuns(decoded);
+            }
+          } on HistoryWriteConflict {
+            rethrow;
+          } on FormatException {
+            // P2-#33: preserve the tombstone so this write does not resurrect
+            // cleared entries.
+            preservedClearedAt = await _backupCorruptHistoryFile(
+              expectedFingerprint: _fingerprint(bytes),
+              lockHeld: true,
+            );
+            if (await file.exists()) rethrow;
+          }
         }
-        if (decoded is Map<String, dynamic> &&
-            _readClearedAt(decoded) > clearedAtEpochMs) {
-          throw HistoryWriteConflict(_readClearedAt(decoded));
-        }
-      } on HistoryWriteConflict {
-        rethrow;
-      } on FormatException {
-        // P2-#33: preserve the tombstone so this write does not resurrect
-        // cleared entries.
-        preservedClearedAt = await _backupCorruptHistoryFile(
-          expectedFingerprint: _fingerprint(bytes),
-        );
-        if (await file.exists()) rethrow;
-      }
-    }
-    // P2-#33: never move the tombstone backwards; the preserved tombstone
-    // from a corrupt file wins over an older caller value.
-    final int tombstone = preservedClearedAt > clearedAtEpochMs
-        ? preservedClearedAt
-        : clearedAtEpochMs;
-    final Map<String, Object?> payload = <String, Object?>{
-      'version': 2,
-      'clearedAt': tombstone,
-      'jobs': jobs
-          .take(20)
-          .map((TranslationJob job) => job.toJson())
-          .toList(growable: false),
-    };
-    await writeFileAtomically(
-      file,
-      const JsonEncoder.withIndent('  ').convert(payload),
-    );
-  }
+        // P2-#33: never move the tombstone backwards; the preserved tombstone
+        // from a corrupt file wins over an older caller value.
+        final int tombstone = preservedClearedAt > clearedAtEpochMs
+            ? preservedClearedAt
+            : clearedAtEpochMs;
+        await _writeHistory(file, jobs, tombstone, deletedRuns);
+      });
 
   /// Atomically reads the history file, merges, and writes it back under a
   /// cross-process exclusive lock (a sidecar `job-history.json.lock` file).
@@ -496,6 +566,86 @@ class JobHistoryStore {
     merge,
     required int clearedAtEpochMs,
   }) async {
+    return _withHistoryLock((file) async {
+      var deletedRuns = <String, int>{};
+      int fileClearedAt = 0;
+      List<TranslationJob> fileJobs = const <TranslationJob>[];
+      if (await file.exists()) {
+        final List<int> bytes = await file.readAsBytes();
+        // P2-#34: fingerprint the raw bytes, not the decoded string.
+        final String fingerprint = _fingerprint(bytes);
+        try {
+          // Strict decode inside the try: undecodable bytes take the
+          // corrupt-backup path like unparseable JSON.
+          final String raw = utf8.decode(bytes);
+          final Object? decoded = jsonDecode(stripLeadingBom(raw));
+          final int clearedAt = decoded is Map<String, dynamic>
+              ? _readClearedAt(decoded)
+              : 0;
+          if (clearedAt > clearedAtEpochMs) {
+            return (written: false, fileClearedAt: clearedAt);
+          }
+          fileClearedAt = clearedAt;
+          if (clearedAtEpochMs == fileClearedAt) {
+            deletedRuns = _deletedRuns(decoded);
+          }
+          // P2-#34: like the load path, structurally invalid JSON must be
+          // backed up, not silently merged as empty (which would let this
+          // write overwrite the file with no evidence preserved).
+          if (!_isValidHistoryStructure(decoded)) {
+            throw const FormatException(
+              'job-history.json has an invalid structure',
+            );
+          }
+          final Object? jobsNode = decoded is Map<String, dynamic>
+              ? decoded['jobs']
+              : decoded;
+          fileJobs = _parseJobs(jobsNode);
+        } on FormatException {
+          // Only parse failures can start fresh, after preserving evidence.
+          // IO failures must propagate: an unreadable file is not empty.
+          // Preserve the corrupt file's tombstone before considering merge.
+          fileClearedAt = await _backupCorruptHistoryFile(
+            expectedFingerprint: fingerprint,
+            // This method already holds the cross-process history lock
+            // (P1-#3: the lock is not re-entrant).
+            lockHeld: true,
+          );
+          if (await file.exists()) rethrow;
+          if (fileClearedAt > clearedAtEpochMs) {
+            // The backup removed the active file. Restore a valid empty
+            // history under this lock so other instances see the clear.
+            await writeFileAtomically(
+              file,
+              const JsonEncoder.withIndent('  ').convert(<String, Object?>{
+                'version': 2,
+                'clearedAt': fileClearedAt,
+                'jobs': const <Object?>[],
+              }),
+            );
+            return (written: false, fileClearedAt: fileClearedAt);
+          }
+        }
+      }
+      final List<TranslationJob> toSave = merge(fileJobs, fileClearedAt);
+      final int tombstone = fileClearedAt > clearedAtEpochMs
+          ? fileClearedAt
+          : clearedAtEpochMs;
+      // Dashboard merges already cap at 20. Stale rows may have displaced
+      // older file entries before the deletion guard filters them out.
+      Iterable<TranslationJob> candidates = toSave;
+      if (deletedRuns.isNotEmpty && toSave.length == 20) {
+        final included = toSave.map((job) => job.id).toSet();
+        candidates = toSave.followedBy(
+          fileJobs.where((job) => !included.contains(job.id)),
+        );
+      }
+      await _writeHistory(file, candidates, tombstone, deletedRuns);
+      return (written: true, fileClearedAt: fileClearedAt);
+    });
+  }
+
+  Future<T> _withHistoryLock<T>(Future<T> Function(File file) action) async {
     final File file = await _historyFile();
     await file.parent.create(recursive: true);
     final File lockFile = File('${file.path}.lock');
@@ -514,79 +664,7 @@ class JobHistoryStore {
         // advisory (flock) on Linux/Android — both instances use this same
         // path, so either is sufficient.
         await _lockWithTimeout(lockHandle);
-        int fileClearedAt = 0;
-        List<TranslationJob> fileJobs = const <TranslationJob>[];
-        if (await file.exists()) {
-          final List<int> bytes = await file.readAsBytes();
-          // P2-#34: fingerprint the raw bytes, not the decoded string.
-          final String fingerprint = _fingerprint(bytes);
-          try {
-            // Strict decode inside the try: undecodable bytes take the
-            // corrupt-backup path like unparseable JSON.
-            final String raw = utf8.decode(bytes);
-            final Object? decoded = jsonDecode(stripLeadingBom(raw));
-            final int clearedAt = decoded is Map<String, dynamic>
-                ? _readClearedAt(decoded)
-                : 0;
-            if (clearedAt > clearedAtEpochMs) {
-              return (written: false, fileClearedAt: clearedAt);
-            }
-            fileClearedAt = clearedAt;
-            // P2-#34: like the load path, structurally invalid JSON must be
-            // backed up, not silently merged as empty (which would let this
-            // write overwrite the file with no evidence preserved).
-            if (!_isValidHistoryStructure(decoded)) {
-              throw const FormatException(
-                'job-history.json has an invalid structure',
-              );
-            }
-            final Object? jobsNode = decoded is Map<String, dynamic>
-                ? decoded['jobs']
-                : decoded;
-            fileJobs = _parseJobs(jobsNode);
-          } on FormatException {
-            // Only parse failures can start fresh, after preserving evidence.
-            // IO failures must propagate: an unreadable file is not empty.
-            // Preserve the corrupt file's tombstone before considering merge.
-            fileClearedAt = await _backupCorruptHistoryFile(
-              expectedFingerprint: fingerprint,
-              // This method already holds the cross-process history lock
-              // (P1-#3: the lock is not re-entrant).
-              lockHeld: true,
-            );
-            if (await file.exists()) rethrow;
-            if (fileClearedAt > clearedAtEpochMs) {
-              // The backup removed the active file. Restore a valid empty
-              // history under this lock so other instances see the clear.
-              await writeFileAtomically(
-                file,
-                const JsonEncoder.withIndent('  ').convert(<String, Object?>{
-                  'version': 2,
-                  'clearedAt': fileClearedAt,
-                  'jobs': const <Object?>[],
-                }),
-              );
-              return (written: false, fileClearedAt: fileClearedAt);
-            }
-          }
-        }
-        final List<TranslationJob> toSave = merge(fileJobs, fileClearedAt);
-        final int tombstone = fileClearedAt > clearedAtEpochMs
-            ? fileClearedAt
-            : clearedAtEpochMs;
-        final Map<String, Object?> payload = <String, Object?>{
-          'version': 2,
-          'clearedAt': tombstone,
-          'jobs': toSave
-              .take(20)
-              .map((TranslationJob job) => job.toJson())
-              .toList(growable: false),
-        };
-        await writeFileAtomically(
-          file,
-          const JsonEncoder.withIndent('  ').convert(payload),
-        );
-        return (written: true, fileClearedAt: fileClearedAt);
+        return await action(file);
       } finally {
         try {
           await lockHandle.unlock();

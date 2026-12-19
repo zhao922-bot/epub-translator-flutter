@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">FolioFerry</string>
+    <string name="translation_pause">Pause</string>
+    <string name="translation_resume">Resume</string>
 </resources>

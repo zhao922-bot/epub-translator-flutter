@@ -1,6 +1,16 @@
 import '../../../shared/localization/app_strings.dart';
 
 extension PreviewStrings on AppStrings {
+  String get previousChapter => isChinese ? '上一章' : 'Previous chapter';
+  String get nextChapter => isChinese ? '下一章' : 'Next chapter';
+  String get previousPassage => isChinese ? '上一段' : 'Previous passage';
+  String get nextPassage => isChinese ? '下一段' : 'Next passage';
+  String passagePosition(int current, int total) =>
+      isChinese ? '段落 $current / $total' : 'Passage $current of $total';
+  String get readingSettings => isChinese ? '阅读设置' : 'Reading settings';
+  String get readingFontSize => isChinese ? '字号' : 'Font size';
+  String get readingLineHeight => isChinese ? '行距' : 'Line spacing';
+  String get readChapter => isChinese ? '阅读本章' : 'Read chapter';
   String get searchChapters => isChinese ? '搜索章节' : 'Search chapters';
   String get searchExcerpt => isChinese ? '搜索摘录' : 'Search excerpt';
   String get searchBlockPage => isChinese ? '搜索此页文本' : 'Search this page';

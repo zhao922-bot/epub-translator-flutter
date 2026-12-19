@@ -5,6 +5,7 @@ import '../../../translation/presentation/workbench_strings.dart';
 import '../../../../shared/localization/app_strings.dart';
 import '../../../../shared/localization/book_budget_strings.dart';
 import '../../domain/models/job_summary.dart';
+import '../jobs_strings.dart';
 import '../../../translation/domain/models/translation_job.dart';
 
 /// Responsive row: status and actions never consume the title's entire width.
@@ -16,12 +17,14 @@ class JobRow extends StatelessWidget {
     required this.onOpen,
     required this.onRetry,
     this.onPreviewWarnings,
+    this.onDelete,
   });
   final JobSummary job;
   final AppStrings strings;
   final VoidCallback onOpen;
   final VoidCallback onRetry;
   final VoidCallback? onPreviewWarnings;
+  final VoidCallback? onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -91,6 +94,14 @@ class JobRow extends StatelessWidget {
               paused ? Icons.play_arrow_rounded : Icons.replay_rounded,
               size: 19,
             ),
+          ),
+        if (!job.isActive)
+          IconButton(
+            tooltip: job.retryBlocked
+                ? strings.deleteJobBlocked
+                : strings.deleteJobEntry,
+            onPressed: job.retryBlocked ? null : onDelete,
+            icon: const Icon(Icons.delete_outline_rounded, size: 19),
           ),
       ],
     );

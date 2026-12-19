@@ -23,6 +23,7 @@ import '../../domain/models/translation_job.dart';
 import '../../domain/models/translation_run_result.dart';
 import '../../domain/models/translation_style_profile.dart';
 import '../../domain/repositories/translation_repository.dart';
+import '../../domain/translation_pause.dart';
 import '../translation_cache_store.dart';
 import '../translation_quality.dart';
 import '../translation_response_guard.dart';
@@ -1163,7 +1164,9 @@ class EpubChapterTranslator {
 
       dio = _apiClient.buildDio(config);
       dioReady = true;
-      final Stopwatch translationStopwatch = Stopwatch()..start();
+      final gate = TranslationPause.current;
+      final translationStopwatch = gate?.elapsed ?? Stopwatch();
+      if (gate?.paused != true) translationStopwatch.start();
       Duration totalApiElapsed = Duration.zero;
       Duration totalCacheWriteElapsed = Duration.zero;
       Duration totalMemoryElapsed = Duration.zero;
@@ -2280,7 +2283,12 @@ class EpubChapterTranslator {
                 resumedBlocks: resumedBlocks,
               );
               currentJob = nextJob;
-              await saveResumeStateBestEffort(nextJob);
+              await saveResumeStateBestEffort(
+                nextJob,
+                force:
+                    TranslationPause.current?.paused == true &&
+                    index == batch.blocks.length - 1,
+              );
             }
             emit(
               currentJob,
@@ -2561,6 +2569,10 @@ class EpubChapterTranslator {
           chapterIndex < selectedChapters.length;
           chapterIndex += 1
         ) {
+          if (TranslationPause.current?.paused == true) {
+            await saveResumeStateBestEffort(currentJob, force: true);
+            await TranslationPause.current!.wait();
+          }
           throwIfCancelled();
           if (isFootnoteChapter(chapterIndex)) {
             chapterIndex = await translateFootnoteRun(chapterIndex);
@@ -2634,6 +2646,7 @@ class EpubChapterTranslator {
         rethrow;
       }
 
+      await TranslationPause.current?.wait();
       throwIfCancelled();
       emit(
         currentJob.copyWith(
@@ -2774,6 +2787,8 @@ class EpubChapterTranslator {
               )?.sha256,
             )
           : null;
+      await TranslationPause.current?.wait();
+      throwIfCancelled();
       bookBudget.throwIfAccountingFailed();
       await _repacker.writeTranslatedEpub(
         reviewSnapshots: reviewSnapshots,

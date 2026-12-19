@@ -1992,6 +1992,14 @@ class MainActivity : FlutterActivity() {
                 putExtra(TranslationForegroundService.EXTRA_TITLE, title)
                 putExtra(TranslationForegroundService.EXTRA_TEXT, text)
                 putExtra(TranslationForegroundService.EXTRA_STOP_LABEL, stopLabel)
+                putExtra(
+                    TranslationForegroundService.EXTRA_PAUSE_LABEL,
+                    call.argument<String>("pauseLabel"),
+                )
+                putExtra(
+                    TranslationForegroundService.EXTRA_RESUME_LABEL,
+                    call.argument<String>("resumeLabel"),
+                )
                 putExtra(TranslationForegroundService.EXTRA_TIMEOUT_TEXT, timeoutText)
                 putExtra(
                     TranslationForegroundService.EXTRA_RUN_ID,
@@ -2031,7 +2039,15 @@ class MainActivity : FlutterActivity() {
         val progress = (call.argument<Int>("progress") ?: 0).coerceIn(0, 100)
         val text = call.argument<String>("text").orEmpty()
         val runId = call.argument<String>("runId").orEmpty()
-        TranslationForegroundService.updateNotification(progress, text, runId)
+        TranslationForegroundService.updateNotification(
+            TranslationNotificationState(
+                runId = runId,
+                progress = progress,
+                text = text,
+                paused = call.argument<Boolean>("paused") ?: false,
+                pauseRevision = call.argument<Int>("pauseRevision") ?: 0,
+            )
+        )
         result.success(null)
     }
 
@@ -2279,6 +2295,18 @@ class MainActivity : FlutterActivity() {
         private val exportChannelHolder = ExportChannelHolder()
         private val exportChannel: MethodChannel?
             get() = exportChannelHolder.current as? MethodChannel
+
+        /** Called on the main thread by the private notification receiver. */
+        internal fun requestTranslationPause(runId: String, revision: Int, paused: Boolean) {
+            try {
+                exportChannel?.invokeMethod(
+                    "setTranslationPausedFromNotification",
+                    mapOf("runId" to runId, "pauseRevision" to revision, "paused" to paused),
+                )
+            } catch (error: Exception) {
+                Log.w(TAG, "Failed to forward translation pause request: ${error.message}")
+            }
+        }
 
         /**
          * Notifies Dart that the foreground service lost its foreground

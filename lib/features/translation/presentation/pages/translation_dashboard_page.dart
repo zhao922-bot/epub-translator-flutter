@@ -116,6 +116,9 @@ class _DashboardOverview extends ConsumerWidget {
           isSharing: s.isSharing,
           actionableError: s.actionableError,
           isRunActive: s.isRunActive,
+          canPause: s.canPause,
+          paused: s.isPaused,
+          pricing: s.config.pricing,
           inspectedChapters: s.inspectedChapters,
           requiresStyleProfileConfirmation: s.requiresStyleProfileConfirmation,
         ),
@@ -142,6 +145,33 @@ class _DashboardOverview extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
+        if (overview.canPause) ...[
+          Wrap(
+            spacing: 12,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              FilledButton.tonalIcon(
+                key: const ValueKey('translation-pause'),
+                onPressed: () =>
+                    controller.setTranslationPaused(!overview.paused),
+                icon: Icon(overview.paused ? Icons.play_arrow : Icons.pause),
+                label: Text(
+                  overview.paused
+                      ? (strings.isChinese ? '继续翻译' : 'Resume translation')
+                      : (strings.isChinese ? '暂停翻译' : 'Pause translation'),
+                ),
+              ),
+              if (overview.paused)
+                Text(
+                  strings.isChinese
+                      ? '已暂停新请求。已发出的请求会正常结算，请保持应用运行。'
+                      : 'New requests paused. Pending requests can finish. Keep the app open.',
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+        ],
         TranslationOverview(
           strings: strings,
           job: job,
@@ -154,6 +184,8 @@ class _DashboardOverview extends ConsumerWidget {
               ? () => context.go('/preview?warnings=1')
               : null,
           estimate: overview.estimate,
+          isPaused: overview.paused,
+          pricing: overview.pricing,
           maxBookTokens: overview.maxBookTokens,
           onResumeBudgetPaused:
               job?.isBudgetPaused == true && !overview.isRunActive

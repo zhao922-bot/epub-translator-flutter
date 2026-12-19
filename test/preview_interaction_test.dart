@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:epub_translator_flutter/features/preview/application/preview_block_reader.dart';
 import 'package:epub_translator_flutter/features/preview/application/preview_provider.dart';
+import 'package:epub_translator_flutter/features/preview/application/preview_reading_store.dart';
 import 'package:epub_translator_flutter/features/preview/presentation/pages/preview_page.dart';
 import 'package:epub_translator_flutter/features/settings/application/settings_controller.dart';
 import 'package:epub_translator_flutter/features/settings/infrastructure/settings_store.dart';
@@ -21,9 +22,12 @@ import 'helpers/memory_session_path_store.dart';
 import 'support/epub_fixture_factory.dart';
 
 class _TestSettingsStore extends SettingsStore {
+  _TestSettingsStore(this.language);
+  final UiLanguage language;
+
   @override
   Future<TranslationConfig> load() async =>
-      TranslationConfig.defaults().copyWith(uiLanguage: UiLanguage.english);
+      TranslationConfig.defaults().copyWith(uiLanguage: language);
 }
 
 class _TestHistoryStore extends JobHistoryStore {
@@ -42,15 +46,18 @@ InspectedChapter _chapter(String title, String source) =>
 
 Future<ProviderContainer> _openPreview(
   WidgetTester tester,
-  List<InspectedChapter> chapters,
-) async {
-  tester.view.physicalSize = const Size(1200, 1000);
+  List<InspectedChapter> chapters, {
+  Size size = const Size(1200, 1000),
+  UiLanguage language = UiLanguage.english,
+}) async {
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
   final container = ProviderContainer(
     overrides: [
-      settingsStoreProvider.overrideWithValue(_TestSettingsStore()),
+      previewReadingProvider.overrideWith((_) => PreviewReadingStore()),
+      settingsStoreProvider.overrideWithValue(_TestSettingsStore(language)),
       sessionPathStoreProvider.overrideWithValue(MemorySessionPathStore()),
       jobHistoryStoreProvider.overrideWithValue(_TestHistoryStore()),
     ],
@@ -105,6 +112,157 @@ void main() {
     final missing = PreviewBlockReader(released, () => false);
     expect(await missing.read(0), (source: '', translation: 'Translation'));
   });
+  testWidgets('narrow title opens the checklist and swipes respect book ends', (
+    tester,
+  ) async {
+    final container = await _openPreview(tester, [
+      _chapter('First story', '<p>First passage.</p>'),
+      _chapter('Second story', '<p>Second passage.</p>'),
+    ], size: const Size(360, 740));
+    expect(find.byType(Checkbox), findsNothing);
+    await tester.tap(find.text('First story'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Search chapters'),
+      'Second',
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(Checkbox), findsOneWidget);
+    await tester.tap(find.text('Second story'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Checkbox), findsNothing);
+    expect(find.text('Second passage.'), findsOneWidget);
+    Future<void> swipe(double dx) async {
+      await tester.dragFrom(const Offset(180, 450), Offset(dx, 0));
+      await tester.pumpAndSettle();
+    }
+
+    await swipe(-130);
+    expect(container.read(previewSelectedIndexProvider), 1);
+    await swipe(130);
+    expect(find.text('First passage.'), findsOneWidget);
+    await swipe(130);
+    expect(container.read(previewSelectedIndexProvider), 0);
+    await swipe(-130);
+    expect(find.text('Second passage.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'reader restores the passage per archive and preserves excerpt search',
+    (tester) async {
+      InspectedChapter story(String id) =>
+          _chapter('Story', '<p>Opening.</p><p>Later.</p>').copyWith(
+            sourceIdentity: EpubSourceIdentity(
+              inputPath: 'same.epub',
+              sha256: id,
+            ),
+          );
+      final first = story('a');
+      final second = story('b');
+      final container = await _openPreview(tester, [
+        first,
+      ], size: const Size(360, 740));
+      final dashboard = container.read(translationDashboardProvider.notifier);
+      await tester.tap(find.byTooltip('Next passage'));
+      await tester.pumpAndSettle();
+      expect(find.text('Later.'), findsOneWidget);
+      await tester.tap(find.text('Story'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, 'Story'));
+      await tester.pumpAndSettle();
+      expect(find.text('Later.'), findsOneWidget);
+      await tester.tap(find.byTooltip('Search excerpt'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Search excerpt'),
+        'absent',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('No matching text.'), findsOneWidget);
+      await tester.tap(find.byTooltip('Read chapter'));
+      await tester.pumpAndSettle();
+      expect(find.text('Later.'), findsOneWidget);
+      dashboard.state = dashboard.state.copyWith(inspectedChapters: [second]);
+      await tester.pumpAndSettle();
+      expect(find.text('Opening.'), findsOneWidget);
+      dashboard.state = dashboard.state.copyWith(inspectedChapters: [first]);
+      await tester.pumpAndSettle();
+      expect(find.text('Later.'), findsOneWidget);
+      await tester.tap(find.byTooltip('Previous passage'));
+      await tester.pumpAndSettle();
+      expect(find.text('Opening.'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'reading modes fall back for untranslated passages and retain typography',
+    (tester) async {
+      final chapter = _chapter('Story', '<p>Opening.</p><p>Later.</p>');
+      await _openPreview(tester, [
+        chapter.copyWith(
+          translatedBody: 'Translated.',
+          blocks: [
+            chapter.blocks.first.copyWith(translatedHtml: '<p>Translated.</p>'),
+            chapter.blocks.last,
+          ],
+        ),
+      ], size: const Size(360, 740));
+      expect(find.text('Opening.'), findsOneWidget);
+      expect(find.text('Translated.'), findsOneWidget);
+      await tester.tap(find.byTooltip('Reading settings'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Translation'));
+      await tester.pumpAndSettle();
+      final sliders = find.byType(Slider);
+      tester.widget<Slider>(sliders.first).onChanged!(22);
+      tester.widget<Slider>(sliders.last).onChanged!(20);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(CloseButton));
+      await tester.pumpAndSettle();
+      expect(find.text('Opening.'), findsNothing);
+      expect(find.text('Translated.'), findsOneWidget);
+      final style = tester
+          .widget<SelectableText>(find.byType(SelectableText))
+          .style!;
+      expect(style.fontSize, 22);
+      expect(style.height, 2);
+      await tester.tap(find.byTooltip('Next passage'));
+      await tester.pumpAndSettle();
+      expect(find.text('Later.'), findsOneWidget);
+      await tester.tap(find.byTooltip('Previous passage'));
+      await tester.pumpAndSettle();
+      expect(find.text('Opening.'), findsNothing);
+      expect(find.text('Translated.'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Chinese reader pages past the excerpt and hides unavailable modes',
+    (tester) async {
+      final prefix = 'x' * previewPageSize;
+      await _openPreview(
+        tester,
+        [_chapter('Story', '<p>$prefix final words.</p>')],
+        size: const Size(360, 740),
+        language: UiLanguage.chinese,
+      );
+      expect(find.text(prefix), findsOneWidget);
+      await tester.tap(find.byTooltip('下一页'));
+      await tester.pumpAndSettle();
+      expect(find.text('第 2 页'), findsOneWidget);
+      expect(find.text(' final words.'), findsOneWidget);
+      await tester.tap(find.byTooltip('阅读设置'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ChoiceChip), findsNothing);
+      expect(find.textContaining('字号'), findsOneWidget);
+      expect(find.textContaining('行距'), findsOneWidget);
+      await tester.tap(find.byType(CloseButton));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('chapter filters keep the selected index and inclusion', (
     tester,
   ) async {

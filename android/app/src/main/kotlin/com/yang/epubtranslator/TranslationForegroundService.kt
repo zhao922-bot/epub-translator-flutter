@@ -5,9 +5,11 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -23,8 +25,9 @@ import androidx.core.app.NotificationManagerCompat
 class TranslationForegroundService : Service() {
 
     private var lastTitle: String = "FolioFerry"
-    private var lastText: String = ""
-    private var lastProgress: Int = 0
+    private var state = TranslationNotificationState(runId = "", text = "")
+    private var pauseLabel: String? = null
+    private var resumeLabel: String? = null
     private var stopLabel: String = "Stop"
     private var timeoutText: String =
         "Background time limit reached — reopen the app to continue."
@@ -58,7 +61,8 @@ class TranslationForegroundService : Service() {
      * so the final notification tells the user exactly that.
      */
     override fun onTimeout(startId: Int, fgsType: Int) {
-        lastText = timeoutText
+        hasStarted = false
+        state = state.copy(text = timeoutText)
         // Detach the notification from the foreground slot so it survives
         // stopSelf() as a normal dismissible notification.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -96,30 +100,22 @@ class TranslationForegroundService : Service() {
         intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }?.let {
             lastTitle = it
         }
-        intent?.getStringExtra(EXTRA_TEXT)?.let { lastText = it }
+        pauseLabel = intent?.getStringExtra(EXTRA_PAUSE_LABEL)?.takeIf { it.isNotBlank() }
+        resumeLabel = intent?.getStringExtra(EXTRA_RESUME_LABEL)?.takeIf { it.isNotBlank() }
         intent?.getStringExtra(EXTRA_STOP_LABEL)?.takeIf { it.isNotBlank() }
             ?.let { stopLabel = it }
         intent?.getStringExtra(EXTRA_TIMEOUT_TEXT)?.takeIf { it.isNotBlank() }
             ?.let { timeoutText = it }
-        // Updates stashed while the service wasn't running are applied only
-        // on the first start, and only when they belong to this run: a
-        // previous run whose service never started (start failed, Dart
-        // swallowed the error and kept translating) must not pollute this
-        // run's first notification frame with the old book title/progress.
-        // The stash is always cleared once consumed so the next run starts
-        // clean.
-        if (!hasStarted) {
-            hasStarted = true
-            val runId = intent?.getStringExtra(EXTRA_RUN_ID).orEmpty()
-            if (pendingRunId.isNotEmpty() && pendingRunId == runId) {
-                lastProgress = pendingProgress
-                if (pendingText.isNotBlank()) {
-                    lastText = pendingText
-                }
+        // Progress can arrive before onStartCommand. Only consume the same
+        // run's snapshot, and keep its chapter on a repeated start.
+        val runId = intent?.getStringExtra(EXTRA_RUN_ID).orEmpty()
+        if (!hasStarted || runId != state.runId) {
+            state = TranslationNotificationState(runId, intent?.getStringExtra(EXTRA_TEXT).orEmpty())
+            if (runId.isNotEmpty()) {
+                pendingUpdate?.let { state = state.updatedBy(it) }
             }
-            pendingProgress = 0
-            pendingText = ""
-            pendingRunId = ""
+            pendingUpdate = null
+            hasStarted = true
         }
         startAsForeground()
         // The translation itself runs in Dart in this process: if the
@@ -142,24 +138,34 @@ class TranslationForegroundService : Service() {
         }
     }
 
-    private fun postUpdate(progress: Int, text: String) {
-        lastProgress = progress.coerceIn(0, 100)
-        if (text.isNotBlank()) {
-            lastText = text
-        }
+    private fun postUpdate(update: TranslationNotificationState) {
+        val next = state.updatedBy(update)
+        if (next === state) return
+        state = next
         NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, buildNotification())
     }
 
     private fun buildNotification(ongoing: Boolean = true): Notification {
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(lastTitle)
-            .setContentText(lastText.ifBlank { null })
+            .setContentText(state.text.ifBlank { null })
+            .setStyle(NotificationCompat.BigTextStyle().bigText(state.text))
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setOngoing(ongoing)
             .setOnlyAlertOnce(true)
-            .setProgress(100, lastProgress.coerceIn(0, 100), false)
+            .setProgress(100, state.progress.coerceIn(0, 100), false)
             .setContentIntent(launchPendingIntent())
         if (ongoing) {
+            if (state.runId.isNotEmpty()) {
+                val paused = state.paused
+                val label = if (paused) {
+                    resumeLabel ?: getString(R.string.translation_resume)
+                } else {
+                    pauseLabel ?: getString(R.string.translation_pause)
+                }
+                val icon = if (paused) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause
+                builder.addAction(icon, label, pausePendingIntent())
+            }
             // Tapping Stop brings the app forward; MainActivity forwards it
             // to Dart, which cancels the translation run through the same
             // path as the in-app cancel button.
@@ -172,6 +178,21 @@ class TranslationForegroundService : Service() {
             }
         }
         return builder.build()
+    }
+
+    private fun pausePendingIntent(): PendingIntent {
+        val intent = Intent(this, TranslationPauseReceiver::class.java).apply {
+            action = if (state.paused) ACTION_RESUME_TRANSLATION else ACTION_PAUSE_TRANSLATION
+            // Extras don't distinguish PendingIntents. Include both tokens in
+            // the identity so a late tap can never acquire a new target.
+            data = Uri.fromParts("folioferry", state.runId, state.pauseRevision.toString())
+        }
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PendingIntent.FLAG_IMMUTABLE
+        } else {
+            0
+        }
+        return PendingIntent.getBroadcast(this, 2, intent, flags)
     }
 
     private fun stopPendingIntent(): PendingIntent? {
@@ -238,6 +259,8 @@ class TranslationForegroundService : Service() {
         const val EXTRA_TITLE = "title"
         const val EXTRA_TEXT = "text"
         const val EXTRA_STOP_LABEL = "stopLabel"
+        const val EXTRA_PAUSE_LABEL = "pauseLabel"
+        const val EXTRA_RESUME_LABEL = "resumeLabel"
         const val EXTRA_TIMEOUT_TEXT = "timeoutText"
         /**
          * Opaque Dart-side run token (see AndroidServiceBridge). Tags
@@ -254,6 +277,8 @@ class TranslationForegroundService : Service() {
          */
         const val ACTION_STOP_TRANSLATION =
             "com.yang.epubtranslator.action.STOP_TRANSLATION"
+        const val ACTION_PAUSE_TRANSLATION = "com.yang.epubtranslator.action.PAUSE_TRANSLATION"
+        const val ACTION_RESUME_TRANSLATION = "com.yang.epubtranslator.action.RESUME_TRANSLATION"
         private const val CHANNEL_ID = "translation_progress"
         private const val NOTIFICATION_ID = 7001
 
@@ -275,21 +300,14 @@ class TranslationForegroundService : Service() {
         @Volatile
         private var instance: TranslationForegroundService? = null
 
-        @Volatile
-        private var pendingProgress: Int = 0
+        private var pendingUpdate: TranslationNotificationState? = null
 
-        @Volatile
-        private var pendingText: String = ""
-
-        /**
-         * Identifies which translation run a stashed [pendingProgress] /
-         * [pendingText] pair belongs to. The stash is only consumed by a
-         * start whose [EXTRA_RUN_ID] matches, so a failed start can never
-         * leak one run's title and progress into the next run's first
-         * notification frame.
-         */
-        @Volatile
-        private var pendingRunId: String = ""
+        internal fun requestPause(runId: String, revision: Int, target: Boolean) {
+            val service = instance ?: return
+            if (service.hasStarted && service.state.acceptsPauseRequest(runId, revision, target)) {
+                MainActivity.requestTranslationPause(runId, revision, target)
+            }
+        }
 
         /**
          * Stops the service if it is currently running in this process.
@@ -309,23 +327,32 @@ class TranslationForegroundService : Service() {
             }
         }
 
-        /**
-         * Updates the foreground notification. Safe to call when the
-         * service isn't running: the values are stashed (tagged with
-         * [runId]) and applied on the next start of the same run instead
-         * of being dropped.
-         */
-        fun updateNotification(progress: Int, text: String, runId: String) {
+        /** Channel calls and service lifecycle callbacks run on the main thread. */
+        internal fun updateNotification(update: TranslationNotificationState) {
             val service = instance
-            if (service != null) {
-                service.postUpdate(progress, text)
+            if (service != null && service.hasStarted && service.state.runId == update.runId) {
+                service.postUpdate(update)
             } else {
-                pendingProgress = progress.coerceIn(0, 100)
-                pendingRunId = runId
-                if (text.isNotBlank()) {
-                    pendingText = text
-                }
+                // The previous service can still be alive until the new run's
+                // onStartCommand arrives. Never post its successor's progress there.
+                pendingUpdate = pendingUpdate?.takeIf { it.runId == update.runId }
+                    ?.updatedBy(update) ?: update
             }
         }
+    }
+}
+
+/** A tap can reach the live Dart run without launching an activity or starting a service. */
+class TranslationPauseReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val target = when (intent.action) {
+            TranslationForegroundService.ACTION_PAUSE_TRANSLATION -> true
+            TranslationForegroundService.ACTION_RESUME_TRANSLATION -> false
+            else -> return
+        }
+        val data = intent.data ?: return
+        val runId = data.schemeSpecificPart ?: return
+        val revision = data.fragment?.toIntOrNull() ?: return
+        TranslationForegroundService.requestPause(runId, revision, target)
     }
 }

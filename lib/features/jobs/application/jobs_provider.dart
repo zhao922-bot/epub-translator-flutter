@@ -23,7 +23,15 @@ final jobsProvider = Provider<List<JobSummary>>((ref) {
     ),
   );
   final AppStrings strings = ref.watch(appStringsProvider);
-  final TranslationJob? currentJob = job;
+  // A finished book can stay open on the dashboard after its history row
+  // is removed. Only live runs may appear before they have a saved entry.
+  final currentJob =
+      job != null &&
+          (job.status == TranslationJobStatus.queued ||
+              job.status == TranslationJobStatus.running ||
+              jobHistory.any((entry) => entry.id == job.id))
+      ? job
+      : null;
   final Set<String> includedIds = <String>{};
   final List<TranslationJob> jobs = <TranslationJob>[
     ?currentJob,
@@ -43,6 +51,8 @@ final jobsProvider = Provider<List<JobSummary>>((ref) {
           qualityReportPath: job.qualityReportPath,
           elapsedMilliseconds: job.elapsedMilliseconds,
           title: path.basename(job.inputPath),
+          inputPath: job.inputPath,
+          outputDirectory: job.outputDirectory,
           status: job.status,
           progressLabel: _progressLabel(job, strings),
           outputPath: job.outputPath,

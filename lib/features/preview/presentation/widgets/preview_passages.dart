@@ -1,7 +1,18 @@
 import 'package:flutter/material.dart';
 
 import '../../../../shared/localization/app_strings.dart';
+import '../../application/preview_reading_store.dart';
 import '../preview_strings.dart';
+
+ReadingMode readingModeFor(
+  ReadingMode preferred,
+  String source,
+  String translation,
+) {
+  if (translation.trim().isEmpty) return ReadingMode.source;
+  if (source.trim().isEmpty) return ReadingMode.translation;
+  return preferred;
+}
 
 RegExp? previewSearchPattern(String text) {
   final query = text.trim();
@@ -18,6 +29,9 @@ class PreviewPassages extends StatelessWidget {
     required this.translation,
     required this.parallel,
     required this.pattern,
+    this.mode = ReadingMode.bilingual,
+    this.fontSize,
+    this.lineHeight = 1.8,
     this.sourcePlaceholder = '',
     this.translationPlaceholder,
   });
@@ -27,18 +41,26 @@ class PreviewPassages extends StatelessWidget {
   final String translation;
   final bool parallel;
   final RegExp? pattern;
+  final ReadingMode mode;
+  final double? fontSize;
+  final double lineHeight;
   final String sourcePlaceholder;
   final String? translationPlaceholder;
 
   @override
   Widget build(BuildContext context) {
+    final bodyStyle = Theme.of(
+      context,
+    ).textTheme.bodyLarge?.copyWith(fontSize: fontSize, height: lineHeight);
     final original = _Passage(
+      bodyStyle: bodyStyle,
       title: strings.sourcePreview,
       body: source,
       placeholder: sourcePlaceholder,
       pattern: pattern,
     );
     final translated = _Passage(
+      bodyStyle: bodyStyle,
       title: strings.translatedPreview,
       body: translation,
       placeholder: translationPlaceholder ?? strings.noTranslationYet,
@@ -49,8 +71,8 @@ class PreviewPassages extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (query != null &&
-            !query.hasMatch(source) &&
-            !query.hasMatch(translation))
+            (mode == ReadingMode.translation || !query.hasMatch(source)) &&
+            (mode == ReadingMode.source || !query.hasMatch(translation)))
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: Semantics(
@@ -58,7 +80,11 @@ class PreviewPassages extends StatelessWidget {
               child: Text(strings.noMatchingText),
             ),
           ),
-        if (parallel)
+        if (mode == ReadingMode.source)
+          original
+        else if (mode == ReadingMode.translation)
+          translated
+        else if (parallel)
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -79,12 +105,14 @@ class PreviewPassages extends StatelessWidget {
 
 class _Passage extends StatelessWidget {
   const _Passage({
+    required this.bodyStyle,
     required this.title,
     required this.body,
     required this.placeholder,
     required this.pattern,
   });
 
+  final TextStyle? bodyStyle;
   final String title;
   final String body;
   final String placeholder;
@@ -111,7 +139,6 @@ class _Passage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final bodyStyle = theme.textTheme.bodyLarge?.copyWith(height: 1.8);
     final spans = _highlightedSpans(
       TextStyle(
         backgroundColor: theme.colorScheme.tertiaryContainer,

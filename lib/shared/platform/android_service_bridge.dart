@@ -40,7 +40,16 @@ class AndroidServiceBridge {
     'epub_translator_flutter/android_export',
   );
 
-  static bool get _isAndroid => !kIsWeb && Platform.isAndroid;
+  @visibleForTesting
+  static bool debugUseAndroidChannel = false;
+
+  static bool get _isAndroid =>
+      !kIsWeb && (Platform.isAndroid || (kDebugMode && debugUseAndroidChannel));
+
+  static String? _notificationRunId;
+  static bool _paused = false;
+  static int _pauseRevision = 0;
+  static (String, int)? _pendingPauseRequest;
 
   /// Opens the system app-info/settings screen so the user can re-grant a
   /// permanently denied permission.
@@ -56,6 +65,7 @@ class AndroidServiceBridge {
   }
 
   /// Starts the foreground service that keeps translation alive under Doze.
+  /// [pauseLabel] and [resumeLabel] default to Android's localized resources.
   /// [stopLabel] and [timeoutText] are shown on the notification's Stop
   /// action and on the final message if Android 15+ stops the service for
   /// exceeding its background time budget. [runId] is an opaque Dart-side
@@ -70,15 +80,25 @@ class AndroidServiceBridge {
     required String stopLabel,
     required String timeoutText,
     required String runId,
+    String? pauseLabel,
+    String? resumeLabel,
   }) async {
     if (!_isAndroid) {
       return const ForegroundServiceStartResult.success();
+    }
+    if (_notificationRunId != runId) {
+      _notificationRunId = runId;
+      _paused = false;
+      _pauseRevision = 0;
+      _pendingPauseRequest = null;
     }
     return runStartRequest(
       () => _channel.invokeMethod<void>('startTranslationService', {
         'title': title,
         'text': text,
         'stopLabel': stopLabel,
+        'pauseLabel': ?pauseLabel,
+        'resumeLabel': ?resumeLabel,
         'timeoutText': timeoutText,
         'runId': runId,
       }),
@@ -114,18 +134,28 @@ class AndroidServiceBridge {
 
   /// Throttled progress refresh for the foreground-service notification.
   /// [progress] is 0-100. [runId] must match the run token passed to
-  /// [startTranslationService].
+  /// [startTranslationService]. Send [paused] whenever the actual state
+  /// changes, even when progress and chapter haven't changed.
   static Future<void> updateTranslationNotification({
     required int progress,
     required String text,
     required String runId,
+    bool paused = false,
   }) async {
-    if (!_isAndroid) {
+    if (!_isAndroid || runId != _notificationRunId) {
       return;
+    }
+    // A tap remains valid across progress updates, but not across a full
+    // pause/resume cycle that happens to show the same button again.
+    if (paused != _paused) {
+      _paused = paused;
+      _pauseRevision++;
     }
     try {
       await _channel.invokeMethod<void>('updateTranslationNotification', {
         'progress': progress.clamp(0, 100),
+        'paused': paused,
+        'pauseRevision': _pauseRevision,
         'text': text,
         'runId': runId,
       });
@@ -139,6 +169,8 @@ class AndroidServiceBridge {
     if (!_isAndroid) {
       return;
     }
+    _notificationRunId = null;
+    _pendingPauseRequest = null;
     try {
       await _channel.invokeMethod<void>('stopTranslationService');
     } catch (_) {
@@ -180,6 +212,39 @@ class AndroidServiceBridge {
     _syncMethodCallHandler();
   }
 
+  /// Requests a specific state (true to pause, false to resume). The
+  /// controller confirms the result via [updateTranslationNotification].
+  static void setNotificationPauseHandler(
+    Future<void> Function(bool paused)? handler,
+  ) {
+    if (!_isAndroid) {
+      return;
+    }
+    _pauseHandler = handler;
+    _syncMethodCallHandler();
+  }
+
+  static Future<void> _handlePauseRequest(Object? arguments) async {
+    final handler = _pauseHandler;
+    final runId = _notificationRunId;
+    if (handler == null || runId == null || arguments is! Map) return;
+    final target = arguments['paused'];
+    final request = (runId, _pauseRevision);
+    if (arguments['runId'] != runId ||
+        arguments['pauseRevision'] != _pauseRevision ||
+        target is! bool ||
+        target == _paused ||
+        _pendingPauseRequest == request) {
+      return;
+    }
+    _pendingPauseRequest = request;
+    try {
+      await handler(target);
+    } finally {
+      if (_pendingPauseRequest == request) _pendingPauseRequest = null;
+    }
+  }
+
   /// Registers (or clears) the handler invoked when Android 15+ stops the
   /// foreground service for exceeding its background time budget
   /// (~6h). The handler should wind the run down promptly — the process
@@ -196,13 +261,15 @@ class AndroidServiceBridge {
   }
 
   static Future<void> Function()? _cancelHandler;
+  static Future<void> Function(bool paused)? _pauseHandler;
   static Future<void> Function()? _timeoutHandler;
 
   /// Keeps a single dispatching method-call handler installed exactly while
-  /// at least one native-to-Dart callback is registered. Both setters share
-  /// it so registering one callback never clobbers the other.
+  /// at least one native-to-Dart callback is registered.
   static void _syncMethodCallHandler() {
-    if (_cancelHandler == null && _timeoutHandler == null) {
+    if (_cancelHandler == null &&
+        _pauseHandler == null &&
+        _timeoutHandler == null) {
       _channel.setMethodCallHandler(null);
       return;
     }
@@ -210,7 +277,10 @@ class AndroidServiceBridge {
       switch (call.method) {
         case 'cancelTranslationFromNotification':
           await _cancelHandler?.call();
+        case 'setTranslationPausedFromNotification':
+          await _handlePauseRequest(call.arguments);
         case 'foregroundServiceTimeout':
+          _notificationRunId = null;
           await _timeoutHandler?.call();
       }
     });

@@ -16,7 +16,7 @@
 
 ## 下载与升级
 
-当前源码版本：**1.8.0+62**。已发布的 Android 安装包与 SHA-256 校验文件见 [1.7.7 发布页](https://github.com/zhao922-bot/epub-translator-flutter/releases/tag/v1.7.7)。
+当前源码版本：**1.8.1+63**。已发布的 Android 安装包与 SHA-256 校验文件见 [1.7.7 发布页](https://github.com/zhao922-bot/epub-translator-flutter/releases/tag/v1.7.7)。
 
 | 平台 | 下载 | 使用方式 |
 | --- | --- | --- |
@@ -27,6 +27,12 @@
 - **Android 升级**：沿用 v1.6.31 至 v1.7.7 的应用标识与发布签名，可覆盖安装这些版本，无需为更名卸载软件。更早的签名不同版本需先备份设置与数据。
 - **Windows 升级**：安装包沿用原应用标识，已有安装会继续使用原安装目录；设置、密钥、任务记录和缓存继续从原数据位置读取。
 - Windows 安装包目前未进行商业代码签名。若系统提示未知发布者，请核对下载来源及发布页提供的 SHA-256。
+
+## 长任务和手机阅读
+
+- 正式翻译可在工作台或 Android 前台通知中暂停、继续。暂停会拦住新请求，已发出的请求仍会结算，已完成的译文按缓存规则保存。暂停时请保持应用运行。退出或系统中断后，可从历史记录重试并复用有效缓存。
+- 窄屏预览默认显示正文。点章节标题展开目录，横滑切换章节，底部逐段阅读。阅读设置支持原文、译文、双语、字号和行距。未翻译的段落仍可阅读原文。
+- 在任务历史中按书名搜索、按状态筛选，或确认后删除单条记录。删除记录会移除历史入口，保留源书、译本与缓存。
 
 ## 五步开始
 
@@ -112,7 +118,7 @@ Windows 需要 Visual Studio 的“使用 C++ 的桌面开发”组件。打包�
 powershell -ExecutionPolicy Bypass -File tool\package_windows.ps1
 
 # Windows EXE 安装包：需 Inno Setup 6.3+，先完成上述打包
-ISCC /DAppVersion=1.8.0 tool\windows_installer.iss
+ISCC /DAppVersion=1.8.1 tool\windows_installer.iss
 
 # Android：需 Android SDK 与 JDK（发布使用 JDK 21）
 # 将 android/key.properties.example 复制为 android/key.properties，填写本机签名配置

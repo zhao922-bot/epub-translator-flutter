@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../../shared/localization/app_strings.dart';
+import '../../application/preview_reading_store.dart';
 import '../../domain/models/preview_chapter.dart';
 import '../preview_strings.dart';
 import 'chapter_warning_badges.dart';
@@ -15,6 +16,7 @@ class ChapterPreviewContent extends StatefulWidget {
     required this.parallel,
     this.onBrowseBlocks,
     this.warningNavigation,
+    this.reading,
   });
 
   final PreviewChapter chapter;
@@ -22,6 +24,7 @@ class ChapterPreviewContent extends StatefulWidget {
   final bool parallel;
   final ValueChanged<String>? onBrowseBlocks;
   final Widget? warningNavigation;
+  final PreviewReadingStore? reading;
 
   @override
   State<ChapterPreviewContent> createState() => _ChapterPreviewContentState();
@@ -47,7 +50,8 @@ class _ChapterPreviewContentState extends State<ChapterPreviewContent> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         ?widget.warningNavigation,
-        Text(chapter.title, style: theme.textTheme.titleLarge),
+        if (widget.reading == null)
+          Text(chapter.title, style: theme.textTheme.titleLarge),
         const SizedBox(height: 8),
         Text(
           chapter.path,
@@ -99,6 +103,15 @@ class _ChapterPreviewContentState extends State<ChapterPreviewContent> {
           source: chapter.body,
           translation: chapter.translatedBody ?? '',
           parallel: widget.parallel,
+          fontSize: widget.reading?.fontSize.toDouble(),
+          lineHeight: (widget.reading?.lineHeight ?? 18) / 10,
+          mode: widget.reading == null
+              ? ReadingMode.bilingual
+              : readingModeFor(
+                  widget.reading!.mode,
+                  chapter.body,
+                  chapter.translatedBody ?? '',
+                ),
           pattern: _pattern,
         ),
         const SizedBox(height: 28),

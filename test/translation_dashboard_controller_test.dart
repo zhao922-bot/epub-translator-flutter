@@ -1360,6 +1360,40 @@ void main() {
     await temp.delete(recursive: true);
   });
 
+  test(
+    'pause stays active until resumed or cancelled and does not leak',
+    () async {
+      final repository = _BlockingTranslationRepository(blockCount: 1);
+      final controller = TranslationDashboardController(
+        repository: repository,
+        historyStore: _MemoryJobHistoryStore(),
+      );
+      addTearDown(controller.dispose);
+      controller.syncSettings(
+        TranslationConfig.defaults().copyWith(styleProfileEnabled: false),
+      );
+      controller.setInputPath(r'C:\Books\book.epub');
+      await controller.startInspection();
+      await controller.setTranslationPaused(true);
+      expect(controller.state.isPaused, isFalse);
+      final translation = controller.startTranslation();
+      await repository.translationStarted.future;
+      await controller.setTranslationPaused(true);
+      expect(controller.state.isPaused, isTrue);
+      expect(controller.state.isRunActive, isTrue);
+      expect(await controller.startTranslation(), isFalse);
+      await controller.setTranslationPaused(false);
+      expect(controller.state.isPaused, isFalse);
+      await controller.setTranslationPaused(true);
+      await controller.requestCancel();
+      expect(controller.state.canPause, isFalse);
+      repository.releaseTranslation.complete();
+      await translation;
+      expect(controller.state.isPaused, isFalse);
+      expect(controller.state.canPause, isFalse);
+    },
+  );
+
   test('committed translation result wins over a late cancellation', () async {
     final _BlockingTranslationRepository repository =
         _BlockingTranslationRepository(blockCount: 1);

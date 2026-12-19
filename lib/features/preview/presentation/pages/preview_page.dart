@@ -5,9 +5,11 @@ import '../../../../shared/localization/app_strings.dart';
 import '../../../../shared/widgets/page_scaffold.dart';
 import '../../../translation/application/translation_dashboard_controller.dart';
 import '../../application/preview_provider.dart';
+import '../../application/preview_reading_store.dart';
 import '../widgets/chapter_block_dialog.dart';
 import '../widgets/chapter_checklist.dart';
 import '../widgets/chapter_preview_content.dart';
+import '../widgets/narrow_preview_reader.dart';
 import '../widgets/warning_navigation.dart';
 
 class PreviewPage extends ConsumerStatefulWidget {
@@ -18,6 +20,7 @@ class PreviewPage extends ConsumerStatefulWidget {
 }
 
 class _PreviewPageState extends ConsumerState<PreviewPage> {
+  final _readerScaffold = GlobalKey<ScaffoldState>();
   bool _warningRoute = false;
   bool _warningsOnly = false;
   bool _pendingWarning = false;
@@ -36,6 +39,13 @@ class _PreviewPageState extends ConsumerState<PreviewPage> {
 
   void _select(int index) {
     _pendingWarning = false;
+    _readerScaffold.currentState?.closeDrawer();
+    final book = ref.read(previewBookKeyProvider);
+    ref.read(previewReadingProvider).remember(book, (
+      chapter: index,
+      passage: 0,
+      page: 0,
+    ));
     ref.read(previewSelectedIndexProvider.notifier).state = index;
   }
 
@@ -95,9 +105,14 @@ class _PreviewPageState extends ConsumerState<PreviewPage> {
         if (first >= 0) _select(first);
       });
     }
+    final book = ref.watch(previewBookKeyProvider);
+    final compact =
+        !empty &&
+        MediaQuery.sizeOf(context).width <
+            864 * MediaQuery.textScalerOf(context).scale(1);
     return PageScaffold(
-      title: strings.previewTitle,
-      subtitle: strings.previewSubtitle,
+      title: compact ? '' : strings.previewTitle,
+      subtitle: compact ? '' : strings.previewSubtitle,
       scrollBody: false,
       child: empty
           ? Center(
@@ -157,7 +172,16 @@ class _PreviewPageState extends ConsumerState<PreviewPage> {
                         selectedBlocks: previewState.inspectedChapters
                             .where((c) => c.includeInTranslation)
                             .fold<int>(0, (sum, c) => sum + c.blocks.length),
-                        onSelect: _select,
+                        onClose: wide
+                            ? null
+                            : () => _readerScaffold.currentState?.closeDrawer(),
+                        onSelect: (index) {
+                          if (!wide && index == safeIndex) {
+                            _readerScaffold.currentState?.closeDrawer();
+                            return;
+                          }
+                          _select(index);
+                        },
                         warningsOnly: _warningsOnly && warnings.isNotEmpty,
                         onWarningsOnlyChanged: (value) => setState(() {
                           _pendingWarning = false;
@@ -196,36 +220,40 @@ class _PreviewPageState extends ConsumerState<PreviewPage> {
                         );
                       }
 
-                      final detail = SingleChildScrollView(
-                        key: ValueKey(selected.path),
-                        padding: const EdgeInsets.only(bottom: 28),
-                        child: ChapterPreviewContent(
-                          chapter: selected,
-                          strings: strings,
-                          parallel: parallel,
-                          warningNavigation:
-                              warnings.isNotEmpty &&
-                                  (_warningsOnly || selected.hasWarnings)
-                              ? WarningNavigation(
-                                  strings: strings,
-                                  indices: warnings,
-                                  current: safeIndex,
-                                  onSelect: _select,
-                                  onOpenBlock: flaggedBlocks.isEmpty
-                                      ? null
-                                      : () => browse('', focusWarning: true),
-                                )
-                              : null,
-                          onBrowseBlocks:
-                              blockChapter != null &&
-                                  (selected.hasTruncatedExcerpt ||
-                                      selected.hasWarnings &&
-                                          flaggedBlocks.isEmpty)
-                              ? browse
-                              : null,
-                        ),
+                      ChapterPreviewContent excerpt([
+                        PreviewReadingStore? reading,
+                      ]) => ChapterPreviewContent(
+                        reading: reading,
+                        chapter: selected,
+                        strings: strings,
+                        parallel: parallel,
+                        warningNavigation:
+                            warnings.isNotEmpty &&
+                                (_warningsOnly || selected.hasWarnings)
+                            ? WarningNavigation(
+                                strings: strings,
+                                indices: warnings,
+                                current: safeIndex,
+                                onSelect: _select,
+                                onOpenBlock: flaggedBlocks.isEmpty
+                                    ? null
+                                    : () => browse('', focusWarning: true),
+                              )
+                            : null,
+                        onBrowseBlocks:
+                            blockChapter != null &&
+                                (selected.hasTruncatedExcerpt ||
+                                    selected.hasWarnings &&
+                                        flaggedBlocks.isEmpty)
+                            ? browse
+                            : null,
                       );
                       if (wide) {
+                        final detail = SingleChildScrollView(
+                          key: ValueKey(selected.path),
+                          padding: const EdgeInsets.only(bottom: 28),
+                          child: excerpt(),
+                        );
                         return Padding(
                           padding: const EdgeInsets.only(bottom: 20),
                           child: Row(
@@ -240,23 +268,35 @@ class _PreviewPageState extends ConsumerState<PreviewPage> {
                           ),
                         );
                       }
-                      // Reserve a proportion of the available height for the
-                      // separator; fixed minimum list heights starve the detail
-                      // on short windows (especially with a bottom navigation bar).
-                      final separatorHeight = (constraints.maxHeight * .12)
-                          .clamp(0.0, 48.0);
-                      final checklistHeight =
-                          ((constraints.maxHeight - separatorHeight) * .46)
-                              .clamp(0.0, 300.0);
-                      return Column(
-                        children: [
-                          SizedBox(height: checklistHeight, child: checklist),
-                          SizedBox(
-                            height: separatorHeight,
-                            child: const Center(child: Divider(height: 1)),
+                      return Scaffold(
+                        key: _readerScaffold,
+                        resizeToAvoidBottomInset: false,
+                        drawerEnableOpenDragGesture: false,
+                        drawer: Drawer(
+                          semanticLabel: strings.chapterChecklist,
+                          child: SafeArea(
+                            child: Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: checklist,
+                            ),
                           ),
-                          Expanded(child: detail),
-                        ],
+                        ),
+                        // Passage and typography changes need not rebuild the checklist.
+                        body: Consumer(
+                          builder: (context, ref, _) {
+                            final reading = ref.watch(previewReadingProvider);
+                            return NarrowPreviewReader(
+                              key: ValueKey((book, safeIndex, selected.path)),
+                              book: book,
+                              store: reading,
+                              excerpt: excerpt(reading),
+                              chapter: blockChapter,
+                              index: safeIndex,
+                              count: chapters.length,
+                              onSelect: _select,
+                            );
+                          },
+                        ),
                       );
                     },
                   ),
