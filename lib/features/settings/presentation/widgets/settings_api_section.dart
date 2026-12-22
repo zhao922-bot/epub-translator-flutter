@@ -10,6 +10,7 @@ import '../../../translation/infrastructure/epub/translation_api_client.dart';
 import '../../application/custom_endpoint_template.dart';
 import '../../application/settings_controller.dart';
 import '../../infrastructure/settings_store.dart';
+import 'api_profiles_dialog.dart';
 import 'settings_copy.dart';
 import 'settings_fields.dart';
 import 'settings_sections.dart';
@@ -92,6 +93,33 @@ class SettingsApiSectionState extends ConsumerState<SettingsApiSection> {
             template,
             approvedCredentialConfig: approvedCredentialConfig,
           );
+    } finally {
+      if (mounted) setState(() => _committingConnectionFields = false);
+    }
+  }
+
+  Future<void> _manageProfiles() async {
+    if (_committingConnectionFields) return;
+    setState(() => _committingConnectionFields = true);
+    try {
+      if (!await commitPendingFields() || !mounted) return;
+      final controller = ref.read(settingsProvider.notifier);
+      if (!await controller.flushSliderChanges() ||
+          !mounted ||
+          !controller.canTestConnection ||
+          ref.read(translationDashboardProvider).isRunActive) {
+        return;
+      }
+      // A previously revealed key must not leave the next profile exposed.
+      // Pending input has already committed, so the old field is clean.
+      setState(
+        () => _connectionFields[1] = GlobalKey<SettingsTextFieldState>(),
+      );
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => const ApiProfilesDialog(),
+      );
     } finally {
       if (mounted) setState(() => _committingConnectionFields = false);
     }
@@ -194,6 +222,17 @@ class SettingsApiSectionState extends ConsumerState<SettingsApiSection> {
                       ? (_) => _selectProvider(preset)
                       : null,
                 ),
+              TextButton.icon(
+                key: const ValueKey('settings-api-profiles'),
+                onPressed:
+                    settingsLoaded &&
+                        endpointEditingEnabled &&
+                        !connectionTestState.isLoading
+                    ? _manageProfiles
+                    : null,
+                icon: const Icon(Icons.bookmarks_outlined, size: 18),
+                label: Text(strings.isChinese ? '模型配置' : 'Model profiles'),
+              ),
               if (selectedPreset == ApiProviderPreset.custom)
                 PopupMenuButton<CustomEndpointTemplate>(
                   key: const ValueKey('settings-endpoint-templates'),

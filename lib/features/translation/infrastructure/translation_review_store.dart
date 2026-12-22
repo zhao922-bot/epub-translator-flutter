@@ -9,6 +9,7 @@ import 'package:html/parser.dart' as html;
 import '../../../shared/io/atomic_file_writer.dart';
 import '../domain/models/translation_config.dart';
 import '../domain/models/inspected_chapter.dart';
+import 'edition_store.dart';
 import 'epub/epub_chapter_translator.dart';
 import 'epub/epub_html_extractor.dart';
 import 'epub/epub_repacker.dart';
@@ -349,6 +350,9 @@ class TranslationReviewStore {
     Map<String, String> editedSuggestions = const {},
     Map<String, String> manualEdits = const {},
     Set<String> manuallyReviewed = const {},
+    EditionStore? editionStore,
+    String? sourcePath,
+    void Function()? onEditionSaveFailed,
   }) async {
     final report = await load(reportPath);
     if (!path.equals(
@@ -459,6 +463,23 @@ class TranslationReviewStore {
       bilingual: outputBilingual,
       expectedSourceFingerprint: baseline.fingerprint,
     );
+    // The EPUB exists even if persisting the user's choices below fails.
+    if (editionStore != null) {
+      final recorded = await editionStore.recordReview(
+        baseOutputPath: baseOutputPath,
+        baseFingerprint: baseline.fingerprint,
+        sourcePath: sourcePath,
+        outputPath: output,
+        bilingual: outputBilingual,
+        targetLanguage: rendering['targetLanguage'] as String,
+        accepted: accepted.length,
+        edited:
+            manualEdits.length +
+            editedSuggestions.keys.where(accepted.contains).length,
+        reviewed: manuallyReviewed.length,
+      );
+      if (!recorded) onEditionSaveFailed?.call();
+    }
     for (final item in (report['corrections'] as List).cast<Map>()) {
       item['accepted'] = accepted.contains(suggestionKey(item));
       final edit = editedSuggestions[suggestionKey(item)];

@@ -451,6 +451,8 @@ Map<String, Object> _readUsage(Object? value, {bool includeCumulative = true}) {
     'probe',
   ];
   return {
+    if (includeCumulative && value['batchBudgetPaused'] == true)
+      'batchBudgetPaused': true,
     if (includeCumulative && value['cumulativeUsage'] is Map)
       'cumulativeUsage': _readUsage(
         value['cumulativeUsage'],

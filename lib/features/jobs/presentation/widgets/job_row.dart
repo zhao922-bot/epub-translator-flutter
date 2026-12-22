@@ -32,6 +32,7 @@ class JobRow extends StatelessWidget {
     final scheme = theme.colorScheme;
     final String? reportPath = job.qualityReportPath;
     final paused = job.status == TranslationJobStatus.budgetPaused;
+    final batchPaused = paused && job.apiUsage['batchBudgetPaused'] == true;
     final color = job.hasWarnings || paused
         ? scheme.tertiary
         : job.status == TranslationJobStatus.failed
@@ -82,6 +83,10 @@ class JobRow extends StatelessWidget {
           IconButton(
             tooltip: job.retryBlocked
                 ? strings.retryBlockedByActiveRun
+                : batchPaused
+                ? (strings.isChinese
+                      ? '加入批量队列以调整上限'
+                      : 'Add to batch queue to adjust limit')
                 : paused
                 ? strings.adjustBudgetAndResume
                 : strings.retryJob,

@@ -28,7 +28,10 @@ import '../domain/models/translation_run_result.dart';
 import '../domain/models/translation_style_profile.dart';
 import '../domain/models/translation_token_usage.dart';
 import '../domain/repositories/translation_repository.dart';
+import '../domain/batch_budget.dart';
 import '../domain/translation_pause.dart';
+import '../infrastructure/edition_store.dart';
+import '../infrastructure/epub/epub_chapter_translator.dart';
 import '../infrastructure/epub/translation_api_client.dart'
     show TranslationBudgetPausedException;
 import '../infrastructure/job_history_store.dart';
@@ -39,6 +42,8 @@ import 'dashboard_error_messages.dart';
 import 'dashboard_estimate_memoizer.dart';
 import 'dashboard_job_history_helper.dart';
 import 'dashboard_progress_coalescer.dart';
+
+part 'batch_queue.dart';
 
 final translationRepositoryProvider = Provider<TranslationRepository>(
   (ref) => EpubTranslationRepository(
@@ -65,6 +70,7 @@ final translationDashboardProvider =
       final TranslationDashboardController controller =
           TranslationDashboardController(
             repository: ref.watch(translationRepositoryProvider),
+            editionStore: const EditionStore(),
             historyStore: ref.watch(jobHistoryStoreProvider),
             pathStore: ref.watch(sessionPathStoreProvider),
             settingsReady: () => settingsController.ready,
@@ -265,6 +271,7 @@ class TranslationDashboardController
   TranslationDashboardController({
     required this.repository,
     this.historyStore,
+    this.editionStore,
     this.pathStore,
     this.settingsReady,
     this.defaultOutputDirectoryResolver,
@@ -278,6 +285,22 @@ class TranslationDashboardController
   }
 
   final TranslationRepository repository;
+  final EditionStore? editionStore;
+  late final BatchQueue batch = BatchQueue._(this);
+  TranslationDashboardState get _snapshot => state;
+
+  Future<void> _protectImports() async {
+    await _initialJobHistoryLoad;
+    if (!mounted) return;
+    await PlatformUtils.setProtectedImportPaths(
+      {
+        for (final job in state.jobHistory) job.inputPath,
+        for (final entry in batch.entries) entry.input,
+        if (state.inputPath.isNotEmpty) state.inputPath,
+      }.toList(),
+    );
+  }
+
   final JobHistoryStore? historyStore;
   final SessionPathStore? pathStore;
   final Future<void> Function()? settingsReady;
@@ -468,6 +491,7 @@ class TranslationDashboardController
 
   @override
   void dispose() {
+    batch.dispose();
     final activeJob = state.job;
     final shouldCancel = state.isRunActive || state.isGeneratingStyleProfile;
     _cancelRequested = true;
@@ -521,7 +545,7 @@ class TranslationDashboardController
     if (wait != null) {
       await wait();
     }
-    return mounted;
+    return mounted && batch._allowed;
   }
 
   Future<void> pickInputPath() async {
@@ -554,14 +578,7 @@ class TranslationDashboardController
       // list on a cold start would tell the native side that nothing is
       // referenced and let its 7-day sweep delete a source file a history
       // entry may still retry.
-      await _initialJobHistoryLoad;
-      if (!mounted) return;
-      // Sync the history's input paths to the Android native side:
-      // its 7-day stale-import sweep must not delete a source file a
-      // history entry may still retry. No-op off Android.
-      await PlatformUtils.setProtectedImportPaths(
-        state.jobHistory.map((TranslationJob job) => job.inputPath).toList(),
-      );
+      await _protectImports();
       if (!mounted) return;
       // Guard against the native side never responding (e.g. the Android
       // activity was destroyed while the picker was open): treat it like a
@@ -986,7 +1003,14 @@ class TranslationDashboardController
     }
     _styleProfileInFlight = true;
     try {
-      await _generateStyleProfile();
+      if (batch.waitingForStyle) {
+        await batch._budget.run(_generateStyleProfile);
+        if (mounted && batch._budget.refused && batch._next != null) {
+          batch._budgetBlocked(batch._next!);
+        }
+      } else {
+        await _generateStyleProfile();
+      }
     } finally {
       _styleProfileInFlight = false;
     }
@@ -1057,14 +1081,15 @@ class TranslationDashboardController
         );
       }
       if (profile.isEmpty) {
-        // Empty profile means "generic translation style": auto-confirm it
+        // In single-book mode an empty profile means generic style: auto-confirm it
         // (restores the pre-v1.6.7 semantics). The v1.6.7 "empty sampling
         // must not overwrite" fix is unaffected because this early-return
         // never merges anything into state.styleProfile. A cancelled
         // generation never reaches this branch (checked above).
         state = state.copyWith(
           isGeneratingStyleProfile: false,
-          styleProfileConfirmed: true,
+          // A queue always waits for a decision before starting paid text.
+          styleProfileConfirmed: BatchBudget.current == null,
           logs: <String>[...state.logs, _s.logStyleProfileEmpty],
         );
         return;
@@ -1625,6 +1650,7 @@ class TranslationDashboardController
 
     _cancelRequested = false;
     _runApiKey = state.config.apiKey;
+    final runConfig = state.config;
     _translationStopwatch = Stopwatch()..start();
     // P1-#3: capture the generation for this run's progress callbacks (the
     // callback below drops anything from an older generation).
@@ -1803,11 +1829,11 @@ class TranslationDashboardController
           inputPath: state.inputPath,
           outputDirectory: state.outputDirectory,
           config: retryReviews
-              ? state.config.copyWith(
+              ? runConfig.copyWith(
                   semanticQualityCheck: true,
                   retryIncompleteReviews: true,
                 )
-              : state.config,
+              : runConfig,
           chapters: state.inspectedChapters,
           confirmedStyleProfile:
               state.config.styleProfileEnabled && state.styleProfileConfirmed
@@ -1990,6 +2016,26 @@ class TranslationDashboardController
       _estimateMemoizer.adoptUpdatedChapters(result.chapters);
       _clearActiveTranslationHistory();
       _translationStopwatch?.stop();
+      if (terminalJob.hasExportableEpub && editionStore != null) {
+        try {
+          final saved = await editionStore!.recordTranslation(
+            terminalJob,
+            bilingual: runConfig.bilingual,
+            targetLanguage: runConfig.targetLanguage,
+          );
+          if (!saved) {
+            AppLogger.warn(
+              'Could not index exported edition.',
+              tag: 'dashboard',
+            );
+          }
+        } catch (error) {
+          AppLogger.warn(
+            'Edition indexing failed (${error.runtimeType}).',
+            tag: 'dashboard',
+          );
+        }
+      }
     } catch (error) {
       if (!mounted) return true;
       // B-P1-3: a newer run may have started while this run was suspended
@@ -2091,6 +2137,15 @@ class TranslationDashboardController
               : 'New requests paused. Pending requests will finish.')
         : (_s.isChinese ? '已继续翻译。' : 'Translation resumed.');
     state = state.copyWith(isPaused: paused, logs: [...state.logs, message]);
+    if (batch.running) {
+      if (paused) {
+        batch._hold ??= Completer<void>();
+        batch._publish(BatchNotice.paused);
+      } else {
+        batch._release();
+        batch._publish();
+      }
+    }
     _updateTranslationForegroundService(state.job!, force: true);
     if (paused) _persistJobHistory();
   }
@@ -2112,6 +2167,10 @@ class TranslationDashboardController
       return;
     }
 
+    if (batch.running) {
+      batch._stop = true;
+      batch._release();
+    }
     _cancelRequested = true;
     _pause?.cancel();
     _progressCoalescer.clear();
@@ -2759,7 +2818,7 @@ class TranslationDashboardController
   }
 
   bool _logIfRunActive(String message) {
-    if (!state.isRunActive) {
+    if (!state.isRunActive && batch._allowed) {
       return false;
     }
     // Publish the latest progress alongside this interaction and make the

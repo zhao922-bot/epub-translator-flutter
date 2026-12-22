@@ -7,6 +7,7 @@ import '../../../translation/application/translation_dashboard_controller.dart';
 import '../../../translation/domain/models/translation_config.dart';
 import '../../../translation/presentation/widgets/book_token_budget_field.dart';
 import '../../application/settings_controller.dart';
+import 'glossary_library_dialog.dart';
 import 'settings_copy.dart';
 import 'settings_fields.dart';
 import 'settings_reasoning_controls.dart';
@@ -152,7 +153,7 @@ class _TuningPresetSelector extends ConsumerWidget {
   }
 }
 
-class _AdvancedTuning extends ConsumerWidget {
+class _AdvancedTuning extends ConsumerStatefulWidget {
   const _AdvancedTuning({
     required this.isRunActive,
     this.commitPendingApiFields,
@@ -162,7 +163,54 @@ class _AdvancedTuning extends ConsumerWidget {
   final Future<bool> Function()? commitPendingApiFields;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_AdvancedTuning> createState() => _AdvancedTuningState();
+}
+
+class _AdvancedTuningState extends ConsumerState<_AdvancedTuning> {
+  final _glossaryFieldKey = GlobalKey<SettingsTextFieldState>();
+  int _glossaryResetKey = 0;
+  bool _openingGlossary = false;
+
+  Future<void> _openGlossaryLibraries() async {
+    if (_openingGlossary ||
+        ref.read(translationDashboardProvider).isRunActive) {
+      return;
+    }
+    setState(() => _openingGlossary = true);
+    try {
+      final committed =
+          await (_glossaryFieldKey.currentState?.commitPending() ??
+              Future<bool>.value(true));
+      if (!committed || !mounted) return;
+      final controller = ref.read(settingsProvider.notifier);
+      if (ref.read(translationDashboardProvider).isRunActive ||
+          !controller.canTestConnection) {
+        return;
+      }
+      await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => GlossaryLibraryDialog(
+          initialGlossary: ref.read(settingsProvider).lockedGlossary,
+          onApplyGlossary: (next) async {
+            if (ref.read(translationDashboardProvider).isRunActive) {
+              return false;
+            }
+            final ok = await controller.setLockedGlossary(next);
+            if (ok && mounted) setState(() => _glossaryResetKey++);
+            return ok;
+          },
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _openingGlossary = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isRunActive = widget.isRunActive;
+    final commitPendingApiFields = widget.commitPendingApiFields;
     final strings = ref.watch(appStringsProvider);
     final controller = ref.read(settingsProvider.notifier);
     final config = ref.watch(
@@ -402,8 +450,10 @@ class _AdvancedTuning extends ConsumerWidget {
         ),
         const SizedBox(height: 10),
         SettingsTextField(
+          key: _glossaryFieldKey,
           strings: strings,
           fieldKey: const ValueKey<String>('settings-locked-glossary'),
+          resetKey: _glossaryResetKey,
           value: config.lockedGlossary,
           onChanged: controller.setLockedGlossary,
           onCommit: controller.setLockedGlossary,
@@ -414,6 +464,18 @@ class _AdvancedTuning extends ConsumerWidget {
             hintText: strings.lockedGlossaryHint,
             alignLabelWithHint: true,
             isDense: true,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: OutlinedButton.icon(
+            key: const ValueKey<String>('settings-glossary-libraries'),
+            onPressed: isRunActive || _openingGlossary
+                ? null
+                : _openGlossaryLibraries,
+            icon: const Icon(Icons.menu_book_outlined, size: 18),
+            label: Text(strings.isChinese ? '管理跨书术语库' : 'Glossary libraries'),
           ),
         ),
         const SizedBox(height: 8),

@@ -720,7 +720,7 @@ class EpubChapterTranslator {
     required String outputDirectory,
     required String suffix,
   }) {
-    return EpubChapterTranslator()._outputFilePath(
+    return outputFilePath(
       inputPath: inputPath,
       outputDirectory: outputDirectory,
       suffix: suffix,
@@ -1082,7 +1082,7 @@ class EpubChapterTranslator {
         );
       }
       final String jobId = DateTime.now().millisecondsSinceEpoch.toString();
-      final String outputFilePath = _outputFilePath(
+      final String outputFilePath = EpubChapterTranslator.outputFilePath(
         inputPath: inputPath,
         outputDirectory: outputDirectory,
         suffix: config.outputSuffix,
@@ -3735,7 +3735,7 @@ class EpubChapterTranslator {
     };
   }
 
-  String _outputFilePath({
+  static String outputFilePath({
     required String inputPath,
     required String outputDirectory,
     required String suffix,

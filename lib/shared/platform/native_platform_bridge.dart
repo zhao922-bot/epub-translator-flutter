@@ -131,6 +131,26 @@ class NativePlatformBridge {
   /// slots namespaced under one service.
   static const String _desktopSecretService = 'epub-translator';
 
+  /// Returns paths in Windows shell order, or an empty list on cancellation.
+  /// Other platforms and older Windows runners use the single-file picker.
+  static Future<List<String>> pickEpubFiles() async {
+    if (!kIsWeb && Platform.isWindows) {
+      final nativeResult = await _tryWindowsNative<List<Object?>>(
+        'pickEpubFiles',
+      );
+      if (nativeResult.handled) {
+        final paths = nativeResult.value ?? const <Object?>[];
+        return [
+          for (final raw in paths.whereType<String>())
+            if (raw.trim().isNotEmpty) path.normalize(raw.trim()),
+        ];
+      }
+    }
+
+    final selected = await pickEpubFile();
+    return [if (selected != null && selected.trim().isNotEmpty) selected];
+  }
+
   static Future<String?> pickEpubFile({
     void Function(WindowsPathNotice notice)? onWindowsNotice,
   }) async {
@@ -1228,18 +1248,11 @@ $protected = [System.Security.Cryptography.ProtectedData]::Protect($bytes, $null
     final int exitCode = await process.exitCode;
     // Never let one malformed byte turn into a FormatException that masks
     // the real script error (same policy as the dialog path).
-    final List<List<int>> streams = await Future.wait<List<int>>(<Future<List<int>>>[
-      stdoutBytes,
-      stderrBytes,
-    ]);
-    final String stdoutText = utf8.decode(
-      streams[0],
-      allowMalformed: true,
+    final List<List<int>> streams = await Future.wait<List<int>>(
+      <Future<List<int>>>[stdoutBytes, stderrBytes],
     );
-    final String stderrText = utf8.decode(
-      streams[1],
-      allowMalformed: true,
-    );
+    final String stdoutText = utf8.decode(streams[0], allowMalformed: true);
+    final String stderrText = utf8.decode(streams[1], allowMalformed: true);
     if (exitCode != 0) {
       final String error = stderrText.trim();
       throw StateError(

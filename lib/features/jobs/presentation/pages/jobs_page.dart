@@ -12,6 +12,7 @@ import '../../../translation/domain/models/translation_token_usage.dart';
 import '../../../translation/presentation/widgets/book_token_budget_dialog.dart';
 import '../../domain/models/job_summary.dart';
 import '../jobs_strings.dart';
+import '../widgets/editions_button.dart';
 import '../widgets/job_filters.dart';
 import '../widgets/job_row.dart';
 
@@ -156,6 +157,7 @@ class _JobsPageState extends ConsumerState<JobsPage> {
       subtitle: strings.jobsSubtitle,
       scrollBody: false,
       actions: [
+        const EditionsButton(),
         if (jobs.isNotEmpty)
           TextButton.icon(
             onPressed: _updatingHistory
@@ -241,6 +243,23 @@ class _JobsPageState extends ConsumerState<JobsPage> {
                   }
                 },
                 onRetry: () async {
+                  if (job.status == TranslationJobStatus.budgetPaused &&
+                      job.apiUsage['batchBudgetPaused'] == true) {
+                    // A session allowance cannot be restored from job history.
+                    // Never raise the unrelated per-book cap for this case.
+                    controller.batch.add([job.inputPath]);
+                    GoRouter.maybeOf(context)?.go('/');
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          strings.isChinese
+                              ? '请检查批量翻译中的队列上限和输出目录，再继续队列。'
+                              : 'Review the queue limit and output folder under Batch translation before resuming.',
+                        ),
+                      ),
+                    );
+                    return;
+                  }
                   if (job.status == TranslationJobStatus.budgetPaused) {
                     final settings = ref.read(settingsProvider.notifier);
                     final tokens = await askBookBudgetForResume(

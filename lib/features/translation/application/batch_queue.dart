@@ -1,0 +1,372 @@
+part of 'translation_dashboard_controller.dart';
+
+enum BatchStage {
+  waiting,
+  inspecting,
+  style,
+  translating,
+  done,
+  warnings,
+  failed,
+  stopped,
+  bookBudget,
+  queueBudget,
+  skipped,
+}
+
+enum BatchNotice {
+  none,
+  collision,
+  settingsChanged,
+  missingApi,
+  pickFailed,
+  invalidPath,
+  finished,
+  paused,
+  cancelled,
+  failed,
+  bookBudget,
+  queueBudget,
+  style,
+}
+
+class BatchEntry {
+  BatchEntry(this.input);
+  final String input;
+  BatchStage _stage = BatchStage.waiting;
+  BatchStage get stage => _stage;
+  bool get _pending =>
+      stage != BatchStage.done &&
+      stage != BatchStage.warnings &&
+      stage != BatchStage.skipped;
+  int? _inspection;
+  String? _output;
+}
+
+/// One in-memory queue per dashboard. No credentials or book contents are
+/// copied into entries. Only the dashboard's current inspection can be reused.
+class BatchQueue extends ChangeNotifier {
+  BatchQueue._(this._dashboard);
+  final TranslationDashboardController _dashboard;
+  TranslationDashboardState get _state => _dashboard._snapshot;
+  final _entries = <BatchEntry>[];
+  List<BatchEntry> get entries => List.unmodifiable(_entries);
+  BatchBudget _budget = BatchBudget();
+  int get spent => _budget.spent;
+  int get limit => _budget.limit;
+  BatchNotice _notice = BatchNotice.none;
+  BatchNotice get notice => _notice;
+  bool _running = false, _picking = false, _stop = false, _disposed = false;
+  bool get running => _running;
+  bool get picking => _picking;
+  bool get _editable => !_disposed && !running && !picking;
+  BatchEntry? get _next => _entries.where((e) => e._pending).firstOrNull;
+  String? get current => _next?.input;
+  Completer<void>? _hold;
+  bool get pauseRequested => _hold != null || (running && _state.isPaused);
+  TranslationConfig? _config;
+  String? _directory;
+  bool get _changed =>
+      !identical(_config, _state.config) ||
+      _directory != _state.outputDirectory;
+  bool get _owned => identical(BatchBudget.current, _budget);
+  bool get _allowed => !_running || (_owned && !_stop && !_changed);
+  bool get waitingForStyle =>
+      !running && _next?.stage == BatchStage.style && _canReuse(_next!);
+  bool _canReuse(BatchEntry entry) =>
+      entry._inspection == _dashboard._translationRunGeneration &&
+      entry.input == _state.inputPath &&
+      _state.job?.status == TranslationJobStatus.inspected &&
+      _state.inspectedChapters.isNotEmpty;
+
+  void _publish([BatchNotice value = BatchNotice.none]) {
+    if (_disposed) return;
+    _notice = value;
+    notifyListeners();
+  }
+
+  String _key(String value) {
+    final normalized = path.normalize(path.absolute(value));
+    return Platform.isWindows ? normalized.toLowerCase() : normalized;
+  }
+
+  void add(Iterable<String> paths) {
+    if (!_editable) return;
+    final keys = _entries.map((e) => _key(e.input)).toSet();
+    var invalid = false;
+    for (final raw in paths) {
+      final input = raw.trim();
+      if (path.extension(input).toLowerCase() != '.epub') {
+        invalid = true;
+        continue;
+      }
+      if (keys.add(_key(input))) _entries.add(BatchEntry(input));
+    }
+    _publish(invalid ? BatchNotice.invalidPath : BatchNotice.none);
+  }
+
+  Future<void> pick() async {
+    if (!_editable || _dashboard._isPicking || _state.isRunActive) return;
+    _picking = _dashboard._isPicking = true;
+    _publish();
+    List<String>? result;
+    try {
+      await _dashboard._protectImports();
+      if (!_disposed) {
+        result = await NativePlatformBridge.pickEpubFiles().timeout(
+          const Duration(minutes: 5),
+        );
+      }
+    } catch (_) {
+      _notice = BatchNotice.pickFailed;
+    } finally {
+      _picking = _dashboard._isPicking = false;
+      if (result != null && result.isNotEmpty) {
+        add(result);
+      } else {
+        _publish(_notice);
+      }
+    }
+  }
+
+  void move(int index, int delta) {
+    final target = index + delta;
+    if (!_editable ||
+        index < 0 ||
+        index >= _entries.length ||
+        target < 0 ||
+        target >= _entries.length) {
+      return;
+    }
+    _entries.insert(target, _entries.removeAt(index));
+    _publish();
+  }
+
+  void remove(int index) {
+    if (!_editable) return;
+    _entries.removeAt(index);
+    if (_entries.isEmpty) _budget = BatchBudget(limit: limit);
+    _publish();
+  }
+
+  void clear() {
+    if (!_editable) return;
+    _entries.clear();
+    _budget = BatchBudget(limit: limit);
+    _publish();
+  }
+
+  void skip(int index) {
+    if (!_editable || !_entries[index]._pending) return;
+    _entries[index]._stage = BatchStage.skipped;
+    _publish(_next == null ? BatchNotice.finished : BatchNotice.none);
+  }
+
+  void setLimit(int value) {
+    if (!_editable || value < 0) return;
+    _budget.setLimit(value);
+    _publish();
+  }
+
+  Future<void> togglePause() async {
+    if (!running || _stop) return;
+    final isPaused = _hold != null || (_state.canPause && _state.isPaused);
+    if (isPaused) {
+      _release();
+      if (_state.canPause && _state.isPaused) {
+        await _dashboard.setTranslationPaused(false);
+      }
+    } else {
+      // Always latch the queue hold so finishing the current book right before
+      // hitting the translation pause gate still pauses before the next book.
+      _hold ??= Completer<void>();
+      if (_state.canPause && !_state.isPaused) {
+        await _dashboard.setTranslationPaused(true);
+      }
+    }
+    if (!_disposed && running) {
+      _publish(pauseRequested ? BatchNotice.paused : BatchNotice.none);
+    }
+  }
+
+  void _release() {
+    _hold?.complete();
+    _hold = null;
+  }
+
+  Future<void> stop() async {
+    if (!running || _stop) return;
+    _stop = true;
+    _release();
+    if (_state.isRunActive) await _dashboard.requestCancel();
+  }
+
+  @override
+  void dispose() {
+    _disposed = _stop = true;
+    _release();
+    super.dispose();
+  }
+
+  Future<bool> _continue(BatchEntry entry) async {
+    while (!_stop && _hold != null) {
+      await _hold!.future;
+    }
+    if (_stop || _changed) {
+      if (entry._pending) entry._stage = BatchStage.stopped;
+      _publish(_stop ? BatchNotice.cancelled : BatchNotice.settingsChanged);
+      return false;
+    }
+    return true;
+  }
+
+  bool _collides() {
+    final occupied = {
+      for (final entry in _entries) _key(entry.input),
+      for (final entry in _entries)
+        if (entry._output != null) _key(entry._output!),
+    };
+    for (final entry in _entries.where((e) => e._pending)) {
+      final output = EpubChapterTranslator.outputFilePath(
+        inputPath: entry.input,
+        outputDirectory: _directory!,
+        suffix: _config!.outputSuffix,
+      );
+      if (!occupied.add(_key(output))) return true;
+    }
+    return false;
+  }
+
+  Future<void> run() async {
+    if (!_editable ||
+        _next == null ||
+        _state.isRunActive ||
+        _dashboard._isPicking ||
+        _dashboard._isRetrying ||
+        _dashboard._styleProfileInFlight ||
+        _state.isSaving ||
+        _state.isSharing) {
+      return;
+    }
+    _running = true;
+    _stop = false;
+    _publish();
+    try {
+      await _dashboard.settingsReady?.call();
+      if (_stop) return;
+      final config = _config = _state.config;
+      if ([
+        config.apiKey,
+        config.apiBaseUrl,
+        config.model,
+      ].any((s) => s.trim().isEmpty)) {
+        _publish(BatchNotice.missingApi);
+        return;
+      }
+      if (_state.outputDirectory.trim().isEmpty) {
+        final dir = await _dashboard._tryDefaultOutputDirectory(_next!.input);
+        if (_stop) return;
+        if (dir == null || dir.trim().isEmpty) {
+          _publish(BatchNotice.invalidPath);
+          return;
+        }
+        _dashboard.setOutputDirectory(dir);
+      }
+      _directory = _state.outputDirectory;
+      if (_collides()) {
+        _publish(BatchNotice.collision);
+        return;
+      }
+      await _budget.run(_process);
+    } catch (error) {
+      if (!_disposed) {
+        AppLogger.warn(
+          'Batch stopped (${error.runtimeType}).',
+          tag: 'dashboard',
+        );
+        _next?._stage = BatchStage.failed;
+        _publish(BatchNotice.failed);
+      }
+    } finally {
+      _config = null;
+      _directory = null;
+      _running = false;
+      _release();
+      _publish(_stop ? BatchNotice.cancelled : _notice);
+    }
+  }
+
+  bool _budgetBlocked(BatchEntry entry) {
+    final batch = _budget.refused || _budget.exhausted;
+    if (!batch && _state.job?.isBudgetPaused != true) return false;
+    entry._stage = batch ? BatchStage.queueBudget : BatchStage.bookBudget;
+    _publish(batch ? BatchNotice.queueBudget : BatchNotice.bookBudget);
+    return true;
+  }
+
+  Future<void> _process() async {
+    while (_next != null) {
+      final entry = _next!;
+      if (!await _continue(entry)) return;
+      _budget.resetRefusal();
+      if (_budget.exhausted) {
+        _budgetBlocked(entry);
+        return;
+      }
+      if (!_canReuse(entry)) {
+        entry._stage = BatchStage.inspecting;
+        _dashboard.setInputPath(entry.input);
+        _publish();
+        await _dashboard.startInspection(generateStyle: false);
+        if (!await _continue(entry)) return;
+        if (_state.job?.status != TranslationJobStatus.inspected ||
+            _state.inputPath != entry.input) {
+          entry._stage = BatchStage.failed;
+          _publish(BatchNotice.failed);
+          return;
+        }
+        entry._inspection = _dashboard._translationRunGeneration;
+        if (_needsStyle) {
+          await _dashboard.generateStyleProfile();
+          if (!await _continue(entry)) return;
+          if (_budgetBlocked(entry)) return;
+        }
+      }
+      if (_needsStyle) {
+        entry._stage = BatchStage.style;
+        _publish(BatchNotice.style);
+        return;
+      }
+      if (!await _continue(entry)) return;
+      entry._stage = BatchStage.translating;
+      _publish();
+      final started = await _dashboard.startTranslation();
+      if (_disposed) return;
+      final job = _state.job;
+      if (started &&
+          job != null &&
+          job.inputPath == entry.input &&
+          job.hasExportableEpub) {
+        entry._stage = job.status == TranslationJobStatus.completedWithWarnings
+            ? BatchStage.warnings
+            : BatchStage.done;
+        entry._output = job.outputPath;
+        _publish();
+        if (!await _continue(entry)) return;
+        continue;
+      }
+      if (!await _continue(entry)) return;
+      if (_budgetBlocked(entry)) return;
+      entry._stage = BatchStage.failed;
+      _publish(BatchNotice.failed);
+      return;
+    }
+    _publish(BatchNotice.finished);
+  }
+
+  bool get _needsStyle =>
+      _state.requiresStyleProfileConfirmation &&
+      _state.inspectedChapters.any(
+        (c) => c.includeInTranslation && c.blocks.isNotEmpty,
+      );
+}

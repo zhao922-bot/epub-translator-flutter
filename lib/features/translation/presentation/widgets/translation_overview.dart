@@ -171,7 +171,16 @@ class TranslationOverview extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           if (job?.isBudgetPaused == true) ...<Widget>[
-            Semantics(liveRegion: true, child: Text(strings.budgetPausedBody)),
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                job?.apiUsage['batchBudgetPaused'] == true
+                    ? (strings.isChinese
+                          ? '队列剩余额度不足，请在批量翻译中调整队列上限。'
+                          : 'Insufficient queue budget. Adjust the limit under Batch translation.')
+                    : strings.budgetPausedBody,
+              ),
+            ),
             if (onResumeBudgetPaused != null)
               FilledButton.tonalIcon(
                 onPressed: onResumeBudgetPaused,

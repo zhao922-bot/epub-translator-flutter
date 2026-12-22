@@ -13,6 +13,7 @@ import '../../domain/models/translation_config.dart';
 import '../../domain/models/translation_job.dart';
 import '../../domain/models/translation_style_profile.dart';
 import '../../domain/models/translation_token_usage.dart';
+import '../widgets/batch_queue_panel.dart';
 import '../widgets/book_token_budget_dialog.dart';
 import '../widgets/translation_inputs.dart';
 import '../widgets/translation_logs.dart';
@@ -89,6 +90,7 @@ class _TranslationDashboardPageState
         children: <Widget>[
           const _DashboardOverview(),
           const _DashboardWorkflow(),
+          BatchQueuePanel(onReviewStyle: _reviewStyle),
           _DashboardInputs(onReviewStyle: _reviewStyle),
           _DashboardStyleProfile(key: _styleKey),
           const _DashboardLogs(),
@@ -188,7 +190,9 @@ class _DashboardOverview extends ConsumerWidget {
           pricing: overview.pricing,
           maxBookTokens: overview.maxBookTokens,
           onResumeBudgetPaused:
-              job?.isBudgetPaused == true && !overview.isRunActive
+              job?.isBudgetPaused == true &&
+                  job?.apiUsage['batchBudgetPaused'] != true &&
+                  !overview.isRunActive
               ? () async {
                   final tokens = await askBookBudgetForResume(
                     context: context,
@@ -303,7 +307,11 @@ class _DashboardInputs extends ConsumerWidget {
 
     void translate() {
       FocusScope.of(context).unfocus();
-      controller.startTranslation();
+      if (controller.batch.waitingForStyle) {
+        controller.batch.run();
+      } else {
+        controller.startTranslation();
+      }
     }
 
     if (!isRunActive && inputs.inputPath.isNotEmpty && !inputs.budgetPaused) {
@@ -365,21 +373,27 @@ class _DashboardInputs extends ConsumerWidget {
         );
       }
       if (selectedChapters.isNotEmpty && !needsStyle) {
-        final label = Text(
-          inputs.canResume
-              ? (zh ? '继续翻译' : 'Continue translation')
-              : strings.translateSelected,
+        final action = ListenableBuilder(
+          listenable: controller.batch,
+          builder: (context, _) {
+            final label = Text(
+              controller.batch.waitingForStyle
+                  ? (zh ? '继续队列' : 'Resume queue')
+                  : inputs.canResume
+                  ? (zh ? '继续翻译' : 'Continue translation')
+                  : strings.translateSelected,
+            );
+            // Cache restoration and chapters with no text can run locally.
+            return needsApi
+                ? TextButton(onPressed: translate, child: label)
+                : FilledButton.icon(
+                    onPressed: translate,
+                    icon: const Icon(Icons.translate_rounded),
+                    label: label,
+                  );
+          },
         );
-        // Cache restoration and chapters with no text can run locally.
-        primaryActions.add(
-          needsApi
-              ? TextButton(onPressed: translate, child: label)
-              : FilledButton.icon(
-                  onPressed: translate,
-                  icon: const Icon(Icons.translate_rounded),
-                  label: label,
-                ),
-        );
+        primaryActions.add(action);
       }
       if (inspected) {
         // Re-inspection only refreshes the local chapter list. Users can

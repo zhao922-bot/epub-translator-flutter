@@ -344,7 +344,12 @@ class _TranslationManualReviewPageState
                 context,
                 ManualReviewSelection(Map.of(_edits), Set.of(_reviewed)),
               ),
-              child: Text(strings.manualReviewKeepChoices),
+              child: Tooltip(
+                message: strings.isChinese
+                    ? '返回复核页后，点击本地导出生成新的译本。'
+                    : 'Export locally on the review page to create a new edition.',
+                child: Text(strings.manualReviewKeepChoices),
+              ),
             ),
           ],
         ),

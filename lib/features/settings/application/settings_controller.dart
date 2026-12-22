@@ -8,6 +8,8 @@ import '../../translation/domain/models/model_pricing.dart';
 import '../../translation/domain/models/translation_profile.dart';
 import '../../translation/domain/repositories/translation_repository.dart';
 import '../../translation/infrastructure/repositories/epub_translation_repository.dart';
+import '../infrastructure/api_profile_store.dart';
+import 'api_profile.dart';
 import 'connection_test_controller.dart';
 import 'custom_endpoint_template.dart';
 import '../infrastructure/settings_store.dart';
@@ -249,6 +251,73 @@ class SettingsController extends StateNotifier<TranslationConfig> {
   /// the transformation is queued for replay.
   Set<String>? _debouncedChangedFields;
 
+  Completer<void>? _switchingProfile;
+
+  /// Publish once, after both credential versions and the config have landed.
+  /// Do not replay a confirmed switch on a different settings snapshot.
+  Future<void> switchApiProfile({
+    required ApiProfileStore profiles,
+    required String id,
+    required ApiProfile confirmed,
+    required TranslationConfig approvedCurrent,
+    required bool Function() canCommit,
+  }) async {
+    if (!mounted ||
+        !canTestConnection ||
+        _switchingProfile != null ||
+        _reloadInProgress != null ||
+        _recoveryLoadPhase ||
+        _replayingConflictedEdits ||
+        _conflictedEdits.isNotEmpty ||
+        !identical(state, approvedCurrent)) {
+      throw ApiProfileError.changed;
+    }
+    final done = _switchingProfile = Completer<void>();
+    bool readyToCommit() =>
+        mounted &&
+        canTestConnection &&
+        identical(state, approvedCurrent) &&
+        _conflictedEdits.isEmpty &&
+        canCommit();
+    try {
+      await _pendingSave;
+      if (!await flushSliderChanges() || !readyToCommit()) {
+        throw ApiProfileError.changed;
+      }
+      await profiles.activate(
+        settings: _store,
+        current: approvedCurrent,
+        id: id,
+        confirmed: confirmed,
+        canCommit: readyToCommit,
+      );
+      // Refresh the normal store's snapshot and read statuses before allowing
+      // any later edit. Its conflict detection must see the new revision.
+      providerSelectionRevision++;
+      if (!await _load() ||
+          state.apiKey.isEmpty ||
+          state.apiProviderSelection != confirmed.provider ||
+          state.apiBaseUrl != confirmed.endpoint ||
+          state.model != confirmed.model) {
+        throw ApiProfileError.reload;
+      }
+      _unresolvedSecretFailures.removeAll({
+        SettingsSecretSlot.legacy,
+        confirmed.provider == ApiProviderSelection.custom
+            ? SettingsSecretSlot.custom
+            : SettingsSecretSlot.deepSeek,
+      });
+      if (_unresolvedSecretFailures.isEmpty) onSaveError?.call(null);
+      if (!_store.secretKeyRotated) onSecretsRecovered?.call();
+    } on SettingsWriteConflict {
+      if (mounted) onWriteConflict?.call();
+      throw ApiProfileError.changed;
+    } finally {
+      _switchingProfile = null;
+      done.complete();
+    }
+  }
+
   int providerSelectionRevision = 0;
   int credentialDiscardRevision = 0;
   TranslationConfig? _lastLoadedConfig;
@@ -342,6 +411,7 @@ class SettingsController extends StateNotifier<TranslationConfig> {
     Set<SettingsSecretSlot> Function(TranslationConfig)? secretMutationsFor,
     String? debounceField,
     bool isConflictReplay = false,
+    bool connectionEdit = false,
     // P2-#22: invoked synchronously right after the transformation is
     // applied to the state, so the replay loop can tell which queued edits
     // actually contributed to a later successful save.
@@ -354,6 +424,13 @@ class SettingsController extends StateNotifier<TranslationConfig> {
   }) async {
     if (!_loaded) await _initialLoad;
     if (!mounted) return false;
+    final switching = _switchingProfile;
+    if (switching != null) {
+      // An edit typed for the previous connection cannot follow the switch.
+      if (connectionEdit || secretMutationsFor != null) return false;
+      await switching.future;
+      if (!mounted) return false;
+    }
     // C-P1-1: capture the credential target before reload or recovery changes state.
     final slots = secretMutationsFor?.call(state) ?? explicitSecretMutations;
     final credentialRoute = (
@@ -674,6 +751,9 @@ class SettingsController extends StateNotifier<TranslationConfig> {
   /// instead of interleaving with the load (P2-#36). Concurrent
   /// reloadSettings calls join the in-flight one.
   Future<bool> reloadSettings() async {
+    final switching = _switchingProfile;
+    if (switching != null) await switching.future;
+    if (!mounted) return false;
     final Future<bool>? ongoing = _reloadInProgress;
     if (ongoing != null) return ongoing;
     final Completer<bool> done = Completer<bool>();
@@ -1016,7 +1096,7 @@ class SettingsController extends StateNotifier<TranslationConfig> {
         apiKey: editTimeKey,
         customModel: editTimeModel,
       );
-    });
+    }, connectionEdit: true);
   }
 
   Future<bool> applyCustomEndpointTemplate(
@@ -1041,7 +1121,7 @@ class SettingsController extends StateNotifier<TranslationConfig> {
       model: template.model,
       customModel: template.model,
     );
-  });
+  }, connectionEdit: true);
 
   Future<bool> setApiKey(String value) => _update(
     (config) {
@@ -1066,7 +1146,7 @@ class SettingsController extends StateNotifier<TranslationConfig> {
           ? nextModel
           : null,
     );
-  });
+  }, connectionEdit: true);
 
   Future<bool> setModelPrice(String key, ModelPricing? price) =>
       _update((config) {
@@ -1204,7 +1284,7 @@ class SettingsController extends StateNotifier<TranslationConfig> {
       _update((config) {
         providerSelectionRevision++;
         return preset.applyTo(config);
-      });
+      }, connectionEdit: true);
 
   Future<void> reduceConcurrencyForRateLimit() => _update((config) {
     final int next = (config.maxConcurrent - 1).clamp(1, 8);

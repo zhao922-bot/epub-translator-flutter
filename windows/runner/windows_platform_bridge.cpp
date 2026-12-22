@@ -4,10 +4,12 @@
 #include <shellapi.h>
 #include <shobjidl.h>
 #include <wincrypt.h>
+#include <wrl/client.h>
 
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -110,6 +112,88 @@ bool UnprotectSecretBase64(const std::string& encrypted_base64,
                          data_out.cbData);
   ::SecureZeroMemory(data_out.pbData, data_out.cbData);
   ::LocalFree(data_out.pbData);
+  return true;
+}
+
+bool PickEpubFiles(HWND owner, flutter::EncodableList* paths,
+                   std::string* out_error) {
+  using Microsoft::WRL::ComPtr;
+  ComPtr<IFileOpenDialog> dialog;
+  HRESULT hr =
+      ::CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                         IID_PPV_ARGS(dialog.GetAddressOf()));
+  if (FAILED(hr) || !dialog) {
+    *out_error =
+        FormatHResultError("CoCreateInstance(FileOpenDialog) failed", hr);
+    return false;
+  }
+
+  DWORD options = 0;
+  hr = dialog->GetOptions(&options);
+  if (SUCCEEDED(hr)) {
+    hr = dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST |
+                            FOS_FILEMUSTEXIST | FOS_ALLOWMULTISELECT);
+  }
+  if (FAILED(hr)) {
+    *out_error = FormatHResultError("File dialog options failed", hr);
+    return false;
+  }
+
+  // Let Windows localize the title and controls in the user's UI language.
+  const COMDLG_FILTERSPEC filter = {L"EPUB (*.epub)", L"*.epub"};
+  hr = dialog->SetFileTypes(1, &filter);
+  if (SUCCEEDED(hr)) {
+    hr = dialog->SetDefaultExtension(L"epub");
+  }
+  if (FAILED(hr)) {
+    *out_error = FormatHResultError("EPUB file filter failed", hr);
+    return false;
+  }
+
+  hr = dialog->Show(owner);
+  if (hr == HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
+    return true;
+  }
+  if (FAILED(hr)) {
+    *out_error = FormatHResultError("IFileOpenDialog::Show failed", hr);
+    return false;
+  }
+
+  ComPtr<IShellItemArray> items;
+  hr = dialog->GetResults(items.GetAddressOf());
+  if (FAILED(hr) || !items) {
+    *out_error = FormatHResultError("IFileOpenDialog::GetResults failed", hr);
+    return false;
+  }
+  DWORD count = 0;
+  hr = items->GetCount(&count);
+  if (FAILED(hr)) {
+    *out_error = FormatHResultError("IShellItemArray::GetCount failed", hr);
+    return false;
+  }
+  paths->reserve(count);
+  for (DWORD i = 0; i < count; ++i) {
+    ComPtr<IShellItem> item;
+    hr = items->GetItemAt(i, item.GetAddressOf());
+    if (FAILED(hr) || !item) {
+      *out_error = FormatHResultError("IShellItemArray::GetItemAt failed", hr);
+      return false;
+    }
+    PWSTR raw_path = nullptr;
+    hr = item->GetDisplayName(SIGDN_FILESYSPATH, &raw_path);
+    std::unique_ptr<wchar_t, decltype(&::CoTaskMemFree)> path(raw_path,
+                                                              &::CoTaskMemFree);
+    if (FAILED(hr) || !path) {
+      *out_error = FormatHResultError("IShellItem::GetDisplayName failed", hr);
+      return false;
+    }
+    std::string utf8 = WideToUtf8(path.get());
+    if (utf8.empty()) {
+      *out_error = "Could not convert a selected EPUB path to UTF-8";
+      return false;
+    }
+    paths->emplace_back(std::move(utf8));
+  }
   return true;
 }
 
@@ -326,6 +410,17 @@ void WindowsPlatformBridge::HandleMethodCall(
       return;
     }
     result->Success(flutter::EncodableValue(plain));
+    return;
+  }
+
+  if (method == "pickEpubFiles") {
+    flutter::EncodableList paths;
+    std::string error;
+    if (!PickEpubFiles(hwnd_, &paths, &error)) {
+      result->Error("DIALOG_FAILED", error);
+      return;
+    }
+    result->Success(flutter::EncodableValue(std::move(paths)));
     return;
   }
 

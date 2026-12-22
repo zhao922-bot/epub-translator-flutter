@@ -2,12 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../application/translation_dashboard_controller.dart';
 import 'package:go_router/go_router.dart';
-import 'package:open_filex/open_filex.dart';
-import 'package:path/path.dart' as path;
 
 import '../../../../shared/localization/app_strings.dart';
 import '../../../../shared/localization/review_strings.dart';
-import '../../../../shared/platform/platform_utils.dart';
+import '../../infrastructure/edition_opener.dart';
+import '../../infrastructure/edition_store.dart';
 import '../../domain/models/translation_config.dart';
 import '../../infrastructure/translation_review_store.dart';
 import 'review_dialogs.dart';
@@ -220,6 +219,31 @@ class _TranslationReviewPageState extends State<TranslationReviewPage> {
               .toList();
   }
 
+  // Older translations may only be present in dashboard history.
+  String? _sourcePath() {
+    if (widget.jobId == null ||
+        context
+                .getElementForInheritedWidgetOfExactType<
+                  UncontrolledProviderScope
+                >() ==
+            null) {
+      return null;
+    }
+    final state = ProviderScope.containerOf(
+      context,
+      listen: false,
+    ).read(translationDashboardProvider);
+    for (final job in [?state.job, ...state.jobHistory]) {
+      if (job.id == widget.jobId &&
+          job.hasExportableEpub &&
+          job.outputPath == widget.outputPath &&
+          job.qualityReportPath == widget.reportPath) {
+        return job.inputPath;
+      }
+    }
+    return null;
+  }
+
   Future<void> _export() async {
     final version = _loadVersion;
     setState(() {
@@ -227,7 +251,11 @@ class _TranslationReviewPageState extends State<TranslationReviewPage> {
       _error = null;
     });
     try {
+      var recorded = true;
       final output = await _store.export(
+        editionStore: const EditionStore(),
+        sourcePath: _sourcePath(),
+        onEditionSaveFailed: () => recorded = false,
         reportPath: widget.reportPath,
         baseOutputPath: widget.outputPath,
         accepted: Set.of(_accepted),
@@ -237,7 +265,14 @@ class _TranslationReviewPageState extends State<TranslationReviewPage> {
         manuallyReviewed: Set.of(_manuallyReviewed),
       );
       if (mounted && version == _loadVersion) {
-        setState(() => _exported = output);
+        setState(() {
+          _exported = output;
+          if (!recorded) {
+            _error = widget.isChinese
+                ? 'EPUB 已导出，但未能存入译本列表。请保留下方路径。'
+                : 'EPUB exported. Could not add it to Editions. Keep the path below.';
+          }
+        });
       }
     } on ReviewChoicesSaveException catch (error) {
       if (mounted && version == _loadVersion) {
@@ -396,15 +431,21 @@ class _TranslationReviewPageState extends State<TranslationReviewPage> {
     final version = _loadVersion;
     setState(() => _busy = true);
     try {
-      if (PlatformUtils.isAndroid) {
-        await PlatformUtils.shareFile(
-          sourcePath: output,
-          displayName: path.basename(output),
+      final status = await const EditionStore().verifyReview(output);
+      if (!mounted || version != _loadVersion) return;
+      if (status == EditionStatus.changed) {
+        setState(
+          () => _error = widget.isChinese
+              ? '上次导出的文件已被覆盖或修改。'
+              : 'The last export was replaced or modified.',
         );
-      } else {
-        final result = await OpenFilex.open(output);
-        if (result.type != ResultType.done) throw StateError('Could not open');
+        return;
       }
+      if (status != EditionStatus.present &&
+          status != EditionStatus.unverified) {
+        throw StateError('Unavailable EPUB');
+      }
+      await openEditionFile(output);
     } catch (_) {
       if (mounted && version == _loadVersion) {
         setState(() => _error = _strings.reviewOpenFailed);

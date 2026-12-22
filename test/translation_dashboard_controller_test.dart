@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:epub_translator_flutter/features/translation/domain/models/actionable_error.dart';
 import 'package:epub_translator_flutter/features/translation/application/translation_dashboard_controller.dart';
+import 'package:epub_translator_flutter/features/translation/domain/batch_budget.dart';
 import 'package:epub_translator_flutter/features/translation/domain/models/inspected_chapter.dart';
 import 'package:epub_translator_flutter/features/translation/domain/models/inspection_result.dart';
 import 'package:epub_translator_flutter/features/translation/domain/models/translation_config.dart';
@@ -151,6 +152,8 @@ class _DelayedCancelRepository extends _BlockingRepository {
 
 class _SuccessfulInspectionRepository implements TranslationRepository {
   _SuccessfulInspectionRepository({this.blockCount = 1});
+  final translatedInputs = <String>[];
+  int attemptCost = 0;
 
   final int blockCount;
   int startCount = 0;
@@ -238,6 +241,8 @@ class _SuccessfulInspectionRepository implements TranslationRepository {
     TranslationCancellationCheck? isCancelled,
     void Function(String chapterPath)? onChapterSourcesReleased,
   }) async {
+    translatedInputs.add(inputPath);
+    BatchBudget.current?.record(attemptCost);
     translateCount += 1;
     lastTranslationConfig = config;
     lastConfirmedStyleProfile = confirmedStyleProfile;
@@ -277,7 +282,9 @@ class _BlockingTranslationRepository extends _SuccessfulInspectionRepository {
     TranslationCancellationCheck? isCancelled,
     void Function(String chapterPath)? onChapterSourcesReleased,
   }) async {
-    translationStarted.complete();
+    if (!translationStarted.isCompleted) {
+      translationStarted.complete();
+    }
     await releaseTranslation.future;
     return super.translateChapters(
       inputPath: inputPath,
@@ -311,7 +318,9 @@ class _ErrorTranslationRepository extends _SuccessfulInspectionRepository {
     TranslationCancellationCheck? isCancelled,
     void Function(String chapterPath)? onChapterSourcesReleased,
   }) async {
-    translationStarted.complete();
+    if (!translationStarted.isCompleted) {
+      translationStarted.complete();
+    }
     throw await releaseTranslation.future;
   }
 }
@@ -824,6 +833,176 @@ class _MemoryJobHistoryStore extends JobHistoryStore {
 }
 
 void main() {
+  group('serial batch queue', () {
+    TranslationDashboardController setup(
+      TranslationRepository repo, {
+      bool style = false,
+    }) {
+      final d = TranslationDashboardController(
+        repository: repo,
+        historyStore: _MemoryJobHistoryStore(),
+      );
+      addTearDown(d.dispose);
+      d.syncSettings(
+        TranslationConfig.defaults().copyWith(
+          apiKey: 'fake-only',
+          model: 'example',
+          apiBaseUrl: 'https://example.invalid/v1',
+          styleProfileEnabled: style,
+          outputSuffix: '_translated',
+        ),
+      );
+      d.setOutputDirectory('out');
+      return d;
+    }
+
+    test('deduplicates, reorders, and never restarts completed work', () async {
+      final repo = _SuccessfulInspectionRepository();
+      final q = setup(repo).batch
+        ..add(['a.epub', './a.epub', 'b.epub', 'notes.txt']);
+      expect(q.entries, hasLength(2));
+      expect(q.notice, BatchNotice.invalidPath);
+      q.move(1, -1);
+      await q.run();
+      await q.run();
+      expect(q.notice, BatchNotice.finished);
+      expect(repo.translatedInputs, ['b.epub', 'a.epub']);
+    });
+    test('refuses source and output collisions before inspection', () async {
+      final repo = _SuccessfulInspectionRepository();
+      final q = setup(repo).batch..add(['a.epub', 'other/a.epub']);
+      await q.run();
+      expect(q.notice, BatchNotice.collision);
+      q.remove(1);
+      q.add(['out/a_translated.epub']);
+      await q.run();
+      expect(q.notice, BatchNotice.collision);
+      expect(repo.startCount, 0);
+    });
+    test(
+      'waits for each style confirmation without repeating analysis',
+      () async {
+        final repo = _SuccessfulInspectionRepository();
+        final d = setup(repo, style: true);
+        final q = d.batch..add(['a.epub', 'b.epub']);
+        await q.run();
+        await q.run();
+        expect(q.notice, BatchNotice.style);
+        expect(repo.styleGenerateCount, 1);
+        expect(repo.translateCount, 0);
+        d.confirmStyleProfile();
+        await q.run();
+        expect(repo.translatedInputs, ['a.epub']);
+        expect(repo.styleGenerateCount, 2);
+        expect(q.current, 'b.epub');
+        q.skip(1);
+        expect(q.notice, BatchNotice.finished);
+      },
+    );
+    test(
+      'settled usage stops next book and is retained when raising total',
+      () async {
+        final repo = _SuccessfulInspectionRepository()..attemptCost = 100;
+        final q = setup(repo).batch
+          ..add(['a.epub', 'b.epub'])
+          ..setLimit(100);
+        await q.run();
+        expect(q.notice, BatchNotice.queueBudget);
+        expect(q.entries.last.stage, BatchStage.queueBudget);
+        expect(repo.startCount, 1);
+        q.setLimit(200);
+        await q.run();
+        expect(q.spent, 200);
+        expect(repo.startCount, 2);
+        expect(q.notice, BatchNotice.finished);
+        q.clear();
+        expect(q.spent, 0);
+      },
+    );
+    test(
+      'active run excludes other work and stops after settings change',
+      () async {
+        final repo = _BlockingTranslationRepository(blockCount: 1);
+        final d = setup(repo);
+        final q = d.batch..add(['a.epub', 'b.epub']);
+        final run = q.run();
+        await repo.translationStarted.future;
+        await q.run();
+        q.clear();
+        expect(q.entries, hasLength(2));
+        await q.togglePause();
+        expect(d.state.isPaused, isTrue);
+        await q.togglePause();
+        expect(d.state.isPaused, isFalse);
+        d.syncSettings(d.state.config.copyWith(model: 'new-model'));
+        repo.releaseTranslation.complete();
+        await run;
+        expect(repo.startCount, 1);
+        expect(q.notice, BatchNotice.settingsChanged);
+        expect(q.entries.first.stage, BatchStage.done);
+      },
+    );
+    test('dashboard cancel cannot advance to the next book', () async {
+      final repo = _ErrorTranslationRepository();
+      final d = setup(repo);
+      final q = d.batch..add(['a.epub', 'b.epub']);
+      final run = q.run();
+      await repo.translationStarted.future;
+      await d.requestCancel();
+      repo.releaseTranslation.complete(const TranslationCancelledException());
+      await run;
+      expect(repo.startCount, 1);
+      expect(q.notice, BatchNotice.cancelled);
+      expect(q.entries.last.stage, BatchStage.waiting);
+    });
+    test(
+      'stop during local inspection never starts a paid operation',
+      () async {
+        final repo = _BlockingRepository();
+        final d = setup(repo);
+        final q = d.batch..add(['a.epub', 'b.epub']);
+        final run = q.run();
+        await Future<void>.delayed(Duration.zero);
+        expect(repo.startCount, 1);
+        await q.togglePause();
+        expect(q.pauseRequested, isTrue);
+        await q.stop();
+        repo.inspectionCompleter.completeError(
+          const TranslationCancelledException(),
+        );
+        await run;
+        expect(q.notice, BatchNotice.cancelled);
+        expect(repo.cancelCount, 1);
+        expect(q.running, isFalse);
+      },
+    );
+    test(
+      'pause latched during translation still holds before the next book',
+      () async {
+        final repo = _BlockingTranslationRepository(blockCount: 1);
+        final d = setup(repo);
+        final q = d.batch..add(['a.epub', 'b.epub']);
+        final run = q.run();
+        await repo.translationStarted.future;
+        await q.togglePause();
+        expect(d.state.isPaused, isTrue);
+        expect(q.pauseRequested, isTrue);
+        // Simulate book 1 settling immediately even while paused.
+        repo.releaseTranslation.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(q.entries.first.stage, BatchStage.done);
+        expect(q.entries.last.stage, BatchStage.waiting);
+        expect(repo.startCount, 1);
+        expect(q.running, isTrue);
+        expect(q.pauseRequested, isTrue);
+        await q.togglePause();
+        await run;
+        expect(repo.startCount, 2);
+        expect(q.entries.last.stage, BatchStage.done);
+        expect(q.notice, BatchNotice.finished);
+      },
+    );
+  });
   test(
     'verified correction settings reach the real translation handoff',
     () async {

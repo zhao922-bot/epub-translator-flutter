@@ -9,6 +9,7 @@ import 'package:path/path.dart' as paths;
 import 'package:win32/win32.dart' as win32;
 
 import '../../../../shared/io/atomic_file_writer.dart';
+import '../../domain/batch_budget.dart';
 import '../../domain/repositories/translation_repository.dart';
 import 'cancellation_listener.dart';
 import 'translation_api_metrics.dart';
@@ -25,6 +26,7 @@ class TranslationBookBudget {
   );
 
   final int maxTokens;
+  final BatchBudget? _batch = BatchBudget.current;
   final File? _file;
   final void Function()? _lock;
   final String? _lockKey;
@@ -38,6 +40,7 @@ class TranslationBookBudget {
   int _reservedTokens = 0;
   int _nextId = 0;
   int? _refusedTokens;
+  bool _batchBudgetPaused = false;
   bool _storageFailed = false;
   Future<void> _writes = Future.value();
   Completer<void> _settled = Completer<void>();
@@ -91,9 +94,10 @@ class TranslationBookBudget {
         _openFiles.remove(lockKey);
       }
       if (error is FileSystemException || error is FormatException) {
-        // The cap must fail closed. An unlimited run may report usage for the
-        // current invocation even if its ledger is temporarily unavailable.
-        if (maxTokens == 0) return TranslationBookBudget._(0, null, null, null);
+        // Only an unlimited standalone run can fall back to in-memory usage.
+        if (maxTokens == 0 && BatchBudget.current == null) {
+          return TranslationBookBudget._(0, null, null, null);
+        }
         throw const TranslationBudgetAccountingException();
       }
       rethrow;
@@ -119,6 +123,7 @@ class TranslationBookBudget {
     'priorChargedTokensEstimateByKind': Map.of(_priorChargedTokensByKind),
     'cumulativeUsage': _metrics.toJson(),
     'maxBookTokens': maxTokens,
+    if (_batchBudgetPaused) 'batchBudgetPaused': true,
     'nextRequestEstimatedTokens': _refusedTokens ?? 0,
   };
 
@@ -134,16 +139,32 @@ class TranslationBookBudget {
       final reservation = await _serialize(() async {
         throwIfCancelled();
         throwIfAccountingFailed();
-        if (maxTokens > 0) {
-          final remaining = maxTokens - _metrics.chargedTokensEstimate;
-          if (_refusedTokens != null || tokens > remaining) {
-            _refusedTokens ??= tokens;
-            throw TranslationBudgetPausedException(apiUsage);
-          }
-          if (tokens > remaining - _reservedTokens) {
-            waitForSettlement = _settled.future;
-            return null;
-          }
+        final batch = _batch;
+        if (_batchBudgetPaused && batch?.refused == false) {
+          _batchBudgetPaused = false;
+          _refusedTokens = null;
+        }
+        final bookRemaining = maxTokens - _metrics.chargedTokensEstimate;
+        if (isPaused || (maxTokens > 0 && tokens > bookRemaining)) {
+          _refusedTokens ??= tokens;
+          throw TranslationBudgetPausedException(apiUsage);
+        }
+        final batchRemaining = batch?.remaining;
+        if (batch != null &&
+            (batch.refused ||
+                (batchRemaining != null && tokens > batchRemaining))) {
+          batch.refuse();
+          _batchBudgetPaused = true;
+          _refusedTokens = tokens;
+          throw TranslationBudgetPausedException(apiUsage);
+        }
+        // In-flight estimates may settle for less. Wait before refusing a
+        // request that still fits both balances based on settled charges.
+        if ((maxTokens > 0 && tokens > bookRemaining - _reservedTokens) ||
+            (batchRemaining != null &&
+                tokens > batchRemaining - _reservedTokens)) {
+          waitForSettlement = _settled.future;
+          return null;
         }
         final id = _nextId++;
         final reservation = TranslationBookReservation._(id, kind, estimate);
@@ -167,12 +188,14 @@ class TranslationBookBudget {
     TranslationBookReservation reservation,
     TranslationApiMetrics? attempt,
   ) => _serialize(() async {
-    if (_pending.remove(reservation._id) == null) return;
+    if (_pending[reservation._id] != reservation) return;
+    _pending.remove(reservation._id);
     _reservedTokens -=
         reservation._estimate.input + reservation._estimate.output;
     if (attempt != null) {
       _metrics.add(attempt);
       _runMetrics.add(attempt);
+      _batch?.record(attempt.chargedTokensEstimate);
     }
     try {
       await _save();
@@ -348,7 +371,7 @@ class TranslationBookBudget {
     try {
       await writeFileAtomically(_file, '${_digest(body)}\n$body');
     } on FileSystemException {
-      if (maxTokens == 0) return;
+      if (maxTokens == 0 && _batch == null) return;
       _storageFailed = true;
       throw const TranslationBudgetAccountingException();
     }

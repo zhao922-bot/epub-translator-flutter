@@ -102,6 +102,53 @@ void main() {
   });
 
   testWidgets(
+    'phone queue can add a book, reject a negative limit and save a cap',
+    (tester) async {
+      _viewport(tester, const Size(360, 780));
+      await tester.pumpWidget(_app());
+      await tester.pumpAndSettle();
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(TranslationInputs).first),
+      );
+      final dashboard = container.read(translationDashboardProvider.notifier);
+      dashboard.setInputPath('one.epub');
+      await tester.pumpAndSettle();
+      Future<void> tap(Finder finder) async {
+        await tester.ensureVisible(finder);
+        await tester.pumpAndSettle();
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(
+        find
+            .byWidgetPredicate(
+              (w) =>
+                  w is Text && ['批量翻译', 'Batch translation'].contains(w.data),
+            )
+            .first,
+      );
+      await tap(find.byKey(const ValueKey('batch-add-current')));
+      expect(dashboard.batch.entries.single.input, 'one.epub');
+      await tap(find.byKey(const ValueKey('batch-limit')));
+      final field = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(field, '-1');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.enterText(field, '12000');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(dashboard.batch.limit, 12000);
+      expect(find.byKey(const ValueKey('batch-run')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'confirmed style collapses while pending style remains editable',
     (tester) async {
       Widget profile(bool confirmed) => MaterialApp(
