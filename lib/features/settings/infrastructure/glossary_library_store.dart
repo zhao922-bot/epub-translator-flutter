@@ -125,6 +125,53 @@ Set<String> _entryKeys(String source) => {
     if (_normalizeGlossaryKey(variant) case final key when key.isNotEmpty) key,
 };
 
+List<
+  ({
+    List<String> variants,
+    String target,
+    String originalSource,
+    bool allVariantsKept,
+  })
+>
+_effectiveIncomingEntries(List<({String source, String target})> rawEntries) {
+  final lastIndex = <String, int>{};
+  for (var i = 0; i < rawEntries.length; i++) {
+    for (final key in _entryKeys(rawEntries[i].source)) {
+      lastIndex[key] = i;
+    }
+  }
+  final effective =
+      <
+        ({
+          List<String> variants,
+          String target,
+          String originalSource,
+          bool allVariantsKept,
+        })
+      >[];
+  for (var i = 0; i < rawEntries.length; i++) {
+    final entry = rawEntries[i];
+    final allVariants = expandLockedGlossaryVariants(entry.source);
+    final seenInEntry = <String>{};
+    final surviving = <String>[];
+    for (final variant in allVariants) {
+      final key = _normalizeGlossaryKey(variant);
+      if (key.isEmpty || lastIndex[key] != i) continue;
+      if (seenInEntry.add(key)) {
+        surviving.add(variant);
+      }
+    }
+    if (surviving.isEmpty) continue;
+    effective.add((
+      variants: surviving,
+      target: entry.target,
+      originalSource: entry.source,
+      allVariantsKept: surviving.length == allVariants.length,
+    ));
+  }
+  return effective;
+}
+
 GlossaryMergePreview analyzeGlossaryMerge({
   required String current,
   required String incoming,
@@ -141,30 +188,23 @@ GlossaryMergePreview analyzeGlossaryMerge({
   var addedEntries = 0;
   var unchangedEntries = 0;
   final conflicts = <GlossaryConflict>[];
-  for (final entry in incomingParsed.entries) {
-    final matched = <({String source, String target})>[];
-    final seenTargets = <String>{};
-    for (final key in _entryKeys(entry.source)) {
+  for (final entry in _effectiveIncomingEntries(incomingParsed.entries)) {
+    for (final variant in entry.variants) {
+      final key = _normalizeGlossaryKey(variant);
       final existing = currentByKey[key];
-      if (existing != null && seenTargets.add(existing.target)) {
-        matched.add(existing);
+      if (existing == null) {
+        addedEntries++;
+      } else if (existing.target == entry.target) {
+        unchangedEntries++;
+      } else {
+        conflicts.add(
+          GlossaryConflict(
+            source: variant,
+            currentTarget: existing.target,
+            incomingTarget: entry.target,
+          ),
+        );
       }
-    }
-    if (matched.isEmpty) {
-      addedEntries++;
-    } else if (matched.every((item) => item.target == entry.target)) {
-      unchangedEntries++;
-    } else {
-      final conflicting = matched.firstWhere(
-        (item) => item.target != entry.target,
-      );
-      conflicts.add(
-        GlossaryConflict(
-          source: entry.source,
-          currentTarget: conflicting.target,
-          incomingTarget: entry.target,
-        ),
-      );
     }
   }
 
@@ -192,22 +232,31 @@ String mergeLockedGlossary({
 
   final currentParsed = parseLockedGlossary(current);
   final incomingParsed = parseLockedGlossary(trimmedIncoming);
-  final currentKeys = <String>{};
-  for (final entry in currentParsed.entries) {
-    currentKeys.addAll(_entryKeys(entry.source));
-  }
+  final effectiveIncoming = _effectiveIncomingEntries(incomingParsed.entries);
   final currentNotes = currentParsed.notes.toSet();
 
   if (mode == GlossaryMergeMode.mergeKeepCurrent) {
+    final occupiedKeys = <String>{};
+    for (final entry in currentParsed.entries) {
+      occupiedKeys.addAll(_entryKeys(entry.source));
+    }
     final lines = <String>[
       for (final raw in const LineSplitter().convert(current))
         if (raw.trim().isNotEmpty) raw.trim(),
     ];
-    for (final entry in incomingParsed.entries) {
-      final keys = _entryKeys(entry.source);
-      if (keys.any(currentKeys.contains)) continue;
-      lines.add('${entry.source} => ${entry.target}');
-      currentKeys.addAll(keys);
+    for (final entry in effectiveIncoming) {
+      final newVariants = entry.variants
+          .where((v) => !occupiedKeys.contains(_normalizeGlossaryKey(v)))
+          .toList(growable: false);
+      if (newVariants.isEmpty) continue;
+      final sourceText =
+          entry.allVariantsKept && newVariants.length == entry.variants.length
+          ? entry.originalSource
+          : newVariants.join(' | ');
+      lines.add('$sourceText => ${entry.target}');
+      for (final variant in newVariants) {
+        occupiedKeys.add(_normalizeGlossaryKey(variant));
+      }
     }
     for (final note in incomingParsed.notes) {
       if (currentNotes.add(note)) lines.add(note);
@@ -215,19 +264,18 @@ String mergeLockedGlossary({
     return lines.join('\n');
   }
 
-  // mergePreferIncoming: keep non-conflicting current lines and all notes,
-  // drop only current entries whose variant key collides with an incoming
-  // entry that specifies a different target, then append new/overriding
-  // incoming entries and new incoming notes.
-  final incomingByKey = <String, ({String source, String target})>{};
-  for (final entry in incomingParsed.entries) {
-    for (final key in _entryKeys(entry.source)) {
-      incomingByKey[key] = entry;
+  // mergePreferIncoming: preserve non-conflicting aliases inside multi-alias
+  // lines and all notes, drop only colliding aliases with a different target,
+  // then emit deduplicated (last-wins) incoming variants that aren't already
+  // identically present.
+  final incomingTargetByKey = <String, String>{};
+  for (final entry in effectiveIncoming) {
+    for (final variant in entry.variants) {
+      incomingTargetByKey[_normalizeGlossaryKey(variant)] = entry.target;
     }
   }
 
   final lines = <String>[];
-  final keptCurrentKeys = <String>{};
   for (final raw in const LineSplitter().convert(current)) {
     final line = raw.trim();
     if (line.isEmpty) continue;
@@ -237,35 +285,47 @@ String mergeLockedGlossary({
       continue;
     }
     final entry = parsedLine.entries.single;
-    final keys = _entryKeys(entry.source);
-    final overridden = keys.any((key) {
-      final incomingEntry = incomingByKey[key];
-      return incomingEntry != null && incomingEntry.target != entry.target;
-    });
-    if (overridden) continue;
-    lines.add(line);
-    keptCurrentKeys.addAll(keys);
+    final variants = expandLockedGlossaryVariants(entry.source);
+    final surviving = variants
+        .where((variant) {
+          final incomingTarget =
+              incomingTargetByKey[_normalizeGlossaryKey(variant)];
+          return incomingTarget == null || incomingTarget == entry.target;
+        })
+        .toList(growable: false);
+    if (surviving.isEmpty) continue;
+    if (surviving.length == variants.length) {
+      lines.add(line);
+    } else {
+      lines.add('${surviving.join(' | ')} => ${entry.target}');
+    }
   }
 
-  final keptCurrentTargetByKey = <String, String>{};
+  final keptTargetByKey = <String, String>{};
   for (final line in lines) {
     final parsedLine = parseLockedGlossary(line);
     if (parsedLine.entries.isEmpty) continue;
     final entry = parsedLine.entries.single;
     for (final key in _entryKeys(entry.source)) {
-      keptCurrentTargetByKey[key] = entry.target;
+      keptTargetByKey[key] = entry.target;
     }
   }
 
-  for (final entry in incomingParsed.entries) {
-    final keys = _entryKeys(entry.source);
-    final alreadyIdentical =
-        keys.isNotEmpty &&
-        keys.every((key) => keptCurrentTargetByKey[key] == entry.target);
-    if (alreadyIdentical) continue;
-    lines.add('${entry.source} => ${entry.target}');
-    for (final key in keys) {
-      keptCurrentTargetByKey[key] = entry.target;
+  for (final entry in effectiveIncoming) {
+    final toEmit = entry.variants
+        .where(
+          (variant) =>
+              keptTargetByKey[_normalizeGlossaryKey(variant)] != entry.target,
+        )
+        .toList(growable: false);
+    if (toEmit.isEmpty) continue;
+    final sourceText =
+        entry.allVariantsKept && toEmit.length == entry.variants.length
+        ? entry.originalSource
+        : toEmit.join(' | ');
+    lines.add('$sourceText => ${entry.target}');
+    for (final variant in toEmit) {
+      keptTargetByKey[_normalizeGlossaryKey(variant)] = entry.target;
     }
   }
   for (final note in incomingParsed.notes) {

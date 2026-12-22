@@ -347,4 +347,25 @@ void main() {
       isTrue,
     );
   });
+
+  testWidgets(
+    'narrow reader preserves search text across pinned height threshold',
+    (tester) async {
+      await _openPreview(tester, [
+        _chapter('Story', '<p>Opening searchable text.</p>'),
+      ], size: const Size(360, 740));
+      await tester.tap(find.byTooltip('Search excerpt'));
+      await tester.pumpAndSettle();
+      final search = find.widgetWithText(TextField, 'Search excerpt');
+      await tester.enterText(search, 'searchable');
+      await tester.pumpAndSettle();
+      // Shrink height below 220 * scale (simulating soft keyboard opening).
+      tester.view.physicalSize = const Size(360, 180);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(search).controller!.text, 'searchable');
+      tester.view.physicalSize = const Size(360, 740);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(search).controller!.text, 'searchable');
+    },
+  );
 }

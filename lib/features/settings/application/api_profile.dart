@@ -134,6 +134,7 @@ class ApiProfile {
       reasoningEffort: effort,
       thinkingMode: thinking,
       customReasoning: parameters,
+      clearCustomReasoning: custom && parameters == null,
       maxOutputTokens: maxOutputTokens,
     );
   }

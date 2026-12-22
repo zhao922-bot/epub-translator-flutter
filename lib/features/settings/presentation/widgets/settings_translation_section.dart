@@ -183,8 +183,7 @@ class _AdvancedTuningState extends ConsumerState<_AdvancedTuning> {
               Future<bool>.value(true));
       if (!committed || !mounted) return;
       final controller = ref.read(settingsProvider.notifier);
-      if (ref.read(translationDashboardProvider).isRunActive ||
-          !controller.canTestConnection) {
+      if (ref.read(translationDashboardProvider).isRunActive) {
         return;
       }
       await showDialog<bool>(
@@ -196,7 +195,10 @@ class _AdvancedTuningState extends ConsumerState<_AdvancedTuning> {
             if (ref.read(translationDashboardProvider).isRunActive) {
               return false;
             }
-            final ok = await controller.setLockedGlossary(next);
+            final ok = await controller.setLockedGlossary(
+              next,
+              revertOnFailure: true,
+            );
             if (ok && mounted) setState(() => _glossaryResetKey++);
             return ok;
           },

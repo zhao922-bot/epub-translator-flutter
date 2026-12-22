@@ -49,10 +49,7 @@ class BatchQueuePanel extends ConsumerWidget {
         final entries = queue.entries;
         final idle = !queue.running && !queue.picking && !dashboard.busy;
         final next = entries.where((e) => !_settled(e.stage)).firstOrNull;
-        final review =
-            next?.stage == BatchStage.style &&
-            next?.input == dashboard.input &&
-            dashboard.needsStyle;
+        final review = queue.waitingForStyle && dashboard.needsStyle;
         final paused = queue.pauseRequested || dashboard.paused;
         final title = zh ? '批量翻译' : 'Batch translation';
         final notice = _notice(

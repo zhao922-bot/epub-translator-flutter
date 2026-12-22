@@ -732,7 +732,7 @@ class TranslationDashboardController
     _clearActiveTranslationHistory();
     _translationStopwatch?.stop();
     _translationStopwatch = null;
-    _stopTranslationForegroundService();
+    _stopTranslationForegroundService(allowBatchKeepAlive: true);
     // A new input abandons any in-flight style generation and its profile:
     // drop the edit markers too, or the next merge would overlay fields from
     // the discarded profile.
@@ -1005,7 +1005,9 @@ class TranslationDashboardController
     try {
       if (batch.waitingForStyle) {
         await batch._budget.run(_generateStyleProfile);
-        if (mounted && batch._budget.refused && batch._next != null) {
+        if (mounted &&
+            batch._next != null &&
+            (batch._budget.refused || state.job?.isBudgetPaused == true)) {
           batch._budgetBlocked(batch._next!);
         }
       } else {
@@ -1411,7 +1413,7 @@ class TranslationDashboardController
     _clearActiveTranslationHistory();
     _translationStopwatch?.stop();
     _translationStopwatch = null;
-    _stopTranslationForegroundService();
+    _stopTranslationForegroundService(allowBatchKeepAlive: true);
     _cancelRequested = false;
     _runApiKey = state.config.apiKey;
 
@@ -2107,7 +2109,7 @@ class TranslationDashboardController
       // run's finally must not stop the newer run's foreground service.
       if (identical(_pause, pause)) _pause = null;
       if (runGeneration == _translationRunGeneration) {
-        _stopTranslationForegroundService();
+        _stopTranslationForegroundService(allowBatchKeepAlive: true);
       }
     }
     return true;
@@ -2891,15 +2893,30 @@ class TranslationDashboardController
       return;
     }
     _lastFgServicePercent = -1;
-    _foregroundServiceActive = true;
     _lastFgServiceChapter = null;
+    // The notification Stop action reaches back into Dart through this
+    // handler and cancels the run (or whole batch queue) cleanly.
+    AndroidServiceBridge.setNotificationCancelHandler(
+      batch.running ? batch.stop : requestCancel,
+    );
+    AndroidServiceBridge.setNotificationPauseHandler(setTranslationPaused);
+    if (_foregroundServiceActive &&
+        batch.running &&
+        _fgServiceRunId.isNotEmpty) {
+      unawaited(
+        AndroidServiceBridge.updateTranslationNotification(
+          progress: 0,
+          paused: state.isPaused,
+          text: path.basename(state.inputPath),
+          runId: _fgServiceRunId,
+        ),
+      );
+      return;
+    }
+    _foregroundServiceActive = true;
     // Opaque run token so the native side only applies stashed
     // notification updates to the run that produced them.
     _fgServiceRunId = DateTime.now().microsecondsSinceEpoch.toString();
-    // The notification Stop action reaches back into Dart through this
-    // handler and cancels the run via the normal cancel path.
-    AndroidServiceBridge.setNotificationCancelHandler(requestCancel);
-    AndroidServiceBridge.setNotificationPauseHandler(setTranslationPaused);
     // Android 15+ may stop the service after ~6h in the background. The
     // process then loses its foreground protection, so the run is wound
     // down through the normal cancel path instead of burning API tokens
@@ -2983,8 +3000,14 @@ class TranslationDashboardController
 
   /// C-M7: stops the foreground service when a run exits or is invalidated,
   /// so completion, failure and cancellation all clean up.
-  void _stopTranslationForegroundService() {
+  void _stopTranslationForegroundService({bool allowBatchKeepAlive = false}) {
     if (!PlatformUtils.isAndroid || !_foregroundServiceActive) {
+      return;
+    }
+    if (allowBatchKeepAlive &&
+        batch.running &&
+        !batch._stop &&
+        batch._next != null) {
       return;
     }
     _foregroundServiceActive = false;

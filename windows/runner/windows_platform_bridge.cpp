@@ -511,22 +511,24 @@ bool WindowDropTarget::InspectDataObject(IDataObject* data_obj,
     return false;
   }
   bool ok = false;
-  HDROP hdrop = static_cast<HDROP>(::GlobalLock(medium.hGlobal));
-  if (hdrop != nullptr) {
-    const UINT count = ::DragQueryFileW(hdrop, 0xFFFFFFFF, nullptr, 0);
-    if (count > 0) {
-      *out_count = count;
-      if (out_first_path != nullptr) {
-        const UINT path_len = ::DragQueryFileW(hdrop, 0, nullptr, 0);
-        std::vector<wchar_t> buf(path_len + 1);
-        if (::DragQueryFileW(hdrop, 0, buf.data(),
-                             static_cast<UINT>(buf.size())) > 0) {
-          *out_first_path = buf.data();
+  if (medium.tymed == TYMED_HGLOBAL && medium.hGlobal != nullptr) {
+    HDROP hdrop = static_cast<HDROP>(::GlobalLock(medium.hGlobal));
+    if (hdrop != nullptr) {
+      const UINT count = ::DragQueryFileW(hdrop, 0xFFFFFFFF, nullptr, 0);
+      if (count > 0) {
+        *out_count = count;
+        if (out_first_path != nullptr) {
+          const UINT path_len = ::DragQueryFileW(hdrop, 0, nullptr, 0);
+          std::vector<wchar_t> buf(path_len + 1);
+          if (::DragQueryFileW(hdrop, 0, buf.data(),
+                               static_cast<UINT>(buf.size())) > 0) {
+            *out_first_path = buf.data();
+          }
         }
+        ok = true;
       }
-      ok = true;
+      ::GlobalUnlock(medium.hGlobal);
     }
-    ::GlobalUnlock(medium.hGlobal);
   }
   ::ReleaseStgMedium(&medium);
   return ok;

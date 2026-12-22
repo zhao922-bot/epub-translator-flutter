@@ -67,10 +67,20 @@ class _NarrowPreviewReaderState extends State<NarrowPreviewReader> {
     _content = _reader!.read(passage);
   }
 
+  final _bodyKey = GlobalKey();
+  final _scrollController = ScrollController();
+  Object? _lastScrollContext;
+
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
   }
 
   @override
@@ -107,6 +117,15 @@ class _NarrowPreviewReaderState extends State<NarrowPreviewReader> {
         position.chapter == widget.index && position.passage == _passage
         ? position.page
         : 0;
+    final scrollContext = (reading, _passage, requestedPage);
+    if (_lastScrollContext != null && _lastScrollContext != scrollContext) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _scrollController.hasClients) {
+          _scrollController.jumpTo(0);
+        }
+      });
+    }
+    _lastScrollContext = scrollContext;
     final header = Row(
       children: [
         Expanded(
@@ -227,7 +246,8 @@ class _NarrowPreviewReaderState extends State<NarrowPreviewReader> {
               constraints.maxHeight >= 220 * scale &&
               constraints.maxWidth >= 300 * scale;
           final body = SingleChildScrollView(
-            key: ValueKey((reading, _passage, requestedPage)),
+            key: _bodyKey,
+            controller: _scrollController,
             padding: const EdgeInsets.only(bottom: 24),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

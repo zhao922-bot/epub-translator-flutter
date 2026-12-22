@@ -6,6 +6,7 @@ import 'package:path/path.dart' as path;
 import 'package:win32/win32.dart' as win32;
 
 import '../../../shared/platform/platform_utils.dart';
+import 'edition_store.dart' show hasWindowsAlternateDataStream;
 
 Future<void> openEditionFile(String file) async {
   if (!path.isAbsolute(file) ||
@@ -24,7 +25,7 @@ Future<void> openEditionFile(String file) async {
   }
   if (Platform.isWindows) {
     // Pass the path directly to the associated reader, never through cmd.exe.
-    if (file.substring(2).contains(':')) throw const FormatException();
+    if (hasWindowsAlternateDataStream(file)) throw const FormatException();
     final code = using(
       (arena) => win32.ShellExecute(
         null,

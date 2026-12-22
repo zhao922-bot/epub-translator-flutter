@@ -143,11 +143,31 @@ String _key(String file) => Platform.isWindows
     ? path.normalize(file).toLowerCase()
     : path.normalize(file);
 
+/// Detects Windows alternate data streams while allowing drive colons in
+/// standard (`C:\...`) and extended-length (`\\?\C:\...`, `\\.\C:\...`) paths.
+bool hasWindowsAlternateDataStream(String file) {
+  final lower = file.toLowerCase();
+  if (lower.startsWith(r'\\?\unc\') || lower.startsWith(r'\\.\unc\')) {
+    return file.substring(8).contains(':');
+  }
+  if (file.startsWith(r'\\?\') || file.startsWith(r'\\.\')) {
+    final rest = file.substring(4);
+    if (rest.length >= 2 && rest[1] == ':') {
+      return rest.substring(2).contains(':');
+    }
+    return rest.contains(':');
+  }
+  if (file.length >= 2 && file[1] == ':') {
+    return file.substring(2).contains(':');
+  }
+  return file.contains(':');
+}
+
 bool _epub(String file) =>
     path.isAbsolute(file) &&
     !file.contains('\x00') &&
     path.extension(file).toLowerCase() == '.epub' &&
-    (!Platform.isWindows || !file.substring(2).contains(':'));
+    (!Platform.isWindows || !hasWindowsAlternateDataStream(file));
 
 Future<String> _digest(String file) => Isolate.run(
   () async => (await sha256.bind(File(file).openRead()).single).toString(),

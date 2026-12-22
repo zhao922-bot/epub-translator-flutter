@@ -270,5 +270,19 @@ void main() {
       find.text('Could not save the locked glossary. Please try again.'),
       findsOneWidget,
     );
+    expect(env.settings.config.lockedGlossary, isEmpty);
+    final field = tester.widget<TextFormField>(
+      find.byKey(const ValueKey('settings-locked-glossary')),
+    );
+    expect(field.controller!.text, isEmpty);
+    // Retrying after the transient failure succeeds without polluted preview.
+    await press(tester, find.text('Apply'));
+    expect(find.textContaining('1 new'), findsOneWidget);
+    await press(
+      tester,
+      find.byKey(const ValueKey('glossary-library-apply-confirm')),
+    );
+    expect(find.byType(GlossaryLibraryDialog), findsNothing);
+    expect(env.settings.config.lockedGlossary, 'Term => 术语');
   });
 }

@@ -454,5 +454,208 @@ void main() {
       expect(restored.customApiKey, a.apiKey);
       expect(restored.customApiBaseUrl, a.apiBaseUrl);
     });
+
+    test(
+      'untrimmed lockedGlossary and empty fallback fields do not trigger false conflict',
+      () async {
+        final withWhitespace = (await open().load()).copyWith(
+          lockedGlossary: 'Alice => 爱丽丝\n',
+          outputSuffix: '',
+        );
+        await open().save(withWhitespace);
+        final reloaded = open();
+        final c = SettingsController(reloaded);
+        await c.ready;
+        await c.switchApiProfile(
+          profiles: profiles,
+          id: id,
+          confirmed: confirmed,
+          approvedCurrent: c.state,
+          canCommit: () => true,
+        );
+        expect(c.state.apiKey, b.apiKey);
+        c.dispose();
+      },
+    );
+
+    test(
+      'clean pre-schema-2 file and missing credentialBindings/secret can still switch',
+      () async {
+        final raw =
+            jsonDecode(await settings.readAsString()) as Map<String, dynamic>;
+        raw.remove('credentialSchemaVersion');
+        raw.remove('credentialBindings');
+        await settings.writeAsString(jsonEncode(raw));
+        final reloaded = open();
+        final c = SettingsController(reloaded);
+        await c.ready;
+        expect(reloaded.legacyMigrationComplete, isTrue);
+        await c.switchApiProfile(
+          profiles: profiles,
+          id: id,
+          confirmed: confirmed,
+          approvedCurrent: c.state,
+          canCommit: () => true,
+        );
+        expect(c.state.apiKey, b.apiKey);
+        c.dispose();
+
+        // Simulate external deletion of the custom secret slot.
+        final data =
+            jsonDecode(await settings.readAsString()) as Map<String, dynamic>;
+        final version = data['credentialVersions']['custom'];
+        vault.records.remove('epub_translator_credential_custom_$version');
+        final afterMissing = open();
+        final c2 = SettingsController(afterMissing);
+        await c2.ready;
+        expect(c2.state.customApiKey, isEmpty);
+        await c2.switchApiProfile(
+          profiles: profiles,
+          id: id,
+          confirmed: confirmed,
+          approvedCurrent: c2.state,
+          canCommit: () => true,
+        );
+        expect(c2.state.apiKey, b.apiKey);
+        c2.dispose();
+      },
+    );
+
+    test(
+      'saving a healthy profile succeeds even if a sibling record is unreadable',
+      () async {
+        await index.writeAsString(
+          jsonEncode([id, 'deadbeefdeadbeefdeadbeefdeadbeef']),
+        );
+        final savedId = await profiles.save('Healthy', deep);
+        final list = await profiles.list();
+        expect(list[savedId]?.name, 'Healthy');
+        expect(list['deadbeefdeadbeefdeadbeefdeadbeef'], isNull);
+      },
+    );
+
+    test(
+      'applyTo clears stale customReasoning when parameters is null',
+      () async {
+        final noCustom = ApiProfile.capture(
+          'Plain custom',
+          a.copyWith(
+            reasoningEffort: ModelReasoningEffort.providerDefault,
+            clearCustomReasoning: true,
+          ),
+        )!;
+        final applied = noCustom.applyTo(a, 'next-key');
+        expect(applied.customReasoning, isNull);
+        expect(applied.reasoningEffort, ModelReasoningEffort.providerDefault);
+      },
+    );
   });
+
+  test(
+    'switching retires observed unversioned legacy secret slots without touching absent ones',
+    () async {
+      final deleted = <String>[];
+      final legacyVault = _LegacyDeletingVault(deleted);
+      legacyVault.legacySlots['custom'] = 'old-unversioned-key';
+      final store = SettingsStore(
+        settingsFileProvider: () async => settings,
+        secretStore: legacyVault,
+      );
+      await store.load();
+      await settings.writeAsString(
+        jsonEncode({
+          ...a.toJson(),
+          'credentialSchemaVersion': 2,
+          'credentialVersions': <String, String>{},
+          'credentialBindings': <String, String>{},
+        }),
+      );
+      final store2 = SettingsStore(
+        settingsFileProvider: () async => settings,
+        secretStore: legacyVault,
+      );
+      final c = SettingsController(store2);
+      await c.ready;
+      final profileStore = ApiProfileStore(
+        indexFile: index,
+        secrets: legacyVault,
+      );
+      final id = await profileStore.save('Target', b);
+      final confirmed = (await profileStore.list())[id]!;
+      await c.switchApiProfile(
+        profiles: profileStore,
+        id: id,
+        confirmed: confirmed,
+        approvedCurrent: c.state,
+        canCommit: () => true,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(deleted, contains('custom'));
+      expect(deleted, isNot(contains('proxy')));
+      c.dispose();
+    },
+  );
+}
+
+class _LegacyDeletingVault
+    implements SettingsSecretStore, VersionedSettingsSecretStore {
+  _LegacyDeletingVault(this.deleted);
+  final List<String> deleted;
+  final Map<String, String> legacySlots = {};
+  final Map<String, String> records = {};
+
+  @override
+  Future<String?> readCredential(String name) async => records[name];
+  @override
+  Future<void> writeCredential(String name, String value) async {
+    records[name] = value;
+  }
+
+  @override
+  Future<void> deleteCredential(String name) async {
+    records.remove(name);
+  }
+
+  @override
+  Future<String?> readApiKey() async => legacySlots['legacy'];
+  @override
+  Future<String?> readDeepSeekApiKey() async => legacySlots['deepSeek'];
+  @override
+  Future<String?> readCustomApiKey() async => legacySlots['custom'];
+  @override
+  Future<String?> readProxyAuthentication() async => legacySlots['proxy'];
+  @override
+  Future<void> writeApiKey(String value) async => legacySlots['legacy'] = value;
+  @override
+  Future<void> writeDeepSeekApiKey(String value) async =>
+      legacySlots['deepSeek'] = value;
+  @override
+  Future<void> writeCustomApiKey(String value) async =>
+      legacySlots['custom'] = value;
+  @override
+  Future<void> writeProxyAuthentication(String value) async =>
+      legacySlots['proxy'] = value;
+  @override
+  Future<void> deleteApiKey() async {
+    deleted.add('legacy');
+    legacySlots.remove('legacy');
+  }
+
+  @override
+  Future<void> deleteDeepSeekApiKey() async {
+    deleted.add('deepSeek');
+    legacySlots.remove('deepSeek');
+  }
+
+  @override
+  Future<void> deleteCustomApiKey() async {
+    deleted.add('custom');
+    legacySlots.remove('custom');
+  }
+
+  @override
+  Future<void> deleteProxyAuthentication() async {
+    deleted.add('proxy');
+    legacySlots.remove('proxy');
+  }
 }

@@ -237,6 +237,29 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
       return path.join(home, 'EPUB Translator');
     }
 
+    if (!kIsWeb && Platform.isMacOS) {
+      final String? macHome = Platform.environment['HOME'];
+      if (macHome != null && macHome.isNotEmpty) {
+        return path.join(
+          macHome,
+          'Library',
+          'Application Support',
+          'EPUB Translator',
+        );
+      }
+    }
+
+    if (!kIsWeb && Platform.isLinux) {
+      final String? xdgDataHome = Platform.environment['XDG_DATA_HOME'];
+      if (xdgDataHome != null && xdgDataHome.isNotEmpty) {
+        return path.join(xdgDataHome, 'EPUB Translator');
+      }
+      final String? linuxHome = Platform.environment['HOME'];
+      if (linuxHome != null && linuxHome.isNotEmpty) {
+        return path.join(linuxHome, '.local', 'share', 'EPUB Translator');
+      }
+    }
+
     return Directory.current.path;
   }
 

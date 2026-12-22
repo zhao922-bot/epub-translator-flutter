@@ -72,12 +72,22 @@ class BatchQueue extends ChangeNotifier {
   bool get _owned => identical(BatchBudget.current, _budget);
   bool get _allowed => !_running || (_owned && !_stop && !_changed);
   bool get waitingForStyle =>
-      !running && _next?.stage == BatchStage.style && _canReuse(_next!);
-  bool _canReuse(BatchEntry entry) =>
-      entry._inspection == _dashboard._translationRunGeneration &&
-      entry.input == _state.inputPath &&
+      !running &&
+      _next?.stage == BatchStage.style &&
       _state.job?.status == TranslationJobStatus.inspected &&
-      _state.inspectedChapters.isNotEmpty;
+      _canReuse(_next!);
+  bool _canReuse(BatchEntry entry) {
+    final status = _state.job?.status;
+    final reusable =
+        status == TranslationJobStatus.inspected ||
+        status == TranslationJobStatus.budgetPaused ||
+        status == TranslationJobStatus.failed ||
+        status == TranslationJobStatus.cancelled;
+    return entry._inspection == _dashboard._translationRunGeneration &&
+        entry.input == _state.inputPath &&
+        reusable &&
+        _state.inspectedChapters.isNotEmpty;
+  }
 
   void _publish([BatchNotice value = BatchNotice.none]) {
     if (_disposed) return;
@@ -292,6 +302,9 @@ class BatchQueue extends ChangeNotifier {
       _directory = null;
       _running = false;
       _release();
+      if (!_disposed && !_state.isRunActive) {
+        _dashboard._stopTranslationForegroundService();
+      }
       _publish(_stop ? BatchNotice.cancelled : _notice);
     }
   }
@@ -318,7 +331,12 @@ class BatchQueue extends ChangeNotifier {
         _dashboard.setInputPath(entry.input);
         _publish();
         await _dashboard.startInspection(generateStyle: false);
-        if (!await _continue(entry)) return;
+        if (_disposed) return;
+        if (_stop || _changed) {
+          if (entry._pending) entry._stage = BatchStage.stopped;
+          _publish(_stop ? BatchNotice.cancelled : BatchNotice.settingsChanged);
+          return;
+        }
         if (_state.job?.status != TranslationJobStatus.inspected ||
             _state.inputPath != entry.input) {
           entry._stage = BatchStage.failed;
@@ -327,8 +345,16 @@ class BatchQueue extends ChangeNotifier {
         }
         entry._inspection = _dashboard._translationRunGeneration;
         if (_needsStyle) {
-          await _dashboard.generateStyleProfile();
           if (!await _continue(entry)) return;
+          await _dashboard.generateStyleProfile();
+          if (_disposed) return;
+          if (_stop || _changed) {
+            if (entry._pending) entry._stage = BatchStage.stopped;
+            _publish(
+              _stop ? BatchNotice.cancelled : BatchNotice.settingsChanged,
+            );
+            return;
+          }
           if (_budgetBlocked(entry)) return;
         }
       }
@@ -342,6 +368,10 @@ class BatchQueue extends ChangeNotifier {
       _publish();
       final started = await _dashboard.startTranslation();
       if (_disposed) return;
+      if (_state.inputPath == entry.input &&
+          _state.inspectedChapters.isNotEmpty) {
+        entry._inspection = _dashboard._translationRunGeneration;
+      }
       final job = _state.job;
       if (started &&
           job != null &&
@@ -352,10 +382,16 @@ class BatchQueue extends ChangeNotifier {
             : BatchStage.done;
         entry._output = job.outputPath;
         _publish();
-        if (!await _continue(entry)) return;
+        final following = _next;
+        if (following == null) break;
+        if (!await _continue(following)) return;
         continue;
       }
-      if (!await _continue(entry)) return;
+      if (_stop || _changed) {
+        if (entry._pending) entry._stage = BatchStage.stopped;
+        _publish(_stop ? BatchNotice.cancelled : BatchNotice.settingsChanged);
+        return;
+      }
       if (_budgetBlocked(entry)) return;
       entry._stage = BatchStage.failed;
       _publish(BatchNotice.failed);

@@ -53,6 +53,7 @@ class _Profiles extends ApiProfileStore {
     entries.remove(id);
   }
 
+  bool failActivateWithReload = false;
   @override
   Future<void> activate({
     required SettingsStore settings,
@@ -61,6 +62,10 @@ class _Profiles extends ApiProfileStore {
     required ApiProfile confirmed,
     required bool Function() canCommit,
   }) async {
+    if (failActivateWithReload) {
+      failActivateWithReload = false;
+      throw ApiProfileError.reload;
+    }
     if (!canCommit() || entries[id] != confirmed) throw ApiProfileError.changed;
     activations++;
     await settings.save(confirmed.applyTo(current, 'other-fixture'));
@@ -195,4 +200,28 @@ void main() {
       await press(tester, find.text('关闭'));
     },
   );
+
+  testWidgets('reload error exposes Reload settings action in dialog', (
+    tester,
+  ) async {
+    await mount(tester, UiLanguage.english);
+    await profiles.save('Backup', settings.config);
+    profiles.failActivateWithReload = true;
+    await press(tester, entry);
+    await press(tester, find.text('Switch'));
+    await press(tester, confirm);
+    expect(
+      find.byKey(const ValueKey('reload-api-profile-settings')),
+      findsOneWidget,
+    );
+    await press(
+      tester,
+      find.byKey(const ValueKey('reload-api-profile-settings')),
+    );
+    expect(
+      find.byKey(const ValueKey('reload-api-profile-settings')),
+      findsNothing,
+    );
+    await press(tester, find.text('Close'));
+  });
 }

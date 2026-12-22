@@ -412,6 +412,7 @@ class SettingsController extends StateNotifier<TranslationConfig> {
     String? debounceField,
     bool isConflictReplay = false,
     bool connectionEdit = false,
+    bool revertOnFailure = false,
     // P2-#22: invoked synchronously right after the transformation is
     // applied to the state, so the replay loop can tell which queued edits
     // actually contributed to a later successful save.
@@ -537,7 +538,7 @@ class SettingsController extends StateNotifier<TranslationConfig> {
     final result = await _saveUpdate(
       effectiveNext,
       slots,
-      pendingEdit: isConflictReplay
+      pendingEdit: revertOnFailure || isConflictReplay
           // P2-#23: the replayed edit is already queued; it must not be
           // queued again. But a pending slider (debounced) edit swallowed
           // above is new — if this save conflicts, queue it separately so
@@ -578,6 +579,9 @@ class SettingsController extends StateNotifier<TranslationConfig> {
               credentialRoute: credentialRoute,
             ),
     );
+    if (!result && revertOnFailure && mounted) {
+      state = state.copyWith(lockedGlossary: prevState.lockedGlossary);
+    }
     pendingSlider?.complete(result);
     return result;
   }
@@ -1272,8 +1276,13 @@ class SettingsController extends StateNotifier<TranslationConfig> {
     debounceField: 'textScale',
   );
 
-  Future<bool> setLockedGlossary(String value) =>
-      _update((config) => config.copyWith(lockedGlossary: value));
+  Future<bool> setLockedGlossary(
+    String value, {
+    bool revertOnFailure = false,
+  }) => _update(
+    (config) => config.copyWith(lockedGlossary: value),
+    revertOnFailure: revertOnFailure,
+  );
 
   Future<bool> setHttpProxy(String value) => _update(
     (config) => config.copyWith(httpProxy: value.trim()),

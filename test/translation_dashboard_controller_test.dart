@@ -228,6 +228,7 @@ class _SuccessfulInspectionRepository implements TranslationRepository {
   }
 
   int translateCount = 0;
+  bool pauseNextTranslation = false;
   TranslationConfig? lastTranslationConfig;
 
   @override
@@ -241,6 +242,24 @@ class _SuccessfulInspectionRepository implements TranslationRepository {
     TranslationCancellationCheck? isCancelled,
     void Function(String chapterPath)? onChapterSourcesReleased,
   }) async {
+    if (pauseNextTranslation) {
+      pauseNextTranslation = false;
+      final job = TranslationJob(
+        id: 'budget-paused-job',
+        inputPath: inputPath,
+        outputPath: '',
+        status: TranslationJobStatus.budgetPaused,
+        phase: TranslationJobPhase.translation,
+        progress: 0.5,
+        completedFiles: 0,
+        totalFiles: 1,
+        completedBlocks: 0,
+        totalBlocks: blockCount,
+        apiUsage: const {'chargedTokensEstimate': 50},
+      );
+      onProgress?.call(job, 'Budget limit reached.');
+      return TranslationRunResult(job: job, chapters: chapters);
+    }
     translatedInputs.add(inputPath);
     BatchBudget.current?.record(attemptCost);
     translateCount += 1;
@@ -1000,6 +1019,56 @@ void main() {
         expect(repo.startCount, 2);
         expect(q.entries.last.stage, BatchStage.done);
         expect(q.notice, BatchNotice.finished);
+      },
+    );
+    test(
+      'paused queue exits cleanly when last book completes or translation fails',
+      () async {
+        final okRepo = _BlockingTranslationRepository(blockCount: 1);
+        final okDash = setup(okRepo);
+        final okQueue = okDash.batch..add(['only.epub']);
+        final okRun = okQueue.run();
+        await okRepo.translationStarted.future;
+        await okQueue.togglePause();
+        okRepo.releaseTranslation.complete();
+        await okRun.timeout(const Duration(seconds: 2));
+        expect(okQueue.running, isFalse);
+        expect(okQueue.entries.single.stage, BatchStage.done);
+        expect(okQueue.notice, BatchNotice.finished);
+
+        final failRepo = _ErrorTranslationRepository();
+        final failDash = setup(failRepo);
+        final failQueue = failDash.batch..add(['fail.epub']);
+        final failRun = failQueue.run();
+        await failRepo.translationStarted.future;
+        await failQueue.togglePause();
+        failRepo.releaseTranslation.complete(StateError('boom'));
+        await failRun.timeout(const Duration(seconds: 2));
+        expect(failQueue.running, isFalse);
+        expect(failQueue.entries.single.stage, BatchStage.failed);
+        expect(failQueue.notice, BatchNotice.failed);
+      },
+    );
+    test(
+      'resuming a budget-paused batch book reuses confirmed style without re-inspecting',
+      () async {
+        final repo = _SuccessfulInspectionRepository()
+          ..pauseNextTranslation = true;
+        final d = setup(repo, style: true);
+        final q = d.batch..add(['a.epub']);
+        await q.run();
+        expect(q.notice, BatchNotice.style);
+        expect(repo.startCount, 1);
+        expect(repo.styleGenerateCount, 1);
+        d.confirmStyleProfile();
+        await q.run();
+        expect(q.notice, BatchNotice.bookBudget);
+        expect(q.entries.single.stage, BatchStage.bookBudget);
+        await q.run();
+        expect(q.notice, BatchNotice.finished);
+        expect(q.entries.single.stage, BatchStage.done);
+        expect(repo.startCount, 1);
+        expect(repo.styleGenerateCount, 1);
       },
     );
   });

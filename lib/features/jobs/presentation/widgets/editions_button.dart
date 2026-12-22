@@ -50,8 +50,15 @@ class EditionsDialog extends StatefulWidget {
 
 class _EditionsDialogState extends State<EditionsDialog> {
   late Future<List<Edition>> _load = widget.load();
+  final _searchController = TextEditingController();
   String _query = '';
   bool get zh => widget.strings.isChinese;
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => Dialog(
@@ -73,7 +80,11 @@ class _EditionsDialogState extends State<EditionsDialog> {
                 ),
                 IconButton(
                   tooltip: zh ? '刷新' : 'Refresh',
-                  onPressed: () => setState(() => _load = widget.load()),
+                  onPressed: () {
+                    setState(() {
+                      _load = widget.load();
+                    });
+                  },
                   icon: const Icon(Icons.refresh),
                 ),
                 const CloseButton(),
@@ -123,11 +134,22 @@ class _EditionsDialogState extends State<EditionsDialog> {
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       child: TextField(
+                        controller: _searchController,
                         decoration: InputDecoration(
                           prefixIcon: const Icon(Icons.search),
                           hintText: zh
                               ? '搜索原书或译本路径'
                               : 'Search source or edition paths',
+                          suffixIcon: _query.isEmpty
+                              ? null
+                              : IconButton(
+                                  tooltip: zh ? '清除搜索' : 'Clear search',
+                                  icon: const Icon(Icons.clear),
+                                  onPressed: () {
+                                    _searchController.clear();
+                                    setState(() => _query = '');
+                                  },
+                                ),
                         ),
                         onChanged: (text) =>
                             setState(() => _query = text.trim().toLowerCase()),

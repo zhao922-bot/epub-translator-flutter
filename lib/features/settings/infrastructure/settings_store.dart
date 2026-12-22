@@ -175,9 +175,14 @@ class SettingsStore {
 
   Object? _configLoadError;
   Object? get configLoadError => _configLoadError;
+  bool get legacyMigrationComplete => _legacyMigrationComplete;
+  bool secretMissing(SettingsSecretSlot slot) =>
+      _secretReadStatuses[slot] == _SecretReadStatus.missing;
   Map<String, String> _credentialBindings = {};
   Map<String, String> _credentialVersions = {};
   Map<String, String> _committedCredentialVersions = {};
+  final Set<SettingsSecretSlot> _unversionedLegacySlotsPresent =
+      <SettingsSecretSlot>{};
   bool _metadataLoaded = false;
 
   static String _versionedName(SettingsSecretSlot slot, String version) =>
@@ -186,9 +191,15 @@ class SettingsStore {
   Future<String?> _readCommittedSecret(
     SettingsSecretSlot slot,
     Future<String?> Function() legacyRead,
-  ) {
+  ) async {
     final version = _credentialVersions[slot.name];
-    if (version == null) return legacyRead();
+    if (version == null) {
+      final value = await legacyRead();
+      if (value != null && value.isNotEmpty) {
+        _unversionedLegacySlotsPresent.add(slot);
+      }
+      return value;
+    }
     final store = _secretStore;
     if (store is! VersionedSettingsSecretStore ||
         !RegExp(r'^[a-f0-9]{32}$').hasMatch(version)) {
@@ -197,6 +208,38 @@ class SettingsStore {
     return (store as VersionedSettingsSecretStore).readCredential(
       _versionedName(slot, version),
     );
+  }
+
+  Future<void> _deleteLegacySlot(SettingsSecretSlot slot) => switch (slot) {
+    SettingsSecretSlot.legacy => _secretStore.deleteApiKey(),
+    SettingsSecretSlot.deepSeek => _secretStore.deleteDeepSeekApiKey(),
+    SettingsSecretSlot.custom => _secretStore.deleteCustomApiKey(),
+    SettingsSecretSlot.proxy => _secretStore.deleteProxyAuthentication(),
+  };
+
+  /// Best-effort cleanup of unversioned legacy slots only after migration is
+  /// complete and a committed version replaces them (or the slot is cleared).
+  void discardRetiredUnversionedLegacySlots([
+    Iterable<SettingsSecretSlot>? slots,
+  ]) {
+    if (!_legacyMigrationComplete ||
+        _secretStore is! VersionedSettingsSecretStore) {
+      return;
+    }
+    final targets = (slots ?? _unversionedLegacySlotsPresent.toList()).toList();
+    for (final slot in targets) {
+      if (!_unversionedLegacySlotsPresent.remove(slot)) continue;
+      unawaited(
+        Future<void>.sync(
+          () => _deleteLegacySlot(slot),
+        ).timeout(_secretOpTimeout).catchError((Object _) {
+          AppLogger.warn(
+            'Retired legacy credential could not be removed.',
+            tag: 'settings',
+          );
+        }),
+      );
+    }
   }
 
   void _discardCredentialVersion(
@@ -296,6 +339,7 @@ class SettingsStore {
       _configLoadError = error;
       rethrow;
     }
+    _unversionedLegacySlotsPresent.clear();
     final List<_SecretReadResult> storedKeys = await _readAllSecrets();
     for (final slot in [
       SettingsSecretSlot.deepSeek,
@@ -1192,7 +1236,10 @@ class SettingsStore {
       _credentialBindings = bindings;
       // Only retire the legacy fallback once the migration really finished;
       // an unrelated save after a failed migration must keep it alive.
-      if (_legacyMigrationComplete) _allowLegacyMigration = false;
+      if (_legacyMigrationComplete) {
+        _allowLegacyMigration = false;
+        discardRetiredUnversionedLegacySlots();
+      }
       _settingsRevision += 1;
     } catch (error) {
       throw mapSettingsWriteError(file.path, error);

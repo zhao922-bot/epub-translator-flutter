@@ -178,4 +178,54 @@ void main() {
       expect(replaced, incoming);
     },
   );
+
+  test(
+    'partial alias override preserves unaffected aliases and duplicate incoming keys obey last-wins',
+    () {
+      const current = 'Jon | Snow => 琼恩\nAlice => 爱丽丝';
+      const incoming = 'Jon => 乔恩';
+      final preview = analyzeGlossaryMerge(
+        current: current,
+        incoming: incoming,
+      );
+      expect(preview.conflicts.single.source, 'Jon');
+      final preferred = mergeLockedGlossary(
+        current: current,
+        incoming: incoming,
+        mode: GlossaryMergeMode.mergePreferIncoming,
+      );
+      expect(preferred, contains('Snow => 琼恩'));
+      expect(preferred, contains('Jon => 乔恩'));
+      expect(preferred, contains('Alice => 爱丽丝'));
+
+      final overlapPreview = analyzeGlossaryMerge(
+        current: 'Jon => 琼恩',
+        incoming: 'Jon | Snow => 琼恩',
+      );
+      expect(overlapPreview.addedEntries, 1);
+      expect(overlapPreview.unchangedEntries, 1);
+      expect(overlapPreview.conflicts, isEmpty);
+
+      final overlapKept = mergeLockedGlossary(
+        current: 'Jon => 琼恩',
+        incoming: 'Jon | Snow => 琼恩',
+        mode: GlossaryMergeMode.mergeKeepCurrent,
+      );
+      expect(overlapKept, contains('Jon => 琼恩'));
+      expect(overlapKept, contains('Snow => 琼恩'));
+
+      final dupPreview = analyzeGlossaryMerge(
+        current: '',
+        incoming: 'Beta => 乙\nBeta => 丙',
+      );
+      expect(dupPreview.addedEntries, 1);
+      final dupKept = mergeLockedGlossary(
+        current: 'Alpha => 甲',
+        incoming: 'Beta => 乙\nBeta => 丙',
+        mode: GlossaryMergeMode.mergeKeepCurrent,
+      );
+      expect(dupKept, isNot(contains('Beta => 乙')));
+      expect(dupKept, contains('Beta => 丙'));
+    },
+  );
 }

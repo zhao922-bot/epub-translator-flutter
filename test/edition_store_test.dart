@@ -197,5 +197,34 @@ void main() {
     expect(find.text('source.epub · 1'), findsOneWidget);
     expect(find.textContaining('Unknown format'), findsOneWidget);
     expect(tester.takeException(), isNull);
+    await tester.tap(find.byTooltip('Refresh'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      'OLDER',
+    );
+    expect(find.text('source.epub · 1'), findsOneWidget);
   });
+
+  test(
+    'hasWindowsAlternateDataStream allows extended-length drive paths and blocks ADS',
+    () {
+      expect(hasWindowsAlternateDataStream(r'C:\books\a.epub'), isFalse);
+      expect(hasWindowsAlternateDataStream(r'\\?\C:\books\a.epub'), isFalse);
+      expect(hasWindowsAlternateDataStream(r'\\.\C:\books\a.epub'), isFalse);
+      expect(
+        hasWindowsAlternateDataStream(r'\\?\UNC\server\share\a.epub'),
+        isFalse,
+      );
+      expect(hasWindowsAlternateDataStream(r'C:\books\a.epub:stream'), isTrue);
+      expect(
+        hasWindowsAlternateDataStream(r'\\?\C:\books\a.epub:stream'),
+        isTrue,
+      );
+      expect(
+        hasWindowsAlternateDataStream(r'\\?\UNC\server\share\a.epub:stream'),
+        isTrue,
+      );
+    },
+  );
 }

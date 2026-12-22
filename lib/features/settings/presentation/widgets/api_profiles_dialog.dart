@@ -32,13 +32,17 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
     _profiles = _store.list();
   }
 
-  bool _canEdit() =>
+  bool _canEdit({bool requiresSettings = true}) =>
       mounted &&
       !ref.read(translationDashboardProvider).isRunActive &&
-      ref.read(settingsProvider.notifier).canTestConnection;
+      (!requiresSettings ||
+          ref.read(settingsProvider.notifier).canTestConnection);
 
-  Future<void> _perform(Future<void> Function() action) async {
-    if (_busy || !_canEdit()) return;
+  Future<void> _perform(
+    Future<void> Function() action, {
+    bool requiresSettings = true,
+  }) async {
+    if (_busy || !_canEdit(requiresSettings: requiresSettings)) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -181,7 +185,7 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
     ApiProfile? profile, {
     required bool delete,
   }) async {
-    if (_busy || _prompting || !_canEdit()) return;
+    if (_busy || _prompting || !_canEdit(requiresSettings: !delete)) return;
     final zh = strings.isChinese;
     final current = ref.read(settingsProvider);
     final name = profile?.name ?? (zh ? '无法读取的配置' : 'Unreadable profile');
@@ -229,7 +233,7 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
         setState(() => _prompting = false);
       }
     }
-    if (confirmed != true || !_canEdit()) return;
+    if (confirmed != true || !_canEdit(requiresSettings: !delete)) return;
     await _perform(() async {
       if (delete) {
         await _store.delete(id);
@@ -245,7 +249,7 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
             canCommit: _canEdit,
           );
       if (mounted) Navigator.pop(context);
-    });
+    }, requiresSettings: !delete);
   }
 
   String _message(bool zh, ApiProfileError error) => switch (error) {
@@ -282,7 +286,15 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
     final active = ref.watch(
       translationDashboardProvider.select((value) => value.isRunActive),
     );
-    final enabled = !_busy && !_prompting && !active;
+    final canEditSettings = ref.watch(
+      settingsProvider.select(
+        (_) => ref.read(settingsProvider.notifier).canTestConnection,
+      ),
+    );
+    final canSaveOrSwitch = !_busy && !_prompting && !active && canEditSettings;
+    final canDeleteLocal = !_busy && !_prompting && !active;
+    final showReloadSettings =
+        _error == ApiProfileError.reload || !canEditSettings;
     return PopScope(
       canPop: !_busy && !_prompting,
       child: AlertDialog(
@@ -314,6 +326,23 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
                         color: Theme.of(context).colorScheme.error,
                       ),
                     ),
+                  if (showReloadSettings)
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton.icon(
+                        key: const ValueKey('reload-api-profile-settings'),
+                        onPressed: !_busy && !_prompting && !active
+                            ? () => _perform(() async {
+                                final ok = await ref
+                                    .read(settingsProvider.notifier)
+                                    .reloadSettings();
+                                if (!ok) throw ApiProfileError.reload;
+                              }, requiresSettings: false)
+                            : null,
+                        icon: const Icon(Icons.refresh, size: 18),
+                        label: Text(zh ? '重新加载设置' : 'Reload settings'),
+                      ),
+                    ),
                   if (_busy ||
                       snapshot.connectionState == ConnectionState.waiting)
                     const LinearProgressIndicator(),
@@ -336,7 +365,7 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
                         children: [
                           if (entry.value != null) ...[
                             FilledButton.tonal(
-                              onPressed: enabled
+                              onPressed: canSaveOrSwitch
                                   ? () => _confirm(
                                       strings,
                                       entry.key,
@@ -347,7 +376,7 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
                               child: Text(zh ? '切换' : 'Switch'),
                             ),
                             TextButton(
-                              onPressed: enabled
+                              onPressed: canSaveOrSwitch
                                   ? () => _save(
                                       strings,
                                       replace: entry.key,
@@ -362,7 +391,7 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
                           IconButton(
                             tooltip: zh ? '删除配置' : 'Delete profile',
                             icon: const Icon(Icons.delete_outline),
-                            onPressed: enabled
+                            onPressed: canDeleteLocal
                                 ? () => _confirm(
                                     strings,
                                     entry.key,
@@ -387,7 +416,7 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
             child: Text(zh ? '关闭' : 'Close'),
           ),
           FilledButton.icon(
-            onPressed: enabled ? () => _save(strings) : null,
+            onPressed: canSaveOrSwitch ? () => _save(strings) : null,
             icon: const Icon(Icons.add),
             label: Text(zh ? '保存当前配置' : 'Save current'),
           ),

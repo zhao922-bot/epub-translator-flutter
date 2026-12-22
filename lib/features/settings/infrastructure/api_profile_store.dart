@@ -133,9 +133,15 @@ class ApiProfileStore {
     }
     for (final id in ids) {
       if (id == replace) continue;
-      if ((await _read(id)).profile.name.toLowerCase() ==
-          profile.name.toLowerCase()) {
-        throw ApiProfileError.duplicate;
+      try {
+        if ((await _read(id)).profile.name.toLowerCase() ==
+            profile.name.toLowerCase()) {
+          throw ApiProfileError.duplicate;
+        }
+      } on ApiProfileError catch (error) {
+        if (error == ApiProfileError.duplicate) rethrow;
+      } catch (_) {
+        // Ignore unrelated unreadable sibling records when saving others.
       }
     }
     final id = _revision();
@@ -244,7 +250,8 @@ class ApiProfileStore {
           : <String, dynamic>{};
       // Never reassign a legacy fallback while migration is incomplete.
       if (exists &&
-          (data['credentialSchemaVersion'] != 2 ||
+          ((data['credentialSchemaVersion'] != 2 &&
+                  !settings.legacyMigrationComplete) ||
               data.containsKey('apiKey') ||
               data.containsKey('customApiKey') ||
               data.containsKey('deepseekApiKey'))) {
@@ -253,8 +260,9 @@ class ApiProfileStore {
       final disk = exists
           ? TranslationConfig.fromJson(data)
           : TranslationConfig.defaults();
+      final normalizedCurrent = TranslationConfig.fromJson(current.toJson());
       if (disk.httpProxyAuthentication.isNotEmpty ||
-          jsonEncode(disk.toJson()) != jsonEncode(current.toJson())) {
+          jsonEncode(disk.toJson()) != jsonEncode(normalizedCurrent.toJson())) {
         throw SettingsWriteConflict();
       }
       final versions = Map<String, String>.from(
@@ -275,10 +283,17 @@ class ApiProfileStore {
         final key = slot == SettingsSecretSlot.custom
             ? current.customApiKey
             : current.deepseekApiKey;
-        if (exists && bindings[slot.name] != _binding(key)) {
+        final diskBinding = bindings[slot.name];
+        if (exists &&
+            diskBinding != null &&
+            !(key.isEmpty && settings.secretMissing(slot)) &&
+            diskBinding != _binding(key)) {
           throw SettingsWriteConflict();
         }
-        if (!exists) bindings[slot.name] = _binding(key);
+        if (diskBinding == null ||
+            (key.isEmpty && settings.secretMissing(slot))) {
+          bindings[slot.name] = _binding(key);
+        }
       }
       final obsolete = <String>[];
       final staged = <String>[];
@@ -333,6 +348,11 @@ class ApiProfileStore {
       for (final slot in obsolete) {
         unawaited(_discard(slot));
       }
+      settings.discardRetiredUnversionedLegacySlots(const [
+        SettingsSecretSlot.legacy,
+        SettingsSecretSlot.custom,
+        SettingsSecretSlot.deepSeek,
+      ]);
     });
   });
 }

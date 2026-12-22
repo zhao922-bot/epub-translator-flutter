@@ -44,9 +44,7 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
   }
 
   bool _canEdit() =>
-      mounted &&
-      !ref.read(translationDashboardProvider).isRunActive &&
-      ref.read(settingsProvider.notifier).canTestConnection;
+      mounted && !ref.read(translationDashboardProvider).isRunActive;
 
   String _errorMessage(bool zh, Object error) => switch (error) {
     GlossaryLibraryError.invalid =>

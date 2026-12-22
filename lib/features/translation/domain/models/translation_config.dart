@@ -240,6 +240,7 @@ class TranslationConfig {
     ModelReasoningEffort? reasoningEffort,
     ModelThinkingMode? thinkingMode,
     CustomReasoningParameters? customReasoning,
+    bool clearCustomReasoning = false,
     int? maxOutputTokens,
     bool? semanticQualityCheck,
     bool? autoApplyVerifiedCorrections,
@@ -285,7 +286,9 @@ class TranslationConfig {
       httpProxy: httpProxy ?? this.httpProxy,
       reasoningEffort: reasoningEffort ?? this.reasoningEffort,
       thinkingMode: thinkingMode ?? this.thinkingMode,
-      customReasoning: customReasoning ?? this.customReasoning,
+      customReasoning: clearCustomReasoning
+          ? null
+          : (customReasoning ?? this.customReasoning),
       maxOutputTokens: maxOutputTokens ?? this.maxOutputTokens,
       semanticQualityCheck: semanticQualityCheck ?? this.semanticQualityCheck,
       autoApplyVerifiedCorrections:

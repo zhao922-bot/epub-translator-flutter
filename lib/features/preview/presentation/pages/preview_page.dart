@@ -106,10 +106,14 @@ class _PreviewPageState extends ConsumerState<PreviewPage> {
       });
     }
     final book = ref.watch(previewBookKeyProvider);
+    final windowWidth = MediaQuery.sizeOf(context).width;
+    final headerTextScale = MediaQuery.textScalerOf(context).scale(1);
+    final sidebarWidth = windowWidth >= 760 ? 72.0 : 0.0;
+    final contentAreaWidth = windowWidth - sidebarWidth;
+    final horizontalPadding = contentAreaWidth < 600 ? 32.0 : 64.0;
     final compact =
         !empty &&
-        MediaQuery.sizeOf(context).width <
-            864 * MediaQuery.textScalerOf(context).scale(1);
+        (contentAreaWidth - horizontalPadding) < 800 * headerTextScale;
     return PageScaffold(
       title: compact ? '' : strings.previewTitle,
       subtitle: compact ? '' : strings.previewSubtitle,
