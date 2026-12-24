@@ -5,6 +5,7 @@ import '../../../../shared/localization/app_strings.dart';
 import '../../../translation/application/translation_dashboard_controller.dart';
 import '../../application/glossary_library_service.dart';
 import '../../application/settings_controller.dart';
+import 'glossary_library_strings.dart';
 
 export '../../application/glossary_library_service.dart'
     show glossaryLibraryStoreProvider;
@@ -47,24 +48,10 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
   bool _canEdit() =>
       mounted && !ref.read(translationDashboardProvider).isRunActive;
 
-  String _errorMessage(bool zh, Object error) => switch (error) {
-    GlossaryLibraryError.invalid =>
-      zh
-          ? '请检查术语库名称（1–64 字符）和内容（非空，不超过 100000 字符），或已达到 100 个上限。'
-          : 'Check the library name (1–64 chars) and content (non-empty, max 100,000 chars), or the 100-library limit.',
-    GlossaryLibraryError.duplicate =>
-      zh
-          ? '该术语库名称已存在，请换一个名称或编辑已有术语库。'
-          : 'A library with that name already exists. Choose another name or edit it.',
-    GlossaryLibraryError.notFound =>
-      zh ? '未找到该术语库，可能已被删除。' : 'Library not found. It may have been deleted.',
-    _ =>
-      zh
-          ? '无法读写术语库文件，请检查本机存储后重试。'
-          : 'Could not read or write the glossary library file. Check local storage and try again.',
-  };
-
-  Future<void> _perform(Future<void> Function() action, bool zh) async {
+  Future<void> _perform(
+    Future<void> Function() action,
+    AppStrings strings,
+  ) async {
     if (_busy || _prompting || !_canEdit()) return;
     setState(() {
       _busy = true;
@@ -73,7 +60,7 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
     try {
       await action();
     } catch (error) {
-      if (mounted) _error = _errorMessage(zh, error);
+      if (mounted) _error = strings.glossaryLibraryErrorMessage(error);
     } finally {
       if (mounted) {
         setState(() {
@@ -92,7 +79,6 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
     String initialContent = '',
   }) async {
     if (_busy || _prompting || !_canEdit()) return;
-    final zh = strings.isChinese;
     final form = GlobalKey<FormState>();
     var name = existing?.name ?? '';
     var content = existing?.content ?? initialContent;
@@ -108,10 +94,10 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
           scrollable: true,
           title: Text(
             existing != null
-                ? (zh ? '编辑术语库' : 'Edit library')
+                ? strings.glossaryLibraryEditTitle
                 : initialContent.trim().isNotEmpty
-                ? (zh ? '保存当前术语为库' : 'Save current glossary')
-                : (zh ? '新建术语库' : 'New glossary library'),
+                ? strings.glossaryLibrarySaveCurrentTitle
+                : strings.glossaryLibraryNewTitle,
           ),
           content: SizedBox(
             width: 440,
@@ -127,12 +113,12 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
                     maxLength: 64,
                     initialValue: name,
                     decoration: InputDecoration(
-                      labelText: zh ? '术语库名称' : 'Library name',
+                      labelText: strings.glossaryLibraryNameLabel,
                     ),
                     onChanged: (value) => name = value,
                     validator: (value) => GlossaryLibrary.validName(value ?? '')
                         ? null
-                        : (zh ? '请输入有效名称' : 'Enter a valid name'),
+                        : strings.glossaryLibraryInvalidName,
                   ),
                   const SizedBox(height: 12),
                   TextFormField(
@@ -140,7 +126,7 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
                     initialValue: content,
                     maxLines: 8,
                     decoration: InputDecoration(
-                      labelText: zh ? '术语与规则' : 'Terms and rules',
+                      labelText: strings.glossaryLibraryTermsAndRulesLabel,
                       hintText: strings.lockedGlossaryHint,
                       alignLabelWithHint: true,
                     ),
@@ -148,9 +134,7 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
                     validator: (value) =>
                         GlossaryLibrary.validContent(value ?? '')
                         ? null
-                        : (zh
-                              ? '术语内容不能为空且不能超过 100000 字符'
-                              : 'Content must be non-empty and under 100,000 characters'),
+                        : strings.glossaryLibraryInvalidContent,
                   ),
                 ],
               ),
@@ -159,7 +143,7 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: Text(zh ? '取消' : 'Cancel'),
+              child: Text(strings.glossaryLibraryCancel),
             ),
             FilledButton(
               key: const ValueKey('glossary-library-save-confirm'),
@@ -171,7 +155,7 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
                   ));
                 }
               },
-              child: Text(zh ? '保存' : 'Save'),
+              child: Text(strings.glossaryLibrarySave),
             ),
           ],
         ),
@@ -186,7 +170,7 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
         content: result.content,
         id: existing?.id,
       );
-    }, zh);
+    }, strings);
   }
 
   Future<void> _deleteLibrary(
@@ -194,7 +178,6 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
     GlossaryLibrary library,
   ) async {
     if (_busy || _prompting || !_canEdit()) return;
-    final zh = strings.isChinese;
     setState(() {
       _prompting = true;
       _error = null;
@@ -205,23 +188,17 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
         context: context,
         builder: (ctx) => AlertDialog(
           scrollable: true,
-          title: Text(
-            zh ? '删除“${library.name}”？' : 'Delete “${library.name}”?',
-          ),
-          content: Text(
-            zh
-                ? '仅删除此术语库副本，当前设置中的锁定术语不变。'
-                : 'Deletes only this saved library. Your active locked glossary stays unchanged.',
-          ),
+          title: Text(strings.glossaryLibraryDeleteTitle(library.name)),
+          content: Text(strings.glossaryLibraryDeleteBody),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: Text(zh ? '取消' : 'Cancel'),
+              child: Text(strings.glossaryLibraryCancel),
             ),
             FilledButton(
               key: const ValueKey('glossary-library-delete-confirm'),
               onPressed: () => Navigator.pop(ctx, true),
-              child: Text(zh ? '删除' : 'Delete'),
+              child: Text(strings.glossaryLibraryDelete),
             ),
           ],
         ),
@@ -230,7 +207,7 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
       if (mounted) setState(() => _prompting = false);
     }
     if (confirmed != true || !_canEdit()) return;
-    await _perform(() => _store.delete(library.id), zh);
+    await _perform(() => _store.delete(library.id), strings);
   }
 
   Future<void> _applyLibrary(
@@ -238,7 +215,6 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
     GlossaryLibrary library,
   ) async {
     if (_busy || _prompting || !_canEdit()) return;
-    final zh = strings.isChinese;
     final currentGlossary = ref.read(settingsProvider).lockedGlossary;
     final hasCurrent = currentGlossary.trim().isNotEmpty;
     final preview = analyzeGlossaryMerge(
@@ -259,9 +235,7 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
         builder: (ctx) => StatefulBuilder(
           builder: (ctx, setDialogState) => AlertDialog(
             scrollable: true,
-            title: Text(
-              zh ? '应用“${library.name}”？' : 'Apply “${library.name}”?',
-            ),
+            title: Text(strings.glossaryLibraryApplyTitle(library.name)),
             content: SizedBox(
               width: 420,
               child: Column(
@@ -269,14 +243,17 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    zh
-                        ? '新增 ${preview.addedEntries} 条术语，未变 ${preview.unchangedEntries} 条，冲突 ${preview.conflicts.length} 条，新增说明 ${preview.addedNotes} 条。'
-                        : '${preview.addedEntries} new, ${preview.unchangedEntries} unchanged, ${preview.conflicts.length} conflicting, ${preview.addedNotes} new notes.',
+                    strings.glossaryLibraryMergeSummary(
+                      added: preview.addedEntries,
+                      unchanged: preview.unchangedEntries,
+                      conflicts: preview.conflicts.length,
+                      addedNotes: preview.addedNotes,
+                    ),
                   ),
                   if (preview.conflicts.isNotEmpty) ...[
                     const SizedBox(height: 10),
                     Text(
-                      zh ? '冲突预览：' : 'Conflicts:',
+                      strings.glossaryLibraryConflictsHeader,
                       style: Theme.of(ctx).textTheme.labelLarge,
                     ),
                     const SizedBox(height: 4),
@@ -287,9 +264,9 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
                       ),
                     if (preview.conflicts.length > 5)
                       Text(
-                        zh
-                            ? '……另有 ${preview.conflicts.length - 5} 条冲突'
-                            : '…and ${preview.conflicts.length - 5} more conflicts',
+                        strings.glossaryLibraryMoreConflicts(
+                          preview.conflicts.length - 5,
+                        ),
                         style: Theme.of(ctx).textTheme.bodySmall,
                       ),
                   ],
@@ -300,26 +277,22 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
                       initialValue: mode,
                       isExpanded: true,
                       decoration: InputDecoration(
-                        labelText: zh ? '应用方式' : 'Apply mode',
+                        labelText: strings.glossaryLibraryApplyModeLabel,
                       ),
                       items: [
                         DropdownMenuItem(
                           value: GlossaryMergeMode.mergeKeepCurrent,
-                          child: Text(
-                            zh ? '合并（冲突时保留当前）' : 'Merge (keep current)',
-                          ),
+                          child: Text(strings.glossaryLibraryMergeKeepCurrent),
                         ),
                         DropdownMenuItem(
                           value: GlossaryMergeMode.mergePreferIncoming,
                           child: Text(
-                            zh ? '合并（冲突时使用术语库）' : 'Merge (prefer library)',
+                            strings.glossaryLibraryMergePreferIncoming,
                           ),
                         ),
                         DropdownMenuItem(
                           value: GlossaryMergeMode.replace,
-                          child: Text(
-                            zh ? '完全替换为术语库' : 'Replace current glossary',
-                          ),
+                          child: Text(strings.glossaryLibraryReplaceAll),
                         ),
                       ],
                       onChanged: (value) {
@@ -335,12 +308,12 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(ctx),
-                child: Text(zh ? '取消' : 'Cancel'),
+                child: Text(strings.glossaryLibraryCancel),
               ),
               FilledButton(
                 key: const ValueKey('glossary-library-apply-confirm'),
                 onPressed: () => Navigator.pop(ctx, mode),
-                child: Text(zh ? '确认应用' : 'Apply'),
+                child: Text(strings.glossaryLibraryApplyConfirm),
               ),
             ],
           ),
@@ -352,9 +325,7 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
     if (chosenMode == null || !_canEdit()) return;
     if (ref.read(settingsProvider).lockedGlossary != currentGlossary) {
       setState(() {
-        _error = zh
-            ? '当前锁定术语已发生变化，请重新确认后再应用。'
-            : 'The active locked glossary changed. Review and confirm again.';
+        _error = strings.glossaryLibraryChangedDuringApply;
       });
       return;
     }
@@ -371,15 +342,11 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
     try {
       applied = await widget.onApplyGlossary(merged);
       if (!applied && mounted) {
-        _error = zh
-            ? '无法保存锁定术语，请重试。'
-            : 'Could not save the locked glossary. Please try again.';
+        _error = strings.glossaryLibrarySaveActiveFailed;
       }
     } catch (_) {
       if (mounted) {
-        _error = zh
-            ? '无法保存锁定术语，请重试。'
-            : 'Could not save the locked glossary. Please try again.';
+        _error = strings.glossaryLibrarySaveActiveFailed;
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -390,7 +357,6 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
   @override
   Widget build(BuildContext context) {
     final strings = ref.watch(appStringsProvider);
-    final zh = strings.isChinese;
     final active = ref.watch(
       translationDashboardProvider.select((value) => value.isRunActive),
     );
@@ -403,7 +369,7 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
     return PopScope(
       canPop: !_busy && !_prompting,
       child: AlertDialog(
-        title: Text(zh ? '跨书术语库' : 'Glossary libraries'),
+        title: Text(strings.glossaryLibrariesTitle),
         scrollable: true,
         content: SizedBox(
           width: 480,
@@ -420,17 +386,13 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
                   )
                   .toList(growable: false);
               final error = snapshot.hasError
-                  ? _errorMessage(zh, snapshot.error!)
+                  ? strings.glossaryLibraryErrorMessage(snapshot.error!)
                   : _error;
               return Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(
-                    zh
-                        ? '保存常用译名与规则，按需合并或替换到当前锁定术语。'
-                        : 'Save reusable terms and rules, then merge or replace your active locked glossary.',
-                  ),
+                  Text(strings.glossaryLibrariesHelp),
                   const SizedBox(height: 12),
                   Wrap(
                     spacing: 8,
@@ -445,13 +407,13 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
                               )
                             : null,
                         icon: const Icon(Icons.bookmark_add_outlined, size: 18),
-                        label: Text(zh ? '保存当前术语为库' : 'Save current'),
+                        label: Text(strings.glossaryLibrarySaveCurrentButton),
                       ),
                       OutlinedButton.icon(
                         key: const ValueKey('glossary-library-new'),
                         onPressed: enabled ? () => _editLibrary(strings) : null,
                         icon: const Icon(Icons.add, size: 18),
-                        label: Text(zh ? '新建术语库' : 'New library'),
+                        label: Text(strings.glossaryLibraryNewButton),
                       ),
                     ],
                   ),
@@ -461,7 +423,7 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
                     controller: _search,
                     decoration: InputDecoration(
                       prefixIcon: const Icon(Icons.search),
-                      labelText: zh ? '搜索名称或术语' : 'Search name or terms',
+                      labelText: strings.glossaryLibrarySearchLabel,
                       isDense: true,
                     ),
                     onChanged: (_) => setState(() {}),
@@ -484,12 +446,8 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
                     const SizedBox(height: 16),
                     Text(
                       all!.isEmpty
-                          ? (zh
-                                ? '暂无已保存的术语库。'
-                                : 'No saved glossary libraries yet.')
-                          : (zh
-                                ? '没有匹配的术语库。'
-                                : 'No matching glossary libraries.'),
+                          ? strings.glossaryLibrariesEmpty
+                          : strings.glossaryLibrariesNoMatches,
                     ),
                   ],
                   if (filtered != null)
@@ -501,9 +459,10 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        zh
-                            ? '${library.entryCount} 条术语 · ${library.noteCount} 条说明'
-                            : '${library.entryCount} terms · ${library.noteCount} notes',
+                        strings.glossaryLibraryCounts(
+                          library.entryCount,
+                          library.noteCount,
+                        ),
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                       const SizedBox(height: 4),
@@ -521,16 +480,16 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
                             onPressed: enabled
                                 ? () => _applyLibrary(strings, library)
                                 : null,
-                            child: Text(zh ? '应用' : 'Apply'),
+                            child: Text(strings.glossaryLibraryApplyAction),
                           ),
                           TextButton(
                             onPressed: enabled
                                 ? () => _editLibrary(strings, existing: library)
                                 : null,
-                            child: Text(zh ? '编辑' : 'Edit'),
+                            child: Text(strings.glossaryLibraryEditAction),
                           ),
                           IconButton(
-                            tooltip: zh ? '删除术语库' : 'Delete library',
+                            tooltip: strings.glossaryLibraryDeleteTooltip,
                             icon: const Icon(Icons.delete_outline),
                             onPressed: enabled
                                 ? () => _deleteLibrary(strings, library)
@@ -549,7 +508,7 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
             onPressed: _busy || _prompting
                 ? null
                 : () => Navigator.pop(context, false),
-            child: Text(zh ? '关闭' : 'Close'),
+            child: Text(strings.glossaryLibrariesClose),
           ),
         ],
       ),

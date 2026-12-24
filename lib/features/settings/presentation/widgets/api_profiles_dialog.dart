@@ -7,6 +7,7 @@ import '../../../translation/domain/models/translation_config.dart';
 import '../../application/api_profile.dart';
 import '../../application/api_profile_service.dart';
 import '../../application/settings_controller.dart';
+import 'api_profiles_strings.dart';
 import 'settings_copy.dart';
 
 export '../../application/api_profile_service.dart'
@@ -64,21 +65,18 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
   }
 
   String _summary(AppStrings strings, ApiProfile profile) {
-    final zh = strings.isChinese;
-    final stream = profile.streaming
-        ? (zh ? '流式' : 'Streaming')
-        : (zh ? '非流式' : 'Buffered');
+    final stream = strings.apiProfileStreamLabel(profile.streaming);
     final custom = profile.parameters;
     final effort =
         profile.effort == ModelReasoningEffort.custom && custom != null
         ? '${custom.field.wireLabel} = ${custom.value}'
         : strings.reasoningEffortLabel(profile.effort);
     final provider = profile.provider == ApiProviderSelection.custom
-        ? (zh ? '自定义' : 'Custom')
+        ? strings.apiProfileCustomProvider
         : 'DeepSeek';
     return '$provider · ${profile.endpoint}\n${profile.model} · $stream\n${strings.modelReasoningEffort} · $effort\n'
         '${strings.thinkingMode} · ${strings.thinkingModeLabel(profile.thinking)}\n'
-        '${zh ? '单次输出上限' : 'Output limit'} · ${profile.maxOutputTokens} tokens';
+        '${strings.apiProfileOutputLimit} · ${profile.maxOutputTokens} tokens';
   }
 
   Future<void> _save(
@@ -100,7 +98,6 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
       setState(() => _error = ApiProfileError.invalid);
       return;
     }
-    final zh = strings.isChinese;
     final form = GlobalKey<FormState>();
     var name = previous?.name ?? '';
     setState(() {
@@ -115,8 +112,8 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
           scrollable: true,
           title: Text(
             previous == null
-                ? (zh ? '保存当前配置' : 'Save current settings')
-                : (zh ? '更新“${previous.name}”' : 'Update “${previous.name}”'),
+                ? strings.apiProfileSaveCurrentTitle
+                : strings.apiProfileUpdateTitle(previous.name),
           ),
           content: Form(
             key: form,
@@ -124,11 +121,7 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  zh
-                      ? '保存以下设置和当前 API 密钥。密钥仅保存在本机安全存储中。'
-                      : 'Save these settings and the current API key. The key stays in secure storage on this device.',
-                ),
+                Text(strings.apiProfileSaveHelp),
                 const SizedBox(height: 12),
                 Text(_summary(strings, preview)),
                 const SizedBox(height: 16),
@@ -137,12 +130,12 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
                   maxLength: 64,
                   initialValue: name,
                   decoration: InputDecoration(
-                    labelText: zh ? '配置名称' : 'Profile name',
+                    labelText: strings.apiProfileNameLabel,
                   ),
                   onChanged: (value) => name = value.trim(),
                   validator: (_) => ApiProfile.validName(name)
                       ? null
-                      : (zh ? '请输入有效名称' : 'Enter a valid name'),
+                      : strings.apiProfileInvalidName,
                 ),
               ],
             ),
@@ -150,7 +143,7 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: Text(zh ? '取消' : 'Cancel'),
+              child: Text(strings.apiProfileCancel),
             ),
             FilledButton(
               onPressed: () {
@@ -158,8 +151,8 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
               },
               child: Text(
                 previous == null
-                    ? (zh ? '保存' : 'Save')
-                    : (zh ? '覆盖' : 'Replace'),
+                    ? strings.apiProfileSave
+                    : strings.apiProfileReplace,
               ),
             ),
           ],
@@ -186,9 +179,8 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
     required bool delete,
   }) async {
     if (_busy || _prompting || !_canEdit(requiresSettings: !delete)) return;
-    final zh = strings.isChinese;
     final current = ref.read(settingsProvider);
-    final name = profile?.name ?? (zh ? '无法读取的配置' : 'Unreadable profile');
+    final name = profile?.name ?? strings.apiProfileUnreadable;
     setState(() {
       _prompting = true;
       _error = null;
@@ -201,28 +193,26 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
           scrollable: true,
           title: Text(
             delete
-                ? (zh ? '删除“$name”？' : 'Delete “$name”?')
-                : (zh ? '切换到“$name”？' : 'Switch to “$name”?'),
+                ? strings.apiProfileDeleteTitle(name)
+                : strings.apiProfileSwitchTitle(name),
           ),
           content: Text(
             delete
-                ? (zh
-                      ? '删除此配置及其密钥副本。当前 API 设置不变。'
-                      : 'Delete this profile and its saved key. Current API settings will stay in place.')
-                : '${_summary(strings, profile!)}\n\n${zh ? '将替换当前 API 设置。后续请求会将此配置的密钥发送到上面的接口。' : 'This replaces the current API settings. Future requests will send this profile’s key to the endpoint above.'}',
+                ? strings.apiProfileDeleteBody
+                : '${_summary(strings, profile!)}\n\n${strings.apiProfileSwitchBody}',
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: Text(zh ? '取消' : 'Cancel'),
+              child: Text(strings.apiProfileCancel),
             ),
             FilledButton(
               key: const ValueKey('confirm-api-profile'),
               onPressed: () => Navigator.pop(ctx, true),
               child: Text(
                 delete
-                    ? (zh ? '删除' : 'Delete')
-                    : (zh ? '确认切换' : 'Confirm switch'),
+                    ? strings.apiProfileDelete
+                    : strings.apiProfileConfirmSwitch,
               ),
             ),
           ],
@@ -252,37 +242,9 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
     }, requiresSettings: !delete);
   }
 
-  String _message(bool zh, ApiProfileError error) => switch (error) {
-    ApiProfileError.invalid =>
-      zh
-          ? '请检查配置名称、接口地址、模型和 API 密钥。'
-          : 'Check the profile name, endpoint, model and API key.',
-    ApiProfileError.duplicate =>
-      zh
-          ? '该名称已存在。请换个名称或更新已有配置。'
-          : 'Name already in use. Choose another or update the existing profile.',
-    ApiProfileError.changed =>
-      zh
-          ? '配置或设置已更改，请重新加载并确认。'
-          : 'The profile or settings changed. Reload and confirm again.',
-    ApiProfileError.unavailable =>
-      zh
-          ? '无法读写配置，请检查本机安全存储并重试。'
-          : 'Could not access the profile. Check secure storage and try again.',
-    ApiProfileError.reload =>
-      zh
-          ? '已写入配置，但无法确认当前设置。请重新加载设置后再使用。'
-          : 'The profile was written. Reload settings to verify the active connection before use.',
-    ApiProfileError.cleanup =>
-      zh
-          ? '配置列表已更新，但无法移除旧密钥副本。'
-          : 'The list was updated, but the old key could not be removed.',
-  };
-
   @override
   Widget build(BuildContext context) {
     final strings = ref.watch(appStringsProvider);
-    final zh = strings.isChinese;
     final active = ref.watch(
       translationDashboardProvider.select((value) => value.isRunActive),
     );
@@ -298,7 +260,7 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
     return PopScope(
       canPop: !_busy && !_prompting,
       child: AlertDialog(
-        title: Text(zh ? '模型配置' : 'Model profiles'),
+        title: Text(strings.apiProfilesTitle),
         scrollable: true,
         content: SizedBox(
           width: 420,
@@ -313,15 +275,11 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    zh
-                        ? '在 API 设置中编辑参数，再保存为新配置或更新已有配置。'
-                        : 'Edit the API settings first, then save them as a new profile or update an existing one.',
-                  ),
+                  Text(strings.apiProfilesHelp),
                   const SizedBox(height: 12),
                   if (error != null)
                     Text(
-                      _message(zh, error),
+                      strings.apiProfileErrorMessage(error),
                       style: TextStyle(
                         color: Theme.of(context).colorScheme.error,
                       ),
@@ -340,7 +298,7 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
                               }, requiresSettings: false)
                             : null,
                         icon: const Icon(Icons.refresh, size: 18),
-                        label: Text(zh ? '重新加载设置' : 'Reload settings'),
+                        label: Text(strings.apiProfilesReloadSettings),
                       ),
                     ),
                   if (_busy ||
@@ -359,7 +317,7 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ] else
-                        Text(zh ? '配置读取失败' : 'Unreadable profile'),
+                        Text(strings.apiProfileReadFailed),
                       Wrap(
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
@@ -373,7 +331,7 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
                                       delete: false,
                                     )
                                   : null,
-                              child: Text(zh ? '切换' : 'Switch'),
+                              child: Text(strings.apiProfileSwitchAction),
                             ),
                             TextButton(
                               onPressed: canSaveOrSwitch
@@ -383,13 +341,11 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
                                       previous: entry.value,
                                     )
                                   : null,
-                              child: Text(
-                                zh ? '用当前设置更新' : 'Update from current',
-                              ),
+                              child: Text(strings.apiProfileUpdateFromCurrent),
                             ),
                           ],
                           IconButton(
-                            tooltip: zh ? '删除配置' : 'Delete profile',
+                            tooltip: strings.apiProfileDeleteTooltip,
                             icon: const Icon(Icons.delete_outline),
                             onPressed: canDeleteLocal
                                 ? () => _confirm(
@@ -413,12 +369,12 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
             onPressed: _busy || _prompting
                 ? null
                 : () => Navigator.pop(context),
-            child: Text(zh ? '关闭' : 'Close'),
+            child: Text(strings.apiProfilesClose),
           ),
           FilledButton.icon(
             onPressed: canSaveOrSwitch ? () => _save(strings) : null,
             icon: const Icon(Icons.add),
-            label: Text(zh ? '保存当前配置' : 'Save current'),
+            label: Text(strings.apiProfilesSaveCurrentButton),
           ),
         ],
       ),

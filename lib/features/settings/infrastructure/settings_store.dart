@@ -693,8 +693,12 @@ class SettingsStore {
           file.parent,
           '${path.basename(file.path)}.bad-',
         );
-      } catch (_) {
+      } catch (error) {
         // Retention failure must not hide a successfully preserved backup.
+        AppLogger.warn(
+          'Failed to prune old corrupt settings backups (${error.runtimeType}); backup preserved.',
+          tag: 'settings',
+        );
       }
       AppLogger.warn(
         'Backed up corrupt settings file to $backupPath',
@@ -1024,8 +1028,12 @@ class SettingsStore {
             decoded['authentication'] as String,
           );
         }
-      } catch (_) {
+      } catch (error) {
         // Invalid secure data does not replace a usable legacy URL.
+        AppLogger.warn(
+          'Failed to decode stored proxy authentication (${error.runtimeType}); falling back to legacy proxy.',
+          tag: 'settings',
+        );
       }
     }
     return config.httpProxy;

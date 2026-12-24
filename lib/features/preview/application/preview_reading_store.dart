@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as path;
 
 import '../../../shared/io/atomic_file_writer.dart';
+import '../../../shared/logging/app_logger.dart';
 import '../../../shared/platform/platform_utils.dart';
 
 enum ReadingMode { source, translation, bilingual }
@@ -111,8 +112,12 @@ class PreviewReadingStore extends ChangeNotifier {
         _trim();
       }
       if (!_disposed) notifyListeners();
-    } catch (_) {
+    } catch (error) {
       // Missing, corrupt or unavailable local preferences must not block reading.
+      AppLogger.warn(
+        'Failed to load preview reading preferences (${error.runtimeType}); using defaults.',
+        tag: 'preview',
+      );
     }
   }
 
@@ -155,8 +160,12 @@ class PreviewReadingStore extends ChangeNotifier {
           },
         }),
       );
-    } on FileSystemException {
+    } on FileSystemException catch (error) {
       // Read-only storage still allows changes for this session.
+      AppLogger.warn(
+        'Failed to save preview reading preferences (${error.runtimeType}); keeping in-memory state.',
+        tag: 'preview',
+      );
     }
   }
 

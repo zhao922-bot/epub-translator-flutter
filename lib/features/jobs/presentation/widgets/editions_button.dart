@@ -7,6 +7,7 @@ import '../../../../shared/localization/review_strings.dart';
 import '../../../../shared/platform/platform_utils.dart';
 import '../../../translation/application/edition_service.dart';
 import '../../../translation/application/translation_dashboard_controller.dart';
+import 'editions_strings.dart';
 
 class EditionsButton extends ConsumerWidget {
   const EditionsButton({super.key});
@@ -16,7 +17,7 @@ class EditionsButton extends ConsumerWidget {
     final strings = ref.watch(appStringsProvider);
     return TextButton.icon(
       icon: const Icon(Icons.library_books_outlined, size: 18),
-      label: Text(strings.isChinese ? '译本' : 'Editions'),
+      label: Text(strings.editionsTitle),
       onPressed: () {
         final container = ProviderScope.containerOf(context, listen: false);
         showDialog<void>(
@@ -51,7 +52,6 @@ class _EditionsDialogState extends State<EditionsDialog> {
   late Future<List<Edition>> _load = widget.load();
   final _searchController = TextEditingController();
   String _query = '';
-  bool get zh => widget.strings.isChinese;
 
   @override
   void dispose() {
@@ -60,153 +60,146 @@ class _EditionsDialogState extends State<EditionsDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => Dialog(
-    insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 20),
-    child: SizedBox(
-      width: 680,
-      height: 640,
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 8, 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    zh ? '译本' : 'Editions',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                ),
-                IconButton(
-                  tooltip: zh ? '刷新' : 'Refresh',
-                  onPressed: () {
-                    setState(() {
-                      _load = widget.load();
-                    });
-                  },
-                  icon: const Icon(Icons.refresh),
-                ),
-                const CloseButton(),
-              ],
-            ),
-          ),
-          Expanded(
-            child: FutureBuilder(
-              future: _load,
-              builder: (context, snapshot) {
-                if (snapshot.hasError) {
-                  return Center(
+  Widget build(BuildContext context) {
+    final strings = widget.strings;
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 20),
+      child: SizedBox(
+        width: 680,
+        height: 640,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 8, 8),
+              child: Row(
+                children: [
+                  Expanded(
                     child: Text(
-                      zh
-                          ? '无法读取译本。请刷新重试。'
-                          : 'Could not load editions. Refresh to retry.',
+                      strings.editionsTitle,
+                      style: Theme.of(context).textTheme.titleLarge,
                     ),
-                  );
-                }
-                if (snapshot.connectionState != ConnectionState.done) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                final records = snapshot.requireData;
-                if (records.isEmpty) {
-                  return Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: Text(
-                        zh
-                            ? '翻译完成或本地导出后，译本会显示在这里。'
-                            : 'Completed translations and local exports will appear here.',
-                      ),
-                    ),
-                  );
-                }
-                final groups = <String, List<Edition>>{};
-                for (final record in records) {
-                  if (_query.isEmpty ||
-                      record.sourcePath.toLowerCase().contains(_query) ||
-                      record.outputPath.toLowerCase().contains(_query)) {
-                    (groups[record.sourceKey] ??= []).add(record);
-                  }
-                }
-                final rows = [for (final group in groups.values) ...group];
-                return Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: TextField(
-                        controller: _searchController,
-                        decoration: InputDecoration(
-                          prefixIcon: const Icon(Icons.search),
-                          hintText: zh
-                              ? '搜索原书或译本路径'
-                              : 'Search source or edition paths',
-                          suffixIcon: _query.isEmpty
-                              ? null
-                              : IconButton(
-                                  tooltip: zh ? '清除搜索' : 'Clear search',
-                                  icon: const Icon(Icons.clear),
-                                  onPressed: () {
-                                    _searchController.clear();
-                                    setState(() => _query = '');
-                                  },
-                                ),
-                        ),
-                        onChanged: (text) =>
-                            setState(() => _query = text.trim().toLowerCase()),
-                      ),
-                    ),
-                    Expanded(
-                      child: rows.isEmpty
-                          ? Center(
-                              child: Text(
-                                zh ? '没有匹配的译本' : 'No matching editions',
-                              ),
-                            )
-                          : ListView.builder(
-                              key: ValueKey(_query),
-                              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                              itemCount: rows.length,
-                              itemBuilder: (context, index) {
-                                final edition = rows[index];
-                                final group = groups[edition.sourceKey]!;
-                                return Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: [
-                                    if (edition == group.first) ...[
-                                      const SizedBox(height: 16),
-                                      Text(
-                                        '${path.basename(edition.sourcePath)} · ${group.length}',
-                                        style: Theme.of(
-                                          context,
-                                        ).textTheme.titleMedium,
-                                      ),
-                                      SelectableText(
-                                        path.dirname(edition.sourcePath),
-                                        style: Theme.of(
-                                          context,
-                                        ).textTheme.bodySmall,
-                                      ),
-                                      const SizedBox(height: 6),
-                                    ],
-                                    _EditionCard(
-                                      key: ObjectKey(edition),
-                                      edition: edition,
-                                      strings: widget.strings,
-                                    ),
-                                  ],
-                                );
-                              },
-                            ),
-                    ),
-                  ],
-                );
-              },
+                  ),
+                  IconButton(
+                    tooltip: strings.editionsRefreshTooltip,
+                    onPressed: () {
+                      setState(() {
+                        _load = widget.load();
+                      });
+                    },
+                    icon: const Icon(Icons.refresh),
+                  ),
+                  const CloseButton(),
+                ],
+              ),
             ),
-          ),
-        ],
+            Expanded(
+              child: FutureBuilder(
+                future: _load,
+                builder: (context, snapshot) {
+                  if (snapshot.hasError) {
+                    return Center(child: Text(strings.editionsLoadFailed));
+                  }
+                  if (snapshot.connectionState != ConnectionState.done) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  final records = snapshot.requireData;
+                  if (records.isEmpty) {
+                    return Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Text(strings.editionsEmpty),
+                      ),
+                    );
+                  }
+                  final groups = <String, List<Edition>>{};
+                  for (final record in records) {
+                    if (_query.isEmpty ||
+                        record.sourcePath.toLowerCase().contains(_query) ||
+                        record.outputPath.toLowerCase().contains(_query)) {
+                      (groups[record.sourceKey] ??= []).add(record);
+                    }
+                  }
+                  final rows = [for (final group in groups.values) ...group];
+                  return Column(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: TextField(
+                          controller: _searchController,
+                          decoration: InputDecoration(
+                            prefixIcon: const Icon(Icons.search),
+                            hintText: strings.editionsSearchHint,
+                            suffixIcon: _query.isEmpty
+                                ? null
+                                : IconButton(
+                                    tooltip: strings.editionsClearSearchTooltip,
+                                    icon: const Icon(Icons.clear),
+                                    onPressed: () {
+                                      _searchController.clear();
+                                      setState(() => _query = '');
+                                    },
+                                  ),
+                          ),
+                          onChanged: (text) => setState(
+                            () => _query = text.trim().toLowerCase(),
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: rows.isEmpty
+                            ? Center(child: Text(strings.editionsNoMatches))
+                            : ListView.builder(
+                                key: ValueKey(_query),
+                                padding: const EdgeInsets.fromLTRB(
+                                  16,
+                                  4,
+                                  16,
+                                  16,
+                                ),
+                                itemCount: rows.length,
+                                itemBuilder: (context, index) {
+                                  final edition = rows[index];
+                                  final group = groups[edition.sourceKey]!;
+                                  return Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      if (edition == group.first) ...[
+                                        const SizedBox(height: 16),
+                                        Text(
+                                          '${path.basename(edition.sourcePath)} · ${group.length}',
+                                          style: Theme.of(
+                                            context,
+                                          ).textTheme.titleMedium,
+                                        ),
+                                        SelectableText(
+                                          path.dirname(edition.sourcePath),
+                                          style: Theme.of(
+                                            context,
+                                          ).textTheme.bodySmall,
+                                        ),
+                                        const SizedBox(height: 6),
+                                      ],
+                                      _EditionCard(
+                                        key: ObjectKey(edition),
+                                        edition: edition,
+                                        strings: strings,
+                                      ),
+                                    ],
+                                  );
+                                },
+                              ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _EditionCard extends StatefulWidget {
@@ -248,31 +241,28 @@ class _EditionCardState extends State<_EditionCard> {
   Widget build(BuildContext context) {
     final e = widget.edition;
     final s = widget.strings;
-    final zh = s.isChinese;
     final theme = Theme.of(context);
     final title = [
       if (e.legacy)
-        zh ? '历史任务 · 版式未知' : 'Job history · Unknown format'
+        s.editionLegacyLabel
       else ...[
         e.bilingual! ? s.reviewBilingual : s.translatedOnly,
         ?e.language,
         if (!e.localExport)
-          zh ? '初译版' : 'Initial translation'
+          s.editionInitialTranslation
         else if (e.edited > 0)
-          zh ? '人工修改版' : 'Manually edited'
+          s.editionManuallyEdited
         else if (e.reviewed > 0 || e.accepted > 0)
-          zh ? '复核版' : 'Review export'
+          s.editionReviewExport
         else
-          zh ? '本地导出' : 'Local export',
+          s.editionLocalExport,
       ],
     ].join(' · ');
     final details = [
       if (e.created != null) e.created.toString().substring(0, 16),
-      if (e.accepted > 0)
-        zh ? '采纳 ${e.accepted} 条建议' : '${e.accepted} suggestions accepted',
-      if (e.edited > 0) zh ? '人工修改 ${e.edited} 段' : '${e.edited} edited',
-      if (e.reviewed > 0)
-        zh ? '人工核对 ${e.reviewed} 段' : '${e.reviewed} manually checked',
+      if (e.accepted > 0) s.editionAcceptedCount(e.accepted),
+      if (e.edited > 0) s.editionEditedCount(e.edited),
+      if (e.reviewed > 0) s.editionReviewedCount(e.reviewed),
     ].join(' · ');
     return Card(
       child: Padding(
@@ -289,19 +279,7 @@ class _EditionCardState extends State<_EditionCard> {
               future: _status,
               builder: (context, snapshot) {
                 final status = snapshot.data;
-                final warning = switch (status) {
-                  EditionStatus.missing =>
-                    zh ? '文件已移动或丢失' : 'File moved or missing',
-                  EditionStatus.changed =>
-                    zh ? '文件已被覆盖或修改' : 'File replaced or modified',
-                  EditionStatus.unavailable =>
-                    zh ? '文件不可用' : 'File unavailable',
-                  EditionStatus.unverified =>
-                    zh
-                        ? '无法核实当前文件是否为当时的译本。'
-                        : 'The current file may differ from the original export.',
-                  _ => null,
-                };
+                final warning = s.editionStatusWarning(status);
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -332,7 +310,7 @@ class _EditionCardState extends State<_EditionCard> {
                         ),
                         label: Text(
                           _opening
-                              ? (zh ? '正在核对文件…' : 'Checking file…')
+                              ? s.editionCheckingFile
                               : PlatformUtils.isAndroid
                               ? s.shareChooserTitle
                               : s.openEpub,

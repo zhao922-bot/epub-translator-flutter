@@ -424,7 +424,9 @@ _loadCacheIndexOnWorker(String rootPath) async {
     bool exists = false;
     try {
       exists = await file.exists();
-    } catch (_) {}
+    } catch (_) {
+      // Best effort: if checking file existence also fails, treat as absent.
+    }
     return (
       entries: <String, CacheIndexEntry>{},
       hadFile: exists,

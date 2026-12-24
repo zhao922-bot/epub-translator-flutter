@@ -157,8 +157,12 @@ extension _DashboardForegroundService on TranslationDashboardController {
           ],
         );
       }
-    } catch (_) {
+    } catch (error) {
       // Best effort: a missing notice must not fail startup.
+      AppLogger.warn(
+        'Pending foreground-service timeout check failed (${error.runtimeType}); ignoring.',
+        tag: 'dashboard',
+      );
     }
   }
 }

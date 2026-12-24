@@ -6,6 +6,7 @@ import '../../../../shared/security/sensitive_text.dart';
 import '../../../../shared/widgets/section_card.dart';
 import '../../application/translation_dashboard_controller.dart';
 import '../../domain/models/translation_job.dart';
+import 'batch_queue_strings.dart';
 
 class BatchQueuePanel extends ConsumerWidget {
   const BatchQueuePanel({super.key, required this.onReviewStyle});
@@ -15,7 +16,6 @@ class BatchQueuePanel extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final strings = ref.watch(appStringsProvider);
-    final zh = strings.isChinese;
     final queue = ref.watch(translationDashboardProvider.notifier).batch;
     final dashboard = ref.watch(
       translationDashboardProvider.select(
@@ -35,11 +35,9 @@ class BatchQueuePanel extends ConsumerWidget {
 
     void notifyFinished() {
       if (!context.mounted || queue.notice != BatchNotice.finished) return;
-      final summary = _summary(queue.entries, zh);
+      final summary = _summary(queue.entries, strings);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(zh ? '队列已完成 · $summary' : 'Queue finished · $summary'),
-        ),
+        SnackBar(content: Text(strings.batchQueueFinishedBanner(summary))),
       );
     }
 
@@ -51,19 +49,18 @@ class BatchQueuePanel extends ConsumerWidget {
         final next = entries.where((e) => !_settled(e.stage)).firstOrNull;
         final review = queue.waitingForStyle && dashboard.needsStyle;
         final paused = queue.pauseRequested || dashboard.paused;
-        final title = zh ? '批量翻译' : 'Batch translation';
-        final notice = _notice(
+        final title = strings.batchTitle;
+        final notice = strings.batchNoticeMessage(
           queue.running && paused
               ? BatchNotice.paused
               : queue.notice == BatchNotice.paused
               ? BatchNotice.none
               : queue.notice,
-          zh,
-          review,
+          review: review,
         );
         final theme = Theme.of(context);
         final limit = queue.limit == 0
-            ? (zh ? '不限' : 'Unlimited')
+            ? strings.batchLimitUnlimited
             : '${queue.limit}';
         final actions = Wrap(
           spacing: 8,
@@ -73,7 +70,7 @@ class BatchQueuePanel extends ConsumerWidget {
               key: const ValueKey('batch-pick'),
               onPressed: idle ? queue.pick : null,
               icon: const Icon(Icons.playlist_add),
-              label: Text(zh ? '添加 EPUB' : 'Add EPUBs'),
+              label: Text(strings.batchAddEpubs),
             ),
             if (dashboard.input.isNotEmpty)
               TextButton(
@@ -82,7 +79,7 @@ class BatchQueuePanel extends ConsumerWidget {
                     idle && !entries.any((e) => e.input == dashboard.input)
                     ? () => queue.add([dashboard.input])
                     : null,
-                child: Text(zh ? '加入当前书籍' : 'Add current book'),
+                child: Text(strings.batchAddCurrentBook),
               ),
             TextButton.icon(
               key: const ValueKey('batch-limit'),
@@ -103,26 +100,19 @@ class BatchQueuePanel extends ConsumerWidget {
                     }
                   : null,
               icon: const Icon(Icons.tune, size: 18),
-              label: Text(
-                zh ? '队列 Token 上限 · $limit' : 'Queue token limit · $limit',
-              ),
+              label: Text(strings.batchTokenLimitLabel(limit)),
             ),
             if (entries.isNotEmpty)
               TextButton(
                 onPressed: idle ? queue.clear : null,
-                child: Text(zh ? '清空队列' : 'Clear queue'),
+                child: Text(strings.batchClearQueue),
               ),
           ],
         );
         final body = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              zh
-                  ? '队列仅保留到应用关闭。所有书籍共用下方的输出目录，调用 API 可能产生费用。'
-                  : 'Closing the app clears the queue. Books share the output folder below. API calls may incur charges.',
-              style: theme.textTheme.bodySmall,
-            ),
+            Text(strings.batchQueueHelp, style: theme.textTheme.bodySmall),
             const SizedBox(height: 6),
             actions,
             if (queue.picking) const LinearProgressIndicator(),
@@ -132,7 +122,7 @@ class BatchQueuePanel extends ConsumerWidget {
                 spacing: 16,
                 children: [
                   Text(
-                    _summary(entries, zh),
+                    _summary(entries, strings),
                     style: theme.textTheme.labelLarge,
                   ),
                   Consumer(
@@ -141,9 +131,7 @@ class BatchQueuePanel extends ConsumerWidget {
                       final spent = ref.watch(
                         translationDashboardProvider.select((_) => queue.spent),
                       );
-                      return Text(
-                        zh ? '已计入约 $spent Token' : 'Approx. $spent tokens used',
-                      );
+                      return Text(strings.batchApproxTokensUsed(spent));
                     },
                   ),
                 ],
@@ -187,22 +175,22 @@ class BatchQueuePanel extends ConsumerWidget {
                       icon: Icon(paused ? Icons.play_arrow : Icons.pause),
                       label: Text(
                         paused
-                            ? (zh ? '继续队列' : 'Resume queue')
-                            : (zh ? '全部暂停' : 'Pause all'),
+                            ? strings.batchResumeQueue
+                            : strings.batchPauseAll,
                       ),
                     ),
                     OutlinedButton.icon(
                       key: const ValueKey('batch-stop'),
                       onPressed: queue.stop,
                       icon: const Icon(Icons.stop),
-                      label: Text(zh ? '停止队列' : 'Stop queue'),
+                      label: Text(strings.batchStopQueue),
                     ),
                   ] else if (review)
                     FilledButton.icon(
                       key: const ValueKey('batch-review-style'),
                       onPressed: idle ? onReviewStyle : null,
                       icon: const Icon(Icons.style_outlined),
-                      label: Text(zh ? '查看书籍风格' : 'Review book style'),
+                      label: Text(strings.batchReviewBookStyle),
                     )
                   else if (next != null)
                     FilledButton.icon(
@@ -216,8 +204,8 @@ class BatchQueuePanel extends ConsumerWidget {
                       icon: const Icon(Icons.play_arrow),
                       label: Text(
                         entries.every((e) => e.stage == BatchStage.waiting)
-                            ? (zh ? '开始队列' : 'Start queue')
-                            : (zh ? '继续队列' : 'Resume queue'),
+                            ? strings.batchStartQueue
+                            : strings.batchResumeQueue,
                       ),
                     ),
                 ],
@@ -272,18 +260,17 @@ bool _settled(BatchStage stage) =>
     stage == BatchStage.warnings ||
     stage == BatchStage.skipped;
 
-String _summary(List<BatchEntry> entries, bool zh) {
+String _summary(List<BatchEntry> entries, AppStrings strings) {
   final warnings = entries.where((e) => e.stage == BatchStage.warnings).length;
   final complete =
       entries.where((e) => e.stage == BatchStage.done).length + warnings;
   final skipped = entries.where((e) => e.stage == BatchStage.skipped).length;
-  return [
-    zh
-        ? '已翻译 $complete/${entries.length} 本'
-        : '$complete/${entries.length} translated',
-    if (warnings > 0) zh ? '其中 $warnings 本有警告' : '$warnings with warnings',
-    if (skipped > 0) zh ? '已跳过 $skipped 本' : '$skipped skipped',
-  ].join(' · ');
+  return strings.batchSummary(
+    complete: complete,
+    total: entries.length,
+    warnings: warnings,
+    skipped: skipped,
+  );
 }
 
 String _name(String input) =>
@@ -326,13 +313,13 @@ class _QueueProgress extends ConsumerWidget {
       children: [
         LinearProgressIndicator(
           value: (settled + partial) / entries.length,
-          semanticsLabel: strings.isChinese ? '队列进度' : 'Queue progress',
+          semanticsLabel: strings.batchQueueProgressLabel,
         ),
         const SizedBox(height: 8),
         if (active != null)
           Text(
             [
-              _stage(active.stage, strings),
+              strings.batchStageLabel(active.stage),
               if (progress != null) '${(progress * 100).round()}%',
               _name(active.input),
             ].join(' · '),
@@ -364,7 +351,6 @@ class _QueueRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final zh = strings.isChinese;
     final canSkip = switch (entry.stage) {
       BatchStage.failed ||
       BatchStage.stopped ||
@@ -384,7 +370,7 @@ class _QueueRow extends StatelessWidget {
             children: [
               Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
               Text(
-                _stage(entry.stage, strings),
+                strings.batchStageLabel(entry.stage),
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: entry.stage == BatchStage.failed
                       ? theme.colorScheme.error
@@ -401,22 +387,22 @@ class _QueueRow extends StatelessWidget {
           ),
         PopupMenuButton<VoidCallback>(
           enabled: editable,
-          tooltip: zh ? '管理 $name' : 'Manage $name',
+          tooltip: strings.batchManageBook(name),
           onSelected: (action) => action(),
           itemBuilder: (context) => [
             if (index > 0)
               PopupMenuItem(
                 value: () => queue.move(index, -1),
-                child: Text(zh ? '上移' : 'Move up'),
+                child: Text(strings.batchMoveUp),
               ),
             if (index + 1 < count)
               PopupMenuItem(
                 value: () => queue.move(index, 1),
-                child: Text(zh ? '下移' : 'Move down'),
+                child: Text(strings.batchMoveDown),
               ),
             PopupMenuItem(
               value: () => queue.remove(index),
-              child: Text(zh ? '移出队列' : 'Remove from queue'),
+              child: Text(strings.batchRemoveFromQueue),
             ),
           ],
         ),
@@ -426,7 +412,6 @@ class _QueueRow extends StatelessWidget {
 }
 
 Future<int?> _askLimit(BuildContext context, AppStrings strings, int current) {
-  final zh = strings.isChinese;
   final field = GlobalKey<FormFieldState<String>>();
   return showDialog<int>(
     context: context,
@@ -440,23 +425,21 @@ Future<int?> _askLimit(BuildContext context, AppStrings strings, int current) {
 
       return AlertDialog(
         scrollable: true,
-        title: Text(zh ? '队列 Token 上限' : 'Queue token limit'),
+        title: Text(strings.batchTokenLimitDialogTitle),
         content: TextFormField(
           key: field,
           initialValue: '$current',
           autofocus: true,
           keyboardType: TextInputType.number,
           decoration: InputDecoration(
-            helperText: zh
-                ? '输入 0 表示不限制队列总用量'
-                : 'Enter 0 for an unlimited queue',
+            helperText: strings.batchTokenLimitHelper,
             helperMaxLines: 2,
             errorMaxLines: 2,
           ),
           validator: (value) {
             final tokens = int.tryParse(value?.trim() ?? '', radix: 10);
             if (tokens != null && tokens >= 0) return null;
-            return zh ? '请输入非负整数。' : 'Enter a whole number of 0 or more.';
+            return strings.batchTokenLimitValidationError;
           },
           onFieldSubmitted: (_) => submit(),
         ),
@@ -465,75 +448,9 @@ Future<int?> _askLimit(BuildContext context, AppStrings strings, int current) {
             onPressed: () => Navigator.pop(context),
             child: Text(strings.dialogCancel),
           ),
-          FilledButton(onPressed: submit, child: Text(zh ? '保存' : 'Save')),
+          FilledButton(onPressed: submit, child: Text(strings.batchSave)),
         ],
       );
     },
   );
 }
-
-String _stage(BatchStage stage, AppStrings strings) {
-  final zh = strings.isChinese;
-  return switch (stage) {
-    BatchStage.waiting => zh ? '等待中' : 'Waiting',
-    BatchStage.inspecting => strings.stepInspecting,
-    BatchStage.style => zh ? '待确认书籍风格' : 'Style review',
-    BatchStage.translating => strings.stepTranslating,
-    BatchStage.done => strings.jobStatusLabel(TranslationJobStatus.completed),
-    BatchStage.warnings => strings.jobStatusLabel(
-      TranslationJobStatus.completedWithWarnings,
-    ),
-    BatchStage.failed => strings.jobStatusLabel(TranslationJobStatus.failed),
-    BatchStage.stopped => zh ? '已停止' : 'Stopped',
-    BatchStage.bookBudget => zh ? '单本预算不足' : 'Book budget reached',
-    BatchStage.queueBudget => zh ? '队列预算不足' : 'Queue budget reached',
-    BatchStage.skipped => zh ? '已跳过' : 'Skipped',
-  };
-}
-
-String? _notice(BatchNotice notice, bool zh, bool review) => switch (notice) {
-  BatchNotice.none => null,
-  BatchNotice.collision =>
-    zh
-        ? '输出路径冲突。请移除冲突的书籍或更改输出设置。'
-        : 'Output paths conflict. Remove conflicting books or change the output settings.',
-  BatchNotice.settingsChanged =>
-    zh
-        ? '设置已更改。请检查翻译设置后继续。'
-        : 'Settings changed. Check your translation settings before continuing.',
-  BatchNotice.missingApi =>
-    zh
-        ? '请在设置中配置翻译 API 后继续。'
-        : 'Set up the translation API in Settings to continue.',
-  BatchNotice.pickFailed =>
-    zh ? '无法选择文件，请重试。' : 'Could not select files. Try again.',
-  BatchNotice.invalidPath =>
-    zh
-        ? '请检查本地 EPUB 文件路径和输出目录。'
-        : 'Check the local EPUB paths and output folder.',
-  BatchNotice.finished => zh ? '队列已完成。' : 'Queue finished.',
-  BatchNotice.paused =>
-    zh
-        ? '队列已暂停。已提交的请求仍可能产生费用。'
-        : 'Queue paused. Pending requests may still incur charges.',
-  BatchNotice.cancelled =>
-    zh ? '队列已停止。可继续或跳过当前书籍。' : 'Queue stopped. Resume or skip this book.',
-  BatchNotice.failed =>
-    zh
-        ? '处理失败。请检查当前书籍后重试，或跳过此书。'
-        : 'Check the current book and retry, or skip it.',
-  BatchNotice.bookBudget =>
-    zh
-        ? '请在设置中调整单本 Token 预算后继续，或跳过此书。'
-        : 'Adjust the whole-book token budget in Settings and resume, or skip this book.',
-  BatchNotice.queueBudget =>
-    zh
-        ? '请调整队列 Token 上限后继续，或跳过此书。'
-        : 'Adjust the queue token limit and resume, or skip this book.',
-  BatchNotice.style =>
-    review
-        ? (zh
-              ? '请先在下方确认书籍风格，再返回这里继续队列。'
-              : 'Confirm the book style below, then return here to resume the queue.')
-        : null,
-};

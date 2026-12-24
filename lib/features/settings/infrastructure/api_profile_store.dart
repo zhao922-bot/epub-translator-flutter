@@ -9,6 +9,7 @@ import 'package:path/path.dart' as path;
 import '../../../shared/io/atomic_file_writer.dart';
 import '../../../shared/io/settings_file_lock.dart';
 import '../../../shared/io/strip_bom.dart';
+import '../../../shared/logging/app_logger.dart';
 import '../../../shared/platform/platform_utils.dart';
 import '../../translation/domain/models/translation_config.dart';
 import '../application/api_profile.dart';
@@ -140,8 +141,12 @@ class ApiProfileStore {
         }
       } on ApiProfileError catch (error) {
         if (error == ApiProfileError.duplicate) rethrow;
-      } catch (_) {
+      } catch (error) {
         // Ignore unrelated unreadable sibling records when saving others.
+        AppLogger.warn(
+          'Skipping unreadable sibling API profile during save (${error.runtimeType}).',
+          tag: 'settings',
+        );
       }
     }
     final id = _revision();
