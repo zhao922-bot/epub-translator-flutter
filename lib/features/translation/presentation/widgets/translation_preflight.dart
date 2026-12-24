@@ -4,16 +4,16 @@ import 'package:go_router/go_router.dart';
 
 import '../../../../shared/localization/app_strings.dart';
 import '../../application/translation_dashboard_controller.dart';
+import '../../application/translation_preflight_service.dart';
 import '../../domain/models/inspected_chapter.dart';
 import '../../domain/models/translation_config.dart';
 import '../../domain/models/translation_style_profile.dart';
 import '../../domain/models/translation_token_usage.dart';
-import '../../infrastructure/epub/epub_chapter_translator.dart';
-import '../../infrastructure/translation_cache_store.dart';
 import 'reported_cost.dart';
 import 'trial_translation_button.dart';
 
-final cacheCheckProvider = Provider((ref) => countReusableBlocks);
+export '../../application/translation_preflight_service.dart'
+    show cacheCheckProvider;
 
 class TranslationPreflight extends ConsumerWidget {
   const TranslationPreflight({super.key});

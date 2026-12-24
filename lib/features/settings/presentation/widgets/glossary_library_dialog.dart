@@ -3,10 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../shared/localization/app_strings.dart';
 import '../../../translation/application/translation_dashboard_controller.dart';
+import '../../application/glossary_library_service.dart';
 import '../../application/settings_controller.dart';
-import '../../infrastructure/glossary_library_store.dart';
 
-final glossaryLibraryStoreProvider = Provider((ref) => GlossaryLibraryStore());
+export '../../application/glossary_library_service.dart'
+    show glossaryLibraryStoreProvider;
 
 class GlossaryLibraryDialog extends ConsumerStatefulWidget {
   const GlossaryLibraryDialog({

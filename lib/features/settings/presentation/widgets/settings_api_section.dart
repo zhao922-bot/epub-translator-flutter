@@ -6,10 +6,9 @@ import '../../../../shared/localization/app_strings.dart';
 import '../../../translation/application/translation_dashboard_controller.dart';
 import '../../../translation/domain/models/api_provider_preset.dart';
 import '../../../translation/domain/models/translation_config.dart';
-import '../../../translation/infrastructure/epub/translation_api_client.dart';
+import '../../application/api_profile_service.dart';
 import '../../application/custom_endpoint_template.dart';
 import '../../application/settings_controller.dart';
-import '../../infrastructure/settings_store.dart';
 import 'api_profiles_dialog.dart';
 import 'settings_copy.dart';
 import 'settings_fields.dart';
@@ -350,9 +349,7 @@ class SettingsApiSectionState extends ConsumerState<SettingsApiSection> {
               // Invalid values are treated as "no proxy" by the HTTP
               // client; surface that here instead of letting the user
               // discover it through a mysterious connection failure.
-              errorText: switch (TranslationApiClient.validateProxySetting(
-                config.httpProxy,
-              )) {
+              errorText: switch (validateProxySetting(config.httpProxy)) {
                 null => null,
                 ProxySettingError.unsupportedScheme =>
                   strings.httpProxyUnsupportedScheme,

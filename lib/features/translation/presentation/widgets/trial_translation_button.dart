@@ -9,12 +9,13 @@ import '../../../../shared/localization/app_strings.dart';
 import '../../../../shared/localization/book_budget_strings.dart';
 import '../../application/dashboard_error_messages.dart';
 import '../../application/translation_dashboard_controller.dart';
+import '../../application/translation_preflight_service.dart';
 import '../../domain/models/inspected_chapter.dart';
 import '../../domain/models/translation_token_usage.dart';
-import '../../infrastructure/epub/epub_chapter_translator.dart';
-import '../../infrastructure/epub/translation_budget_paused.dart';
-import '../../infrastructure/translation_cache_store.dart';
 import 'reported_cost.dart';
+
+export '../../application/translation_preflight_service.dart'
+    show trialTranslatorProvider;
 
 final trialRevisionProvider = StateProvider<int>((ref) => 0);
 
@@ -27,12 +28,6 @@ final _trialFinishedProvider = Provider<void Function()>((ref) {
     if (!disposed) ref.read(trialRevisionProvider.notifier).state++;
   };
 });
-
-final trialTranslatorProvider = Provider(
-  (ref) => EpubChapterTranslator(
-    cacheStore: ref.watch(translationCacheStoreProvider),
-  ).translateTrial,
-);
 
 extension _TrialStrings on AppStrings {
   String get trial => isChinese ? '试译' : 'Trial translation';

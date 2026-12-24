@@ -5,10 +5,9 @@ import 'package:go_router/go_router.dart';
 
 import '../../../../shared/localization/app_strings.dart';
 import '../../../../shared/localization/review_strings.dart';
-import '../../infrastructure/edition_opener.dart';
-import '../../infrastructure/edition_store.dart';
+import '../../application/edition_service.dart';
+import '../../application/review_service.dart';
 import '../../domain/models/translation_config.dart';
-import '../../infrastructure/translation_review_store.dart';
 import 'review_dialogs.dart';
 import 'review_models.dart';
 import 'review_search.dart';

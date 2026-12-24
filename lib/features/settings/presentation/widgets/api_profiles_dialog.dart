@@ -5,12 +5,12 @@ import '../../../../shared/localization/app_strings.dart';
 import '../../../translation/application/translation_dashboard_controller.dart';
 import '../../../translation/domain/models/translation_config.dart';
 import '../../application/api_profile.dart';
+import '../../application/api_profile_service.dart';
 import '../../application/settings_controller.dart';
-import '../../infrastructure/api_profile_store.dart';
-import '../../infrastructure/settings_store.dart';
 import 'settings_copy.dart';
 
-final apiProfileStoreProvider = Provider((ref) => ApiProfileStore());
+export '../../application/api_profile_service.dart'
+    show apiProfileStoreProvider;
 
 class ApiProfilesDialog extends ConsumerStatefulWidget {
   const ApiProfilesDialog({super.key});

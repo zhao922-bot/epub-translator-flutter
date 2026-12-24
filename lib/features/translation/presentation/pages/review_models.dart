@@ -1,7 +1,6 @@
 import 'package:html/parser.dart' as html;
 
-import '../../infrastructure/epub/translation_consistency_checker.dart';
-import '../../infrastructure/translation_review_store.dart';
+import '../../application/review_service.dart';
 
 String _plainText(String markup) => html.parseFragment(markup).text ?? '';
 
@@ -16,7 +15,7 @@ class _ReviewText {
 
   factory _ReviewText.paragraph(String markup) => _ReviewText(
     markup,
-    TranslationConsistencyChecker.text(markup),
+    extractReviewParagraphText(markup),
     TranslationReviewStore.editableText(markup),
   );
 
@@ -76,7 +75,7 @@ class ManualReviewBlock {
     : key = block['key']!,
       id = block['id']!,
       chapter = block['chapter'] ?? '',
-      source = TranslationConsistencyChecker.text(block['sourceHtml']!),
+      source = extractReviewParagraphText(block['sourceHtml']!),
       _baselineMarkup = block['proposedHtml'] ?? block['beforeHtml']! {
     updateEdit(edit);
   }

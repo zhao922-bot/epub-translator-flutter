@@ -1,7 +1,6 @@
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart';
 
 import 'chat_api_endpoint.dart';
 
@@ -78,7 +77,6 @@ enum CustomReasoningField {
 
 /// A user-declared parameter applies only to the endpoint/model they configured.
 /// The route digest avoids persisting a second copy of the base URL.
-@immutable
 class CustomReasoningParameters {
   const CustomReasoningParameters._(this._route, this.field, this.value);
 
@@ -144,7 +142,6 @@ typedef _NativeReasoning = ({
 });
 
 /// Resolved from the active Chat Completions endpoint and model identifier.
-@immutable
 class ModelCapabilityProfile {
   const ModelCapabilityProfile._({
     required this.normalizedHost,

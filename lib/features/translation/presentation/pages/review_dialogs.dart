@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../shared/localization/app_strings.dart';
 import '../../../../shared/localization/review_strings.dart';
-import '../../infrastructure/translation_review_store.dart';
+import '../../application/review_service.dart';
 
 class ReviewTextDialog extends StatefulWidget {
   const ReviewTextDialog({

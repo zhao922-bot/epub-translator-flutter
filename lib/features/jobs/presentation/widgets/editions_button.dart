@@ -5,9 +5,8 @@ import 'package:path/path.dart' as path;
 import '../../../../shared/localization/app_strings.dart';
 import '../../../../shared/localization/review_strings.dart';
 import '../../../../shared/platform/platform_utils.dart';
+import '../../../translation/application/edition_service.dart';
 import '../../../translation/application/translation_dashboard_controller.dart';
-import '../../../translation/infrastructure/edition_opener.dart';
-import '../../../translation/infrastructure/edition_store.dart';
 
 class EditionsButton extends ConsumerWidget {
   const EditionsButton({super.key});
