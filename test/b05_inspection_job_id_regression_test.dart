@@ -26,8 +26,7 @@ void main() {
       }
     });
 
-    test('two inspections in the same millisecond get different ids',
-        () async {
+    test('two inspections in the same millisecond get different ids', () async {
       final dir = await Directory.systemTemp.createTemp('b05_jobid_');
       addTearDown(() => dir.delete(recursive: true));
       final first = await EpubInspector().inspect(

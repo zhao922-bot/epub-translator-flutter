@@ -8,7 +8,6 @@ import 'package:html/parser.dart' as html;
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-
   // -------------------------------------------------------------------------
   // P2-#12: bilingual lang comparison is case-insensitive (BCP 47).
   // -------------------------------------------------------------------------

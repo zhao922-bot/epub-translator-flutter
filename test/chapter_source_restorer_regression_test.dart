@@ -83,10 +83,7 @@ void main() {
       // dashboard dropped its UI-side copies.
       final released = _releaseUiSources(chapter);
       expect(released.originalHtml, isEmpty);
-      expect(
-        released.blocks.every((b) => b.sourceHtml.isEmpty),
-        isTrue,
-      );
+      expect(released.blocks.every((b) => b.sourceHtml.isEmpty), isTrue);
 
       // Before the fix this threw FormatException('Source block order
       // changed'): utf8.encode('') yields zero blocks.
@@ -173,7 +170,10 @@ void main() {
         chapters: [released],
         isCancelled: () => false,
       );
-      expect(restored.single.blocks.every((b) => b.sourceHtml.isNotEmpty), isTrue);
+      expect(
+        restored.single.blocks.every((b) => b.sourceHtml.isNotEmpty),
+        isTrue,
+      );
     },
   );
 }

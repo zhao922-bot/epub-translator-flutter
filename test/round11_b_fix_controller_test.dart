@@ -18,76 +18,76 @@ void main() {
   // P2-#7 / P2-#8: frozen estimate behavior after sources are released.
   // -------------------------------------------------------------------------
   group('P2-#7/P2-#8 frozen estimate', () {
-    test('P2-#7 selection change after release keeps the frozen estimate',
-        () async {
-      final repository = _Round11Repository();
-      final controller = _round11Controller(repository);
-      await controller.startInspection();
-      final frozen = controller.debugStaticEstimateCache!;
-      expect(frozen.estimatedSourceChars, greaterThan(0));
+    test(
+      'P2-#7 selection change after release keeps the frozen estimate',
+      () async {
+        final repository = _Round11Repository();
+        final controller = _round11Controller(repository);
+        await controller.startInspection();
+        final frozen = controller.debugStaticEstimateCache!;
+        expect(frozen.estimatedSourceChars, greaterThan(0));
 
-      await controller.startTranslation();
-      final released = controller.state.inspectedChapters.single;
-      expect(
-        released.blocks.every((block) => block.sourceText.isEmpty),
-        isTrue,
-      );
-
-      controller.toggleChapterInclusion('chapter.xhtml', false);
-      final estimate = controller.state.runEstimate!;
-      expect(estimate.estimatedSourceChars, frozen.estimatedSourceChars);
-      expect(estimate.estimatedInputTokens, frozen.estimatedInputTokens);
-      expect(estimate.estimatedApiBatches, frozen.estimatedApiBatches);
-      expect(estimate.totalBlocks, frozen.totalBlocks);
-      expect(
-        identical(controller.debugStaticEstimateCache, frozen),
-        isTrue,
-      );
-    });
-
-    test('P2-#8 chunkSize restored to the anchor recovers batch count',
-        () async {
-      final repository = _Round11Repository();
-      final controller = _round11Controller(repository);
-      controller.syncSettings(
-        controller.state.config.copyWith(chunkSize: 100),
-      );
-      await controller.startInspection();
-      final frozen = controller.debugStaticEstimateCache!;
-      final originalBatches = frozen.estimatedApiBatches;
-      expect(originalBatches, greaterThan(0));
-
-      final entered = Completer<void>();
-      final resume = Completer<void>();
-      repository.afterSourcesReleased = () async {
-        entered.complete();
-        await resume.future;
-      };
-      final translating = controller.startTranslation();
-      await entered.future;
-      try {
-        controller.syncSettings(
-          controller.state.config.copyWith(chunkSize: 60),
-        );
-        final scaled = controller.debugStaticEstimateCache!;
-        // Existing chained P2-#9 scaling is unchanged for other sizes.
+        await controller.startTranslation();
+        final released = controller.state.inspectedChapters.single;
         expect(
-          scaled.estimatedApiBatches,
-          max(1, (originalBatches * 100 / 60).ceil()),
+          released.blocks.every((block) => block.sourceText.isEmpty),
+          isTrue,
         );
+
+        controller.toggleChapterInclusion('chapter.xhtml', false);
+        final estimate = controller.state.runEstimate!;
+        expect(estimate.estimatedSourceChars, frozen.estimatedSourceChars);
+        expect(estimate.estimatedInputTokens, frozen.estimatedInputTokens);
+        expect(estimate.estimatedApiBatches, frozen.estimatedApiBatches);
+        expect(estimate.totalBlocks, frozen.totalBlocks);
+        expect(identical(controller.debugStaticEstimateCache, frozen), isTrue);
+      },
+    );
+
+    test(
+      'P2-#8 chunkSize restored to the anchor recovers batch count',
+      () async {
+        final repository = _Round11Repository();
+        final controller = _round11Controller(repository);
         controller.syncSettings(
           controller.state.config.copyWith(chunkSize: 100),
         );
-        final restored = controller.debugStaticEstimateCache!;
-        expect(restored.estimatedApiBatches, originalBatches);
-        expect(restored.estimatedSourceChars, frozen.estimatedSourceChars);
-      } finally {
-        resume.complete();
-        await translating;
-      }
-    });
-  });
+        await controller.startInspection();
+        final frozen = controller.debugStaticEstimateCache!;
+        final originalBatches = frozen.estimatedApiBatches;
+        expect(originalBatches, greaterThan(0));
 
+        final entered = Completer<void>();
+        final resume = Completer<void>();
+        repository.afterSourcesReleased = () async {
+          entered.complete();
+          await resume.future;
+        };
+        final translating = controller.startTranslation();
+        await entered.future;
+        try {
+          controller.syncSettings(
+            controller.state.config.copyWith(chunkSize: 60),
+          );
+          final scaled = controller.debugStaticEstimateCache!;
+          // Existing chained P2-#9 scaling is unchanged for other sizes.
+          expect(
+            scaled.estimatedApiBatches,
+            max(1, (originalBatches * 100 / 60).ceil()),
+          );
+          controller.syncSettings(
+            controller.state.config.copyWith(chunkSize: 100),
+          );
+          final restored = controller.debugStaticEstimateCache!;
+          expect(restored.estimatedApiBatches, originalBatches);
+          expect(restored.estimatedSourceChars, frozen.estimatedSourceChars);
+        } finally {
+          resume.complete();
+          await translating;
+        }
+      },
+    );
+  });
 }
 
 // ---------------------------------------------------------------------------

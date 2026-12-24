@@ -20,10 +20,12 @@ class _TextScanCountingExtractor extends EpubHtmlExtractor {
 void main() {
   const EpubHtmlExtractor extractor = EpubHtmlExtractor();
 
-  test('signature sibling scans are once per parent regardless of candidates', () {
-    // Keep the sibling count fixed while increasing eligible name rows.
-    for (final candidateCount in [1, 32, 128]) {
-      final document = html_parser.parse('''
+  test(
+    'signature sibling scans are once per parent regardless of candidates',
+    () {
+      // Keep the sibling count fixed while increasing eligible name rows.
+      for (final candidateCount in [1, 32, 128]) {
+        final document = html_parser.parse('''
 <html><body>
 ${List.generate(2, (parent) => '''
 <section role="doc-preface">
@@ -35,30 +37,33 @@ ${List.generate(128, (i) => i < candidateCount - 1 ? '<p class="sig">John Smith<
 <div></div>
 </section>''').join()}
 </body></html>''');
-      final counting = _TextScanCountingExtractor();
-      counting.extractBlocks(document, chapterPath: 'preface.xhtml');
-      final baseline = Map<dom.Element, int>.of(counting.scans);
-      counting.scans.clear();
-      final blocks = counting.extractBlocks(
-        document,
-        chapterPath: 'preface.xhtml',
-        detectAuthorSignatures: true,
-      );
-      expect(
-        blocks.where((block) => block.isAuthorSignature).map((b) => b.sourceText),
-        ['Peter Thiel', 'Peter Thiel'],
-      );
-      for (final parent in document.querySelectorAll('section')) {
-        for (final sibling in parent.children) {
-          expect(
-            (counting.scans[sibling] ?? 0) - (baseline[sibling] ?? 0),
-            1,
-            reason: '$candidateCount candidates: ${sibling.outerHtml}',
-          );
+        final counting = _TextScanCountingExtractor();
+        counting.extractBlocks(document, chapterPath: 'preface.xhtml');
+        final baseline = Map<dom.Element, int>.of(counting.scans);
+        counting.scans.clear();
+        final blocks = counting.extractBlocks(
+          document,
+          chapterPath: 'preface.xhtml',
+          detectAuthorSignatures: true,
+        );
+        expect(
+          blocks
+              .where((block) => block.isAuthorSignature)
+              .map((b) => b.sourceText),
+          ['Peter Thiel', 'Peter Thiel'],
+        );
+        for (final parent in document.querySelectorAll('section')) {
+          for (final sibling in parent.children) {
+            expect(
+              (counting.scans[sibling] ?? 0) - (baseline[sibling] ?? 0),
+              1,
+              reason: '$candidateCount candidates: ${sibling.outerHtml}',
+            );
+          }
         }
       }
-    }
-  });
+    },
+  );
 
   test('image-only cover is ancillary and not recommended', () {
     final InspectedChapter chapter = extractor.inspectChapterBytes(

@@ -214,8 +214,7 @@ class TranslationApiMetrics {
       return;
     }
     final chargedInput =
-        (!zeroPlaceholder ? input : null) ??
-        max(estimate.input, reportedInput);
+        (!zeroPlaceholder ? input : null) ?? max(estimate.input, reportedInput);
     final chargedOutput =
         (!zeroPlaceholder ? output : null) ??
         max(estimate.output, reportedOutput);

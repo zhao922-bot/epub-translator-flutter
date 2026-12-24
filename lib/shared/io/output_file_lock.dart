@@ -54,7 +54,7 @@ class OutputFileLock {
     try {
       if (previous != null) {
         var previousReleased = false;
-        previous.then((_) => previousReleased = true);
+        unawaited(previous.then((_) => previousReleased = true));
         while (!previousReleased) {
           checkWait();
           await pause();

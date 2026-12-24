@@ -703,7 +703,7 @@ class JobHistoryStore {
       return await body();
     } finally {
       if (identical(_inProcessLockChains[key], gate.future)) {
-        _inProcessLockChains.remove(key);
+        final Future<void>? _ = _inProcessLockChains.remove(key);
       }
       gate.complete();
     }

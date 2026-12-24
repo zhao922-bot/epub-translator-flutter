@@ -69,25 +69,31 @@ void main() {
       );
     });
 
-    test('rejects punctuation-only translation at the 200-character source boundary', () {
-      expect(
-        () => EpubChapterTranslator.lockHtmlStructureForTest(
-          sourceHtml: '<p>${'a' * 200}</p>',
-          translatedHtml: '<p>${'。' * 9}</p>',
-        ),
-        throwsA(isA<TranslationParseException>()),
-      );
-    });
+    test(
+      'rejects punctuation-only translation at the 200-character source boundary',
+      () {
+        expect(
+          () => EpubChapterTranslator.lockHtmlStructureForTest(
+            sourceHtml: '<p>${'a' * 200}</p>',
+            translatedHtml: '<p>${'。' * 9}</p>',
+          ),
+          throwsA(isA<TranslationParseException>()),
+        );
+      },
+    );
 
-    test('rejects an ASCII period as the whole translation of a long source', () {
-      expect(
-        () => EpubChapterTranslator.lockHtmlStructureForTest(
-          sourceHtml: '<p>$sourceText</p>',
-          translatedHtml: '<p>.</p>',
-        ),
-        throwsA(isA<TranslationParseException>()),
-      );
-    });
+    test(
+      'rejects an ASCII period as the whole translation of a long source',
+      () {
+        expect(
+          () => EpubChapterTranslator.lockHtmlStructureForTest(
+            sourceHtml: '<p>$sourceText</p>',
+            translatedHtml: '<p>.</p>',
+          ),
+          throwsA(isA<TranslationParseException>()),
+        );
+      },
+    );
 
     test('allows a tiny real translation of a long source', () {
       // Regression guard: existing tests (e.g. P2-#17) translate huge

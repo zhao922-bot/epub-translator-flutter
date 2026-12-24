@@ -25,7 +25,8 @@ void main() {
     're-export translated EPUB from cache',
     () async {
       final String apiKey = Platform.environment['LIVE_TRANSLATION_API_KEY']!;
-      final String epubPath = Platform.environment['LIVE_TRANSLATION_EPUB_PATH']!;
+      final String epubPath =
+          Platform.environment['LIVE_TRANSLATION_EPUB_PATH']!;
       final Directory outDir = Directory(
         '/home/hatch/workspace/book-test/live_run/output',
       );
@@ -68,11 +69,10 @@ void main() {
           .toList(growable: false);
       expect(selected, isNotEmpty);
 
-      final TranslationStyleProfile profile =
-          await repo.generateStyleProfile(
-            config: config,
-            chapters: inspection.chapters,
-          );
+      final TranslationStyleProfile profile = await repo.generateStyleProfile(
+        config: config,
+        chapters: inspection.chapters,
+      );
       expect(profile.isEmpty, isFalse);
 
       final TranslationRunResult result = await repo.translateChapters(
@@ -87,11 +87,15 @@ void main() {
 
       final File produced = File(result.job.outputPath);
       expect(produced.existsSync(), isTrue);
-      final File kept = File(p.join(outDir.path, 'yellow-wallpaper-live7step.epub'));
+      final File kept = File(
+        p.join(outDir.path, 'yellow-wallpaper-live7step.epub'),
+      );
       await produced.copy(kept.path);
       // ignore: avoid_print
-      print('KEPT_OUTPUT=${kept.path} bytes=${await kept.length()} '
-          'cached=${result.job.cachedBlocks}/${result.job.totalBlocks}');
+      print(
+        'KEPT_OUTPUT=${kept.path} bytes=${await kept.length()} '
+        'cached=${result.job.cachedBlocks}/${result.job.totalBlocks}',
+      );
     },
     timeout: const Timeout(Duration(minutes: 30)),
     skip: liveTestSkipReason(),

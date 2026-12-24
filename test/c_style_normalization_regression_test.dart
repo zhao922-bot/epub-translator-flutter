@@ -15,9 +15,7 @@ void main() {
       // profile part is empty; the fragment must equal gloss + second-person.
       final config = configFor('Chinese');
       final String fragment =
-          EpubChapterTranslator.styleInstructionFragmentForTest(
-            config: config,
-          );
+          EpubChapterTranslator.styleInstructionFragmentForTest(config: config);
       final String expected =
           EpubChapterTranslator.terminologyGlossInstructionForTest(
             config: config,
@@ -30,55 +28,54 @@ void main() {
     });
 
     test('gating preserved per language', () {
-      final String zh =
-          EpubChapterTranslator.styleInstructionFragmentForTest(
-            config: configFor('中文'),
-          );
+      final String zh = EpubChapterTranslator.styleInstructionFragmentForTest(
+        config: configFor('中文'),
+      );
       // Terminology gloss (CJK) and second-person (Chinese-only) both apply.
       expect(zh, contains('assarting'));
       expect(zh, contains('您'));
 
-      final String ja =
-          EpubChapterTranslator.styleInstructionFragmentForTest(
-            config: configFor('日本語'),
-          );
+      final String ja = EpubChapterTranslator.styleInstructionFragmentForTest(
+        config: configFor('日本語'),
+      );
       // Japanese is CJK: gloss applies, second-person does not.
       expect(ja, contains('assarting'));
       expect(ja, isNot(contains('您')));
 
-      final String en =
-          EpubChapterTranslator.styleInstructionFragmentForTest(
-            config: configFor('English'),
-          );
+      final String en = EpubChapterTranslator.styleInstructionFragmentForTest(
+        config: configFor('English'),
+      );
       expect(en, isEmpty);
     });
 
-    test('builders honor the pre-normalized value instead of re-normalizing',
-        () {
-      // If the builders ignored the passed value and re-normalized
-      // config.targetLanguage themselves, these would flip.
-      final String glossWithEnOverride =
-          EpubChapterTranslator.terminologyGlossInstructionForTest(
-            config: configFor('Chinese'),
-            normalizedTargetLanguage: 'en',
-          );
-      expect(
-        glossWithEnOverride,
-        isEmpty,
-        reason: 'pre-normalized "en" must win over the Chinese config',
-      );
+    test(
+      'builders honor the pre-normalized value instead of re-normalizing',
+      () {
+        // If the builders ignored the passed value and re-normalized
+        // config.targetLanguage themselves, these would flip.
+        final String glossWithEnOverride =
+            EpubChapterTranslator.terminologyGlossInstructionForTest(
+              config: configFor('Chinese'),
+              normalizedTargetLanguage: 'en',
+            );
+        expect(
+          glossWithEnOverride,
+          isEmpty,
+          reason: 'pre-normalized "en" must win over the Chinese config',
+        );
 
-      final String secondPersonWithZhOverride =
-          EpubChapterTranslator.chineseSecondPersonInstructionForTest(
-            config: configFor('English'),
-            normalizedTargetLanguage: 'zh',
-          );
-      expect(
-        secondPersonWithZhOverride,
-        contains('您'),
-        reason: 'pre-normalized "zh" must win over the English config',
-      );
-    });
+        final String secondPersonWithZhOverride =
+            EpubChapterTranslator.chineseSecondPersonInstructionForTest(
+              config: configFor('English'),
+              normalizedTargetLanguage: 'zh',
+            );
+        expect(
+          secondPersonWithZhOverride,
+          contains('您'),
+          reason: 'pre-normalized "zh" must win over the English config',
+        );
+      },
+    );
 
     test('standalone builders still normalize when no override is given', () {
       // Backward compatibility for the existing test hook call shape.

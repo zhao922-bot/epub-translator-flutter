@@ -185,7 +185,8 @@ abstract final class EpubOutputRecovery {
       return false;
     } catch (error) {
       if (error is OutputFileRecoveryException) rethrow;
-      if (error is PathNotFoundException || !await File(tempFile.path).exists()) {
+      if (error is PathNotFoundException ||
+          !await File(tempFile.path).exists()) {
         rethrow;
       }
       final recovery = await preserveRecoveryTemp(tempFile, finalFile);
@@ -476,7 +477,8 @@ abstract final class EpubOutputRecovery {
       await enforceRecoveryBudget(finalFile, exemptFile: recoveryFile);
       return recoveryFile;
     } on FileSystemException catch (error) {
-      if (error is PathNotFoundException || !await File(tempFile.path).exists()) {
+      if (error is PathNotFoundException ||
+          !await File(tempFile.path).exists()) {
         rethrow;
       }
       // Even recovery naming can fail (component length, permissions, locks).
@@ -533,12 +535,14 @@ abstract final class EpubOutputRecovery {
     File? exemptFile,
   }) async {
     try {
-      final String prefix =
-          _matchName('${path.basename(finalFile.path)}.recovery.');
+      final String prefix = _matchName(
+        '${path.basename(finalFile.path)}.recovery.',
+      );
       // `<basename>.recovery-index` does not start with
       // `<basename>.recovery.` — match it explicitly.
-      final String indexName =
-          _matchName('${path.basename(finalFile.path)}.recovery-index');
+      final String indexName = _matchName(
+        '${path.basename(finalFile.path)}.recovery-index',
+      );
       final Future<void> Function(File file) deleteFile =
           deleteForTest ?? deleteBestEffort;
       final indexedTemps = await _indexedRecoveryTemps(finalFile);
@@ -643,13 +647,15 @@ abstract final class EpubOutputRecovery {
     File? committedTempFile,
   }) async {
     try {
-      final String prefix =
-          _matchName('${path.basename(finalFile.path)}.recovery.');
+      final String prefix = _matchName(
+        '${path.basename(finalFile.path)}.recovery.',
+      );
       // `<basename>.recovery-index` does not start with
       // `<basename>.recovery.` — match it explicitly so the ledger is
       // reclaimed together with the spares it describes.
-      final String indexName =
-          _matchName('${path.basename(finalFile.path)}.recovery-index');
+      final String indexName = _matchName(
+        '${path.basename(finalFile.path)}.recovery-index',
+      );
       final Future<void> Function(File file) deleteFile =
           deleteForTest ?? deleteBestEffort;
       final indexedTemps = await _indexedRecoveryTemps(finalFile);

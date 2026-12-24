@@ -52,8 +52,7 @@ class _FakeSecrets implements SettingsSecretStore {
   @override
   Future<String?> readCustomApiKey() => _read(SettingsSecretSlot.custom);
   @override
-  Future<String?> readProxyAuthentication() =>
-      _read(SettingsSecretSlot.proxy);
+  Future<String?> readProxyAuthentication() => _read(SettingsSecretSlot.proxy);
   @override
   Future<void> writeApiKey(String value) =>
       _write(SettingsSecretSlot.legacy, value);
@@ -73,48 +72,44 @@ class _FakeSecrets implements SettingsSecretStore {
   @override
   Future<void> deleteCustomApiKey() => _delete(SettingsSecretSlot.custom);
   @override
-  Future<void> deleteProxyAuthentication() =>
-      _delete(SettingsSecretSlot.proxy);
+  Future<void> deleteProxyAuthentication() => _delete(SettingsSecretSlot.proxy);
 }
 
 void main() {
   group('#5 legacy migration', () {
-    test(
-      'failed migration does not stamp schema 2 on plain saves; '
-      'legacy key survives restart',
-      () async {
-        final dir = await Directory.systemTemp.createTemp('c7_migration_');
-        addTearDown(() => dir.delete(recursive: true));
-        final file = File(p.join(dir.path, 'settings.json'));
-        await file.writeAsString(
-          jsonEncode(<String, dynamic>{
-            ...TranslationConfig.defaults()
-                .copyWith(apiKey: 'sk-legacy')
-                .toJson(),
-            'apiKey': 'sk-legacy',
-          }),
-        );
-        final secrets = _FakeSecrets()..failWrites = true;
-        final store = SettingsStore(
-          settingsFileProvider: () async => file,
-          secretStore: secrets,
-        );
+    test('failed migration does not stamp schema 2 on plain saves; '
+        'legacy key survives restart', () async {
+      final dir = await Directory.systemTemp.createTemp('c7_migration_');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File(p.join(dir.path, 'settings.json'));
+      await file.writeAsString(
+        jsonEncode(<String, dynamic>{
+          ...TranslationConfig.defaults()
+              .copyWith(apiKey: 'sk-legacy')
+              .toJson(),
+          'apiKey': 'sk-legacy',
+        }),
+      );
+      final secrets = _FakeSecrets()..failWrites = true;
+      final store = SettingsStore(
+        settingsFileProvider: () async => file,
+        secretStore: secrets,
+      );
 
-        final loaded = await store.load();
-        expect(loaded.apiKey, 'sk-legacy');
-        // A plain non-credential save while the migration is still pending.
-        await store.save(loaded.copyWith(themeMode: AppThemeMode.light));
+      final loaded = await store.load();
+      expect(loaded.apiKey, 'sk-legacy');
+      // A plain non-credential save while the migration is still pending.
+      await store.save(loaded.copyWith(themeMode: AppThemeMode.light));
 
-        final raw = jsonDecode(await file.readAsString());
-        expect(raw['credentialSchemaVersion'], isNull);
-        // Restart: the legacy fallback is still alive, the key is usable.
-        final restarted = SettingsStore(
-          settingsFileProvider: () async => file,
-          secretStore: secrets,
-        );
-        expect((await restarted.load()).apiKey, 'sk-legacy');
-      },
-    );
+      final raw = jsonDecode(await file.readAsString());
+      expect(raw['credentialSchemaVersion'], isNull);
+      // Restart: the legacy fallback is still alive, the key is usable.
+      final restarted = SettingsStore(
+        settingsFileProvider: () async => file,
+        secretStore: secrets,
+      );
+      expect((await restarted.load()).apiKey, 'sk-legacy');
+    });
 
     test('successful migration still stamps schema 2', () async {
       final dir = await Directory.systemTemp.createTemp('c7_migration_ok_');
@@ -207,53 +202,55 @@ void main() {
   });
 
   group('#7 endpoint/model rollback', () {
-    test('model rolls back together with the endpoint on secret failure',
-        () async {
-      final dir = await Directory.systemTemp.createTemp('c7_rollback_');
-      addTearDown(() => dir.delete(recursive: true));
-      final file = File(p.join(dir.path, 'settings.json'));
-      final secrets = _FakeSecrets()
-        ..values[SettingsSecretSlot.custom] = 'old-key';
-      await file.writeAsString(
-        jsonEncode(<String, dynamic>{
-          ...TranslationConfig.defaults()
-              .copyWith(
-                apiProviderSelection: ApiProviderSelection.custom,
-                apiBaseUrl: 'https://old.example',
-                customApiBaseUrl: 'https://old.example',
-                model: 'old-model',
-                customModel: 'old-model',
-              )
-              .toJson(),
-          'credentialSchemaVersion': 2,
-        }),
-      );
-      final store = SettingsStore(
-        settingsFileProvider: () async => file,
-        secretStore: secrets,
-      );
-      final loaded = await store.load();
-      secrets.failCustomWrite = true;
+    test(
+      'model rolls back together with the endpoint on secret failure',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('c7_rollback_');
+        addTearDown(() => dir.delete(recursive: true));
+        final file = File(p.join(dir.path, 'settings.json'));
+        final secrets = _FakeSecrets()
+          ..values[SettingsSecretSlot.custom] = 'old-key';
+        await file.writeAsString(
+          jsonEncode(<String, dynamic>{
+            ...TranslationConfig.defaults()
+                .copyWith(
+                  apiProviderSelection: ApiProviderSelection.custom,
+                  apiBaseUrl: 'https://old.example',
+                  customApiBaseUrl: 'https://old.example',
+                  model: 'old-model',
+                  customModel: 'old-model',
+                )
+                .toJson(),
+            'credentialSchemaVersion': 2,
+          }),
+        );
+        final store = SettingsStore(
+          settingsFileProvider: () async => file,
+          secretStore: secrets,
+        );
+        final loaded = await store.load();
+        secrets.failCustomWrite = true;
 
-      await expectLater(
-        store.save(
-          loaded.copyWith(
-            apiBaseUrl: 'https://new.example',
-            customApiBaseUrl: 'https://new.example',
-            model: 'new-model',
-            customModel: 'new-model',
-            customApiKey: 'new-key',
+        await expectLater(
+          store.save(
+            loaded.copyWith(
+              apiBaseUrl: 'https://new.example',
+              customApiBaseUrl: 'https://new.example',
+              model: 'new-model',
+              customModel: 'new-model',
+              customApiKey: 'new-key',
+            ),
           ),
-        ),
-        throwsA(isA<SettingsSecretSaveException>()),
-      );
-      final raw =
-          jsonDecode(await file.readAsString()) as Map<String, dynamic>;
-      expect(raw['apiBaseUrl'], 'https://old.example');
-      expect(raw['customApiBaseUrl'], 'https://old.example');
-      expect(raw['model'], 'old-model');
-      expect(raw['customModel'], 'old-model');
-    });
+          throwsA(isA<SettingsSecretSaveException>()),
+        );
+        final raw =
+            jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+        expect(raw['apiBaseUrl'], 'https://old.example');
+        expect(raw['customApiBaseUrl'], 'https://old.example');
+        expect(raw['model'], 'old-model');
+        expect(raw['customModel'], 'old-model');
+      },
+    );
   });
 
   group('#8 secret read failure status', () {
@@ -281,9 +278,8 @@ void main() {
     });
     tearDown(() => root.delete(recursive: true));
 
-    File blockFile(String key) => File(
-      p.join(root.path, 'blocks', key.substring(0, 2), '$key.html'),
-    );
+    File blockFile(String key) =>
+        File(p.join(root.path, 'blocks', key.substring(0, 2), '$key.html'));
 
     test('corrupted prefix region is a miss, not trusted legacy', () async {
       final store = TranslationCacheStore(cacheRoot: root);
@@ -373,10 +369,7 @@ void main() {
         scanned: 100,
         scanTotal: 100,
       );
-      expect(
-        TranslationRunEstimate.apiTranslatedBlocksForThroughput(done),
-        0,
-      );
+      expect(TranslationRunEstimate.apiTranslatedBlocksForThroughput(done), 0);
       final partial = job(
         phase: TranslationJobPhase.translation,
         completed: 80,
@@ -410,10 +403,7 @@ void main() {
       expect(original.copyWith(apiDegradedBlocks: 5).apiDegradedBlocks, 5);
       // Legacy payloads without the key default to zero.
       final legacyJson = original.toJson()..remove('apiDegradedBlocks');
-      expect(
-        TranslationJob.fromJson(legacyJson).apiDegradedBlocks,
-        0,
-      );
+      expect(TranslationJob.fromJson(legacyJson).apiDegradedBlocks, 0);
     });
   });
 
@@ -458,10 +448,7 @@ void main() {
 
     test('mixed book sums normal and footnote planning', () {
       final normal = chapter('OEBPS/ch1.xhtml', 20);
-      expect(
-        FootnoteBatchPlanner.isStandaloneFootnoteChapter(normal),
-        isFalse,
-      );
+      expect(FootnoteBatchPlanner.isStandaloneFootnoteChapter(normal), isFalse);
       final chapters = <InspectedChapter>[
         normal,
         chapter('OEBPS/notes-fn.xhtml', 24),
@@ -662,7 +649,9 @@ void main() {
       );
       // Without an explicit edit there is no blind write: the save goes
       // through and the unreadable slot is left untouched.
-      await store.save((await store.load()).copyWith(themeMode: AppThemeMode.light));
+      await store.save(
+        (await store.load()).copyWith(themeMode: AppThemeMode.light),
+      );
       expect(secrets.values, isNot(contains(SettingsSecretSlot.custom)));
     });
   });

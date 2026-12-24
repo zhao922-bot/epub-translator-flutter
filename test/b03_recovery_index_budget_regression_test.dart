@@ -18,8 +18,9 @@ void main() {
       final dir = await Directory.systemTemp.createTemp('b03_reclaim_');
       addTearDown(() => dir.delete(recursive: true));
       final finalFile = File(path.join(dir.path, 'book.epub'))..createSync();
-      final spare = File(path.join(dir.path, 'book.epub.recovery.1000000000000001'))
-        ..createSync();
+      final spare = File(
+        path.join(dir.path, 'book.epub.recovery.1000000000000001'),
+      )..createSync();
       final index = File(path.join(dir.path, 'book.epub.recovery-index'))
         ..writeAsStringSync('book.epub.tmp.42\n');
 
@@ -31,30 +32,32 @@ void main() {
       expect(await finalFile.exists(), isTrue);
     });
 
-    test('budget counts the index: 5 spares + index evicts the oldest spare',
-        () async {
-      final dir = await Directory.systemTemp.createTemp('b03_budget_');
-      addTearDown(() => dir.delete(recursive: true));
-      final finalFile = File(path.join(dir.path, 'book.epub'))..createSync();
-      // _kMaxRecoveryFiles is 5: 5 spares alone would pass the budget, but
-      // the index counts as a 6th entry, so the oldest spare must go.
-      final spares = <File>[
-        for (int i = 0; i < 5; i++)
-          File(path.join(dir.path, 'book.epub.recovery.100000000000000$i'))
-            ..createSync(),
-      ];
-      final index = File(path.join(dir.path, 'book.epub.recovery-index'))
-        ..writeAsStringSync('book.epub.tmp.42\n');
+    test(
+      'budget counts the index: 5 spares + index evicts the oldest spare',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('b03_budget_');
+        addTearDown(() => dir.delete(recursive: true));
+        final finalFile = File(path.join(dir.path, 'book.epub'))..createSync();
+        // _kMaxRecoveryFiles is 5: 5 spares alone would pass the budget, but
+        // the index counts as a 6th entry, so the oldest spare must go.
+        final spares = <File>[
+          for (int i = 0; i < 5; i++)
+            File(path.join(dir.path, 'book.epub.recovery.100000000000000$i'))
+              ..createSync(),
+        ];
+        final index = File(path.join(dir.path, 'book.epub.recovery-index'))
+          ..writeAsStringSync('book.epub.tmp.42\n');
 
-      await EpubIsolateWorker.enforceRecoveryBudgetForTest(finalFile);
+        await EpubIsolateWorker.enforceRecoveryBudgetForTest(finalFile);
 
-      // Oldest spare evicted; the index (sorting last) survives.
-      expect(await spares.first.exists(), isFalse);
-      for (final spare in spares.skip(1)) {
-        expect(await spare.exists(), isTrue);
-      }
-      expect(await index.exists(), isTrue);
-    });
+        // Oldest spare evicted; the index (sorting last) survives.
+        expect(await spares.first.exists(), isFalse);
+        for (final spare in spares.skip(1)) {
+          expect(await spare.exists(), isTrue);
+        }
+        expect(await index.exists(), isTrue);
+      },
+    );
 
     test('unrelated files are never swept as recovery files', () async {
       final dir = await Directory.systemTemp.createTemp('b03_unrelated_');

@@ -208,7 +208,7 @@ class TranslationCacheStore {
       } finally {
         gate.complete();
         if (identical(_fileGates[key], gate.future)) {
-          _fileGates.remove(key);
+          final Future<void>? _ = _fileGates.remove(key);
         }
       }
     });

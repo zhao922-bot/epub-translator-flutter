@@ -949,7 +949,7 @@ void _controllerTests() {
       store.failSaves = 1;
       store.failError = SettingsWriteConflict();
       final reload = controller.reloadSettings();
-      controller.setChunkSize(50);
+      unawaited(controller.setChunkSize(50));
       store.loadGate!.complete();
       await reload;
 

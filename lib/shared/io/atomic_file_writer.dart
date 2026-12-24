@@ -61,7 +61,7 @@ Future<void> writeFileAtomically(File file, String contents) {
       // Only remove our own gate: a newer write may have chained behind us
       // already, and its gate must stay registered.
       if (identical(_atomicWriteGates[key], gate.future)) {
-        _atomicWriteGates.remove(key);
+        final Future<void>? _ = _atomicWriteGates.remove(key);
       }
     }
   });

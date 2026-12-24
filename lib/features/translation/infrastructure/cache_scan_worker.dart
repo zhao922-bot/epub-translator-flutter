@@ -382,18 +382,34 @@ _loadCacheIndexOnWorker(String rootPath) async {
   final File file = File(path.join(rootPath, cacheIndexFileName));
   try {
     if (!await file.exists()) {
-      return (entries: <String, CacheIndexEntry>{}, hadFile: false, corrupt: false);
+      return (
+        entries: <String, CacheIndexEntry>{},
+        hadFile: false,
+        corrupt: false,
+      );
     }
     final Object? decoded = jsonDecode(await file.readAsString());
     if (decoded is! Map<Object?, Object?>) {
-      return (entries: <String, CacheIndexEntry>{}, hadFile: true, corrupt: true);
+      return (
+        entries: <String, CacheIndexEntry>{},
+        hadFile: true,
+        corrupt: true,
+      );
     }
     if (decoded['v'] != _cacheIndexVersion) {
-      return (entries: <String, CacheIndexEntry>{}, hadFile: true, corrupt: true);
+      return (
+        entries: <String, CacheIndexEntry>{},
+        hadFile: true,
+        corrupt: true,
+      );
     }
     final Object? rawEntries = decoded['entries'];
     if (rawEntries is! Map<Object?, Object?>) {
-      return (entries: <String, CacheIndexEntry>{}, hadFile: true, corrupt: true);
+      return (
+        entries: <String, CacheIndexEntry>{},
+        hadFile: true,
+        corrupt: true,
+      );
     }
     final Map<String, CacheIndexEntry> parsed = <String, CacheIndexEntry>{};
     for (final MapEntry<Object?, Object?> entry in rawEntries.entries) {
@@ -409,7 +425,11 @@ _loadCacheIndexOnWorker(String rootPath) async {
     try {
       exists = await file.exists();
     } catch (_) {}
-    return (entries: <String, CacheIndexEntry>{}, hadFile: exists, corrupt: exists);
+    return (
+      entries: <String, CacheIndexEntry>{},
+      hadFile: exists,
+      corrupt: exists,
+    );
   }
 }
 

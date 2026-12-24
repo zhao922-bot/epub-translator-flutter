@@ -30,7 +30,10 @@ mixin MemoryHistoryCache on TranslationCacheStore {
     }
     return {
         ...state,
-      'schema': (state['schema'] as String).replaceFirst(':memory-history-v1', ''),
+        'schema': (state['schema'] as String).replaceFirst(
+          ':memory-history-v1',
+          '',
+        ),
         'completedChapterPaths': [
           for (final chunk in chunks.reversed) ...chunk['paths'] as List,
         ],

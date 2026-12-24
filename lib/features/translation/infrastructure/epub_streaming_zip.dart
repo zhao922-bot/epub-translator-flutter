@@ -284,7 +284,7 @@ _resolveCentralDirectoryRange(RandomAccessBytesReader reader, int end) {
 
   final bool validEocdDisk = hasZip64
       ? (eocdDisk == 0 || eocdDisk == 0xFFFF) &&
-          (eocdCentralDisk == 0 || eocdCentralDisk == 0xFFFF)
+            (eocdCentralDisk == 0 || eocdCentralDisk == 0xFFFF)
       : eocdDisk == 0 && eocdCentralDisk == 0;
   if (!validEocdDisk) {
     _invalidZipDirectory();

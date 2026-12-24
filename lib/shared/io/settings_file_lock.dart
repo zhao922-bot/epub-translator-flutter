@@ -75,7 +75,7 @@ Future<T> withSettingsFileLock<T>(
       // hangs forever on `await previous`.
       done.complete();
       if (identical(_settingsWriters[key], done.future)) {
-        _settingsWriters.remove(key);
+        final Future<void>? _ = _settingsWriters.remove(key);
       }
     }
   }

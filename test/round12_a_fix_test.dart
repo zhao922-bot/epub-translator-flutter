@@ -120,13 +120,13 @@ void main() {
 
   group('P2-#9 first-chapter isolation keeps confirmed style profile', () {
     Map<String, Object?> liveMemory() => {
-          'styleProfile': {'tone': 'formal'},
-          'styleProfileConfirmed': true,
-          'glossary': [
-            {'source': 'x', 'target': 'y'},
-          ],
-          'bookSummary': 'later chapter content',
-        };
+      'styleProfile': {'tone': 'formal'},
+      'styleProfileConfirmed': true,
+      'glossary': [
+        {'source': 'x', 'target': 'y'},
+      ],
+      'bookSummary': 'later chapter content',
+    };
 
     test('restored run keeps only the style slice', () {
       final result = EpubChapterTranslator.memorySnapshotFallbackForTest(
@@ -167,38 +167,41 @@ void main() {
 
   group('P2-#10 only a trailing [RETRY] marker is truncated', () {
     Map<String, dynamic> payload(String userContent) => {
-          'messages': <Map<String, String>>[
-            {
-              'role': 'system',
-              'content': 'You translate EPUB HTML fragments into Chinese.',
-            },
-            {'role': 'user', 'content': userContent},
-          ],
-        };
+      'messages': <Map<String, String>>[
+        {
+          'role': 'system',
+          'content': 'You translate EPUB HTML fragments into Chinese.',
+        },
+        {'role': 'user', 'content': userContent},
+      ],
+    };
 
     test('trailing marker with retry instruction is removed', () {
-      final text = EpubChapterTranslator.singleBlockTextForTest(payload(
-        'BLOCK TEXT\n\n[RETRY] The previous translation was rejected for this reason: bad',
-      ));
+      final text = EpubChapterTranslator.singleBlockTextForTest(
+        payload(
+          'BLOCK TEXT\n\n[RETRY] The previous translation was rejected for this reason: bad',
+        ),
+      );
       expect(text, 'BLOCK TEXT');
     });
 
     test('bare trailing marker is removed', () {
       final text = EpubChapterTranslator.singleBlockTextForTest(
-          payload('BLOCK TEXT\n\n[RETRY]'));
+        payload('BLOCK TEXT\n\n[RETRY]'),
+      );
       expect(text, 'BLOCK TEXT');
     });
 
     test('literal marker mid-text is kept', () {
       const body = 'log line\n\n[RETRY] some pasted log\nmore text';
-      final text =
-          EpubChapterTranslator.singleBlockTextForTest(payload(body));
+      final text = EpubChapterTranslator.singleBlockTextForTest(payload(body));
       expect(text, body);
     });
 
     test('no marker passes through', () {
       final text = EpubChapterTranslator.singleBlockTextForTest(
-          payload('PLAIN BLOCK'));
+        payload('PLAIN BLOCK'),
+      );
       expect(text, 'PLAIN BLOCK');
     });
   });
@@ -212,17 +215,11 @@ void main() {
     });
 
     test('lone all-caps surname stays allowed', () {
-      expect(
-        TranslationQuality.isPureCitationMetadata('YARDENI'),
-        isTrue,
-      );
+      expect(TranslationQuality.isPureCitationMetadata('YARDENI'), isTrue);
     });
 
     test('ibid stays allowed', () {
-      expect(
-        TranslationQuality.isPureCitationMetadata('Ibid.'),
-        isTrue,
-      );
+      expect(TranslationQuality.isPureCitationMetadata('Ibid.'), isTrue);
     });
   });
 
@@ -251,7 +248,8 @@ void main() {
     test('non-phrase is not recognized', () {
       expect(
         TranslationQuality.isCommonInstructionPhraseForTest(
-            'the quick brown fox'),
+          'the quick brown fox',
+        ),
         isFalse,
       );
     });
@@ -309,10 +307,7 @@ void main() {
         slotText: 'Alpha beta gamma.',
         slotIndex: 1,
         slotTexts: const ['Alpha beta gamma.', 'Alpha beta gamma.'],
-        normalizedSlotTexts: const [
-          'Alpha beta gamma.',
-          'Alpha beta gamma.',
-        ],
+        normalizedSlotTexts: const ['Alpha beta gamma.', 'Alpha beta gamma.'],
       );
       final recomputed = EpubChapterTranslator.blockContextSummaryForTest(
         block,
@@ -326,36 +321,46 @@ void main() {
   });
 
   group('性能-#51 gloss regexes are linear scans', () {
-    test('glossed token starts: adversarial paren run finishes fast',
-        timeout: const Timeout(Duration(seconds: 30)), () {
-      final text = '中（${'-' * 2000}';
-      final starts =
-          TranslationQuality.glossedTermTokenStartsForTest(text);
-      expect(starts, isEmpty);
-    });
+    test(
+      'glossed token starts: adversarial paren run finishes fast',
+      timeout: const Timeout(Duration(seconds: 30)),
+      () {
+        final text = '中（${'-' * 2000}';
+        final starts = TranslationQuality.glossedTermTokenStartsForTest(text);
+        expect(starts, isEmpty);
+      },
+    );
 
-    test('parenthesized gloss check: adversarial run finishes fast',
-        timeout: const Timeout(Duration(seconds: 30)), () {
-      final text = 'mafia（${'中' * 2000}';
-      final result =
-          TranslationQuality.isParenthesizedTermGlossForTest(text, 'mafia');
-      expect(result, isFalse);
-    });
+    test(
+      'parenthesized gloss check: adversarial run finishes fast',
+      timeout: const Timeout(Duration(seconds: 30)),
+      () {
+        final text = 'mafia（${'中' * 2000}';
+        final result = TranslationQuality.isParenthesizedTermGlossForTest(
+          text,
+          'mafia',
+        );
+        expect(result, isFalse);
+      },
+    );
 
     test('clean glosses are still detected', () {
       expect(
-        TranslationQuality.glossedTermTokenStartsForTest(
-            '伐林开垦（assarting）是术语'),
+        TranslationQuality.glossedTermTokenStartsForTest('伐林开垦（assarting）是术语'),
         isNotEmpty,
       );
       expect(
         TranslationQuality.isParenthesizedTermGlossForTest(
-            'job-coachman（临时马车夫）出现', 'job-coachman'),
+          'job-coachman（临时马车夫）出现',
+          'job-coachman',
+        ),
         isTrue,
       );
       expect(
         TranslationQuality.isParenthesizedTermGlossForTest(
-            '伐林开垦（assarting）是术语', 'assarting'),
+          '伐林开垦（assarting）是术语',
+          'assarting',
+        ),
         isTrue,
       );
     });
@@ -382,9 +387,9 @@ void main() {
     test('instruction chooses by speaker/addressee relationship', () {
       final instruction =
           EpubChapterTranslator.chineseSecondPersonInstructionForTest(
-        config: TranslationConfig.defaults(),
-        normalizedTargetLanguage: 'zh',
-      );
+            config: TranslationConfig.defaults(),
+            normalizedTargetLanguage: 'zh',
+          );
       expect(instruction, contains('relationship'));
       expect(instruction, contains('您'));
       expect(instruction, contains('你'));
@@ -394,9 +399,9 @@ void main() {
     test('non-Chinese targets get no instruction', () {
       final instruction =
           EpubChapterTranslator.chineseSecondPersonInstructionForTest(
-        config: TranslationConfig.defaults(),
-        normalizedTargetLanguage: 'en',
-      );
+            config: TranslationConfig.defaults(),
+            normalizedTargetLanguage: 'en',
+          );
       expect(instruction, isEmpty);
     });
   });

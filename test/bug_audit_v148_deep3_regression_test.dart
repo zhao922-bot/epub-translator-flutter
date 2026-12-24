@@ -260,7 +260,7 @@ void main() {
   test('D2 interrupted history load is safe after disposal', () async {
     final errors = <Object>[];
     final done = Completer<void>();
-    runZonedGuarded(() async {
+    final Future<void>? _ = runZonedGuarded(() async {
       final history = History();
       final controller = TranslationDashboardController(
         repository: PendingRepository(),

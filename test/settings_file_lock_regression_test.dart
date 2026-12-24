@@ -33,21 +33,18 @@ void main() {
     },
   );
 
-  test(
-    'P1-#2: lock serializes concurrent writers in this isolate',
-    () async {
-      final file = File('${dir.path}/settings.json');
-      final order = <int>[];
-      await Future.wait([
-        withSettingsFileLock(file, () async {
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-          order.add(1);
-        }),
-        withSettingsFileLock(file, () async {
-          order.add(2);
-        }),
-      ]);
-      expect(order, orderedEquals([1, 2]));
-    },
-  );
+  test('P1-#2: lock serializes concurrent writers in this isolate', () async {
+    final file = File('${dir.path}/settings.json');
+    final order = <int>[];
+    await Future.wait([
+      withSettingsFileLock(file, () async {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        order.add(1);
+      }),
+      withSettingsFileLock(file, () async {
+        order.add(2);
+      }),
+    ]);
+    expect(order, orderedEquals([1, 2]));
+  });
 }

@@ -79,10 +79,7 @@ void main() {
         () {
           final merged = EpubChapterTranslator.mergeBookMemoryForTest(
             {
-              'styleProfile': {
-                'tone': 'formal',
-                'confidence': ?confidence,
-              },
+              'styleProfile': {'tone': 'formal', 'confidence': ?confidence},
               'styleProfileConfirmed': true,
             },
             {'summary': 'New summary'},
@@ -168,8 +165,14 @@ void main() {
         {'glossary': glossary},
       );
       expect(merged['glossary'], hasLength(1));
-      expect((merged['glossary'] as List).single, containsPair('source', 'Alice'));
-      expect((merged['glossary'] as List).single, containsPair('target', '艾丽丝'));
+      expect(
+        (merged['glossary'] as List).single,
+        containsPair('source', 'Alice'),
+      );
+      expect(
+        (merged['glossary'] as List).single,
+        containsPair('target', '艾丽丝'),
+      );
       final recent = merged['recentChapters'] as List;
       expect(recent, hasLength(2));
       expect(recent.first, containsPair('path', 'second.xhtml'));

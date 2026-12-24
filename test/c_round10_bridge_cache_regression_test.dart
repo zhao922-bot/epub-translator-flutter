@@ -8,51 +8,55 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
-  test('P1-#3: blocked stdin close times out and kills the helper', () async {
-    final root = await Directory.systemTemp.createTemp('round10_helper_');
-    addTearDown(() => root.delete(recursive: true));
-    final pidFile = File(p.join(root.path, 'pid'));
-    final script = File(p.join(root.path, 'helper'));
-    // exec keeps sleep in the helper's PID and leaves no shell child behind.
-    await script.writeAsString('''#!/bin/sh
+  test(
+    'P1-#3: blocked stdin close times out and kills the helper',
+    () async {
+      final root = await Directory.systemTemp.createTemp('round10_helper_');
+      addTearDown(() => root.delete(recursive: true));
+      final pidFile = File(p.join(root.path, 'pid'));
+      final script = File(p.join(root.path, 'helper'));
+      // exec keeps sleep in the helper's PID and leaves no shell child behind.
+      await script.writeAsString('''#!/bin/sh
 printf '%s' "\$\$" > "\$1"
 exec sleep 60
 ''');
-    expect((await Process.run('chmod', ['+x', script.path])).exitCode, 0);
-    final stopwatch = Stopwatch()..start();
-    final operation = NativePlatformBridge.runDesktopSecretHelperForTest(
-      script.path,
-      [script.path, pidFile.path],
-      stdinInput: 's' * (4 * 1024 * 1024),
-      timeout: const Duration(seconds: 1),
-    );
-    final assertion = expectLater(
-      operation.timeout(const Duration(seconds: 5)),
-      throwsA(
-        isA<StateError>().having(
-          (error) => error.message,
-          'message',
-          'Secret helper "${script.path}" timed out.',
+      expect((await Process.run('chmod', ['+x', script.path])).exitCode, 0);
+      final stopwatch = Stopwatch()..start();
+      final operation = NativePlatformBridge.runDesktopSecretHelperForTest(
+        script.path,
+        [script.path, pidFile.path],
+        stdinInput: 's' * (4 * 1024 * 1024),
+        timeout: const Duration(seconds: 1),
+      );
+      final assertion = expectLater(
+        operation.timeout(const Duration(seconds: 5)),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            'Secret helper "${script.path}" timed out.',
+          ),
         ),
-      ),
-    );
-    while (!await pidFile.exists()) {
-      if (stopwatch.elapsed > const Duration(seconds: 4)) {
-        fail('Helper did not start');
+      );
+      while (!await pidFile.exists()) {
+        if (stopwatch.elapsed > const Duration(seconds: 4)) {
+          fail('Helper did not start');
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 10));
       }
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
-    final pid = int.parse(await pidFile.readAsString());
-    addTearDown(() => Process.killPid(pid, ProcessSignal.sigkill));
-    await assertion;
-    expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
-    // Killing is asynchronous: wait briefly for the OS to reap the helper.
-    while (Process.killPid(pid, ProcessSignal.sigcont) &&
-        stopwatch.elapsed < const Duration(seconds: 5)) {
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
-    expect(Process.killPid(pid, ProcessSignal.sigcont), isFalse);
-  }, skip: Platform.isWindows ? 'Needs a POSIX shell.' : null);
+      final pid = int.parse(await pidFile.readAsString());
+      addTearDown(() => Process.killPid(pid, ProcessSignal.sigkill));
+      await assertion;
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
+      // Killing is asynchronous: wait briefly for the OS to reap the helper.
+      while (Process.killPid(pid, ProcessSignal.sigcont) &&
+          stopwatch.elapsed < const Duration(seconds: 5)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(Process.killPid(pid, ProcessSignal.sigcont), isFalse);
+    },
+    skip: Platform.isWindows ? 'Needs a POSIX shell.' : null,
+  );
 
   test(
     'P2-#8: full scan rebases a shared rollback, then light eviction works',

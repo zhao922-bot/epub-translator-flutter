@@ -155,10 +155,7 @@ void main() {
             'content':
                 'Read-only plain-text summary of the source block.\nTranslate.',
           },
-          {
-            'role': 'user',
-            'content': 'Some slot text.',
-          },
+          {'role': 'user', 'content': 'Some slot text.'},
         ],
       };
       expect(
@@ -305,7 +302,8 @@ void main() {
 
     test('cached normalized text matches recomputed', () {
       final block = blockWithRepeatedText();
-      const normalized = 'Alpha beta gamma. Alpha beta gamma. Alpha beta gamma.';
+      const normalized =
+          'Alpha beta gamma. Alpha beta gamma. Alpha beta gamma.';
       final cached = EpubChapterTranslator.blockContextSummaryForTest(
         block,
         slotText: 'Alpha beta gamma.',
@@ -332,10 +330,7 @@ void main() {
       final positionByPath = {'c1': 0, 'c2': 1, 'c3': 2};
       final mem1 = {'id': 'm1'};
       final mem2 = {'id': 'm2'};
-      final timeline = [
-        (path: 'c1', memory: mem1),
-        (path: 'c2', memory: mem2),
-      ];
+      final timeline = [(path: 'c1', memory: mem1), (path: 'c2', memory: mem2)];
 
       final s2 = EpubChapterTranslator.selectMemorySnapshotForTest(
         timeline: timeline,
@@ -403,10 +398,7 @@ void main() {
     test('plain text truncates to maxChars', () {
       final translator = EpubChapterTranslator();
       final longHtml = '<p>${'x' * 10000}</p>';
-      final text = translator.plainTextFromHtmlForTest(
-        longHtml,
-        maxChars: 100,
-      );
+      final text = translator.plainTextFromHtmlForTest(longHtml, maxChars: 100);
       expect(text, isNotNull);
       expect(text!.length, lessThanOrEqualTo(100));
     });
@@ -471,9 +463,7 @@ void main() {
       // With a large bookMemory, the shared overhead (title + serialized
       // memory) must come out of the same 500-char budget, forcing
       // strictly more batches than without the memory.
-      final bigMemory = {
-        'bookSummary': List<String>.filled(400, 'x').join(),
-      };
+      final bigMemory = {'bookSummary': List<String>.filled(400, 'x').join()};
       final withMemory = planner.plan(
         chapters: chapters,
         pendingBlocksByChapter: pending,

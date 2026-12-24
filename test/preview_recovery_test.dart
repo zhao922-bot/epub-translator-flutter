@@ -64,9 +64,7 @@ void main() {
     final chapter = legacy().copyWith(
       originalHtml: '',
       body: 'Retained source excerpt',
-      blocks: [
-        legacy().blocks.single.copyWith(sourceHtml: '', sourceText: ''),
-      ],
+      blocks: [legacy().blocks.single.copyWith(sourceHtml: '', sourceText: '')],
     );
 
     expect(needsPreviewRecovery(chapter), isTrue);
@@ -219,8 +217,7 @@ void main() {
                     block.id.isEmpty &&
                     block.tagName.isEmpty &&
                     block.sourceHtml.isEmpty &&
-                    (chapter.originalHtml.isEmpty ||
-                        block.sourceText.isEmpty),
+                    (chapter.originalHtml.isEmpty || block.sourceText.isEmpty),
               ),
               isTrue,
             );

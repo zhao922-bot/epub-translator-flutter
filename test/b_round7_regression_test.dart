@@ -591,48 +591,50 @@ void main() {
       includeInTranslation: true,
     );
 
-    test('failure surfaces through prepare and a later prepare retries',
-        () async {
-      int calls = 0;
-      final PreviewRecoveryCache cache = PreviewRecoveryCache(
-        runner: (List<InspectedChapter> chapters) async {
-          calls++;
-          if (calls == 1) {
-            throw StateError('isolate died');
-          }
-          return chapters
-              .map(
-                (c) => PreviewChapter(
-                  title: c.title,
-                  body: 'recovered',
-                  path: c.path,
-                  category: '',
-                  recommendedForTranslation: false,
-                  includeInTranslation: false,
-                  blockCount: 1,
-                  translatedBlockCount: 1,
-                ),
-              )
-              .toList();
-        },
-      );
-      final InspectedChapter chapter = chapterNeedingRecovery();
-      expect(needsPreviewRecovery(chapter), isTrue);
+    test(
+      'failure surfaces through prepare and a later prepare retries',
+      () async {
+        int calls = 0;
+        final PreviewRecoveryCache cache = PreviewRecoveryCache(
+          runner: (List<InspectedChapter> chapters) async {
+            calls++;
+            if (calls == 1) {
+              throw StateError('isolate died');
+            }
+            return chapters
+                .map(
+                  (c) => PreviewChapter(
+                    title: c.title,
+                    body: 'recovered',
+                    path: c.path,
+                    category: '',
+                    recommendedForTranslation: false,
+                    includeInTranslation: false,
+                    blockCount: 1,
+                    translatedBlockCount: 1,
+                  ),
+                )
+                .toList();
+          },
+        );
+        final InspectedChapter chapter = chapterNeedingRecovery();
+        expect(needsPreviewRecovery(chapter), isTrue);
 
-      await expectLater(
-        cache.prepare(<InspectedChapter>[chapter]),
-        throwsStateError,
-      );
-      // Failed entries are dropped, so the UI must not project stale data.
-      // (The failure itself surfaces through the provider's AsyncValue, not
-      // a cache field.)
-      expect(cache.lookup(chapter), isNull);
+        await expectLater(
+          cache.prepare(<InspectedChapter>[chapter]),
+          throwsStateError,
+        );
+        // Failed entries are dropped, so the UI must not project stale data.
+        // (The failure itself surfaces through the provider's AsyncValue, not
+        // a cache field.)
+        expect(cache.lookup(chapter), isNull);
 
-      // Retry re-runs the runner.
-      await cache.prepare(<InspectedChapter>[chapter]);
-      expect(calls, 2);
-      expect(cache.lookup(chapter), isNotNull);
-      expect(cache.lookup(chapter)!.body, 'recovered');
-    });
+        // Retry re-runs the runner.
+        await cache.prepare(<InspectedChapter>[chapter]);
+        expect(calls, 2);
+        expect(cache.lookup(chapter), isNotNull);
+        expect(cache.lookup(chapter)!.body, 'recovered');
+      },
+    );
   });
 }

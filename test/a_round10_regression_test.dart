@@ -93,9 +93,12 @@ void main() {
           );
           expect(decoded['jobKey'], jobKey);
           expect(decoded['chunkSize'], chunkSize);
-          final saved = await EpubChapterTranslator.loadBookMemoryTimelineForTest(
-            cacheStore: cache, jobKey: jobKey, chunkSize: chunkSize,
-          );
+          final saved =
+              await EpubChapterTranslator.loadBookMemoryTimelineForTest(
+                cacheStore: cache,
+                jobKey: jobKey,
+                chunkSize: chunkSize,
+              );
           expect(saved.map((e) => e['path']), timeline.map((e) => e.path));
           expect(
             saved.map((e) => (e['memory'] as Map)['bookSummary']),

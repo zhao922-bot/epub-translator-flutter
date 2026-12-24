@@ -31,8 +31,7 @@ class _FakeSecrets implements SettingsSecretStore {
   @override
   Future<String?> readCustomApiKey() => _read(SettingsSecretSlot.custom);
   @override
-  Future<String?> readProxyAuthentication() =>
-      _read(SettingsSecretSlot.proxy);
+  Future<String?> readProxyAuthentication() => _read(SettingsSecretSlot.proxy);
   @override
   Future<void> writeApiKey(String value) =>
       _write(SettingsSecretSlot.legacy, value);
@@ -52,8 +51,7 @@ class _FakeSecrets implements SettingsSecretStore {
   @override
   Future<void> deleteCustomApiKey() => _delete(SettingsSecretSlot.custom);
   @override
-  Future<void> deleteProxyAuthentication() =>
-      _delete(SettingsSecretSlot.proxy);
+  Future<void> deleteProxyAuthentication() => _delete(SettingsSecretSlot.proxy);
 }
 
 /// Same as [_FakeSecrets] but secret reads wait on [releaseReads]: lets a
@@ -270,7 +268,9 @@ void main() {
       // 遗留明文 key：触发 migration。
       await file.writeAsString(
         jsonEncode(<String, dynamic>{
-          ...TranslationConfig.defaults().copyWith(apiKey: 'sk-legacy').toJson(),
+          ...TranslationConfig.defaults()
+              .copyWith(apiKey: 'sk-legacy')
+              .toJson(),
           'apiKey': 'sk-legacy',
         }),
       );

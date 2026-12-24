@@ -40,22 +40,24 @@ void main() {
     test('single 600MiB complete spare survives the byte budget', () {
       expect(recoveryBudgetDeletions([recovery(1, 600 * mib)]), isEmpty);
       // Metadata is not the last complete spare, and is still budgeted.
-      expect(
-        recoveryBudgetDeletions([ledger, recovery(1, 600 * mib)]),
-        [ledger.name],
-      );
+      expect(recoveryBudgetDeletions([ledger, recovery(1, 600 * mib)]), [
+        ledger.name,
+      ]);
     });
 
-    test('oldest payloads go first; newest oversized complete spare survives', () {
-      expect(
-        recoveryBudgetDeletions([
-          recovery(30, 600 * mib),
-          recovery(10, 200 * mib),
-          recovery(20, 400 * mib),
-        ]),
-        ['book.epub.recovery.10', 'book.epub.recovery.20'],
-      );
-    });
+    test(
+      'oldest payloads go first; newest oversized complete spare survives',
+      () {
+        expect(
+          recoveryBudgetDeletions([
+            recovery(30, 600 * mib),
+            recovery(10, 200 * mib),
+            recovery(20, 400 * mib),
+          ]),
+          ['book.epub.recovery.10', 'book.epub.recovery.20'],
+        );
+      },
+    );
 
     test('fallback payloads count and sort by timestamp across prefixes', () {
       expect(
@@ -88,74 +90,86 @@ void main() {
     });
     tearDown(() => dir.delete(recursive: true));
 
-    test('IO budget counts only existing, local, ledger-listed tmp payloads', () async {
-      final spares = [
-        for (var i = 10; i < 15; i++)
-          File('${output.path}.tmp.$i')..writeAsStringSync('payload'),
-      ];
-      final live = File('${output.path}.tmp.1')..writeAsStringSync('live');
-      final unrelated = File(path.join(dir.path, 'other.epub.tmp.1'))
-        ..writeAsStringSync('unrelated');
-      final index = File('${output.path}.recovery-index')
-        ..writeAsStringSync([
-          ...spares.map((file) => path.basename(file.path)),
-          'book.epub.tmp.999', // Missing entries must not consume the quota.
-          '../book.epub.tmp.1',
-          'other.epub.tmp.1',
-        ].join('\n'));
-      final deleted = <String>[];
-      await EpubIsolateWorker.enforceRecoveryBudgetForTest(
-        output,
-        deleteForTest: (file) async {
-          deleted.add(file.path);
-          await file.delete();
-        },
-      );
-      expect(deleted, [spares.first.path]);
-      expect(spares.skip(1).every((file) => file.existsSync()), isTrue);
-      expect(live.readAsStringSync(), 'live');
-      expect(unrelated.existsSync(), isTrue);
-      expect(index.existsSync(), isTrue);
-    });
+    test(
+      'IO budget counts only existing, local, ledger-listed tmp payloads',
+      () async {
+        final spares = [
+          for (var i = 10; i < 15; i++)
+            File('${output.path}.tmp.$i')..writeAsStringSync('payload'),
+        ];
+        final live = File('${output.path}.tmp.1')..writeAsStringSync('live');
+        final unrelated = File(path.join(dir.path, 'other.epub.tmp.1'))
+          ..writeAsStringSync('unrelated');
+        final index = File('${output.path}.recovery-index')
+          ..writeAsStringSync(
+            [
+              ...spares.map((file) => path.basename(file.path)),
+              'book.epub.tmp.999', // Missing entries must not consume the quota.
+              '../book.epub.tmp.1',
+              'other.epub.tmp.1',
+            ].join('\n'),
+          );
+        final deleted = <String>[];
+        await EpubIsolateWorker.enforceRecoveryBudgetForTest(
+          output,
+          deleteForTest: (file) async {
+            deleted.add(file.path);
+            await file.delete();
+          },
+        );
+        expect(deleted, [spares.first.path]);
+        expect(spares.skip(1).every((file) => file.existsSync()), isTrue);
+        expect(live.readAsStringSync(), 'live');
+        expect(unrelated.existsSync(), isTrue);
+        expect(index.existsSync(), isTrue);
+      },
+    );
 
-    test('fallback preservation enforces quota and exempts returned path', () async {
-      final old = [
-        for (var i = 10; i < 15; i++)
-          File('${output.path}.recovery.$i')..writeAsStringSync('old'),
-      ];
-      // Deliberately older than the other spares to exercise explicit exemption.
-      final temp = File('${output.path}.tmp.1')
-        ..writeAsStringSync('complete translated payload');
-      final preserved = await EpubIsolateWorker.preserveRecoveryTempForTest(
-        _RenameFailure(temp.path),
-        output,
-      );
-      expect(preserved.path, temp.path);
-      expect(temp.readAsStringSync(), 'complete translated payload');
-      expect(old.take(2).every((file) => !file.existsSync()), isTrue);
-      expect(old.skip(2).every((file) => file.existsSync()), isTrue);
-      expect(File('${output.path}.recovery-index').existsSync(), isTrue);
-    });
+    test(
+      'fallback preservation enforces quota and exempts returned path',
+      () async {
+        final old = [
+          for (var i = 10; i < 15; i++)
+            File('${output.path}.recovery.$i')..writeAsStringSync('old'),
+        ];
+        // Deliberately older than the other spares to exercise explicit exemption.
+        final temp = File('${output.path}.tmp.1')
+          ..writeAsStringSync('complete translated payload');
+        final preserved = await EpubIsolateWorker.preserveRecoveryTempForTest(
+          _RenameFailure(temp.path),
+          output,
+        );
+        expect(preserved.path, temp.path);
+        expect(temp.readAsStringSync(), 'complete translated payload');
+        expect(old.take(2).every((file) => !file.existsSync()), isTrue);
+        expect(old.skip(2).every((file) => file.existsSync()), isTrue);
+        expect(File('${output.path}.recovery-index').existsSync(), isTrue);
+      },
+    );
 
-    test('successful commit reclaims indexed fallbacks but preserves live temps', () async {
-      final fallback = File('${output.path}.tmp.10')
-        ..writeAsStringSync('obsolete');
-      final live = File('${output.path}.tmp.20')..writeAsStringSync('live');
-      final commit = File('${output.path}.tmp.30')..writeAsStringSync('new');
-      File('${output.path}.recovery-index').writeAsStringSync(
-        '${path.basename(fallback.path)}\n${path.basename(commit.path)}\n',
-      );
-      expect(await EpubIsolateWorker.commitTempFile(commit, output), isTrue);
-      expect(output.readAsStringSync(), 'new');
-      expect(fallback.existsSync(), isFalse);
-      expect(live.readAsStringSync(), 'live');
-      expect(File('${output.path}.recovery-index').existsSync(), isFalse);
-    });
+    test(
+      'successful commit reclaims indexed fallbacks but preserves live temps',
+      () async {
+        final fallback = File('${output.path}.tmp.10')
+          ..writeAsStringSync('obsolete');
+        final live = File('${output.path}.tmp.20')..writeAsStringSync('live');
+        final commit = File('${output.path}.tmp.30')..writeAsStringSync('new');
+        File('${output.path}.recovery-index').writeAsStringSync(
+          '${path.basename(fallback.path)}\n${path.basename(commit.path)}\n',
+        );
+        expect(await EpubIsolateWorker.commitTempFile(commit, output), isTrue);
+        expect(output.readAsStringSync(), 'new');
+        expect(fallback.existsSync(), isFalse);
+        expect(live.readAsStringSync(), 'live');
+        expect(File('${output.path}.recovery-index').existsSync(), isFalse);
+      },
+    );
 
     test('reclaim defensively skips the just-committed temp path', () async {
       final temp = File('${output.path}.tmp.1')..writeAsStringSync('new');
-      File('${output.path}.recovery-index')
-          .writeAsStringSync('${path.basename(temp.path)}\n');
+      File(
+        '${output.path}.recovery-index',
+      ).writeAsStringSync('${path.basename(temp.path)}\n');
       await EpubIsolateWorker.reclaimRecoveryFilesForTest(
         output,
         committedTempFile: temp,
