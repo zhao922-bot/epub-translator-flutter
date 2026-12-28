@@ -7,8 +7,11 @@ export 'model_capability_profile.dart'
         CustomReasoningField,
         CustomReasoningParameters,
         ModelCapabilityProfile,
+        ModelEffortInfo,
         ModelReasoningEffort,
         ModelThinkingMode;
+
+part 'model_reasoning_preferences.dart';
 
 enum UiLanguage { english, chinese }
 
@@ -50,6 +53,7 @@ class TranslationConfig {
     this.reasoningEffort = ModelReasoningEffort.automatic,
     this.thinkingMode = ModelThinkingMode.automatic,
     this.customReasoning,
+    this.modelReasoning = const {},
     this.maxOutputTokens = 8192,
     this.semanticQualityCheck = false,
     this.autoApplyVerifiedCorrections = false,
@@ -109,6 +113,7 @@ class TranslationConfig {
   final ModelReasoningEffort reasoningEffort;
   final ModelThinkingMode thinkingMode;
   final CustomReasoningParameters? customReasoning;
+  final Map<String, ModelReasoningPreference> modelReasoning;
   final int maxOutputTokens;
   final bool semanticQualityCheck;
 
@@ -138,17 +143,20 @@ class TranslationConfig {
 
   static const int maxBookTokenBudget = 1000000000;
 
-  /// Resolved capability profile for the active endpoint, model, and effort.
-  ModelCapabilityProfile get capabilities => ModelCapabilityProfile.resolve(
-    apiBaseUrl: apiBaseUrl,
-    model: model,
-    reasoningEffort: reasoningEffort,
-    thinkingMode: thinkingMode,
-    tokenSavingMode: tokenSavingMode,
-    customReasoning: apiProviderSelection == ApiProviderSelection.custom
-        ? customReasoning
-        : null,
-  );
+  // Cache-key generation asks once per block. Bind the result weakly to this
+  // immutable snapshot, so no credentials or old configurations are retained.
+  static final _profiles = Expando<ModelCapabilityProfile>();
+
+  ModelCapabilityProfile get capabilities =>
+      _profiles[this] ??= ModelCapabilityProfile.resolve(
+        apiBaseUrl: apiBaseUrl,
+        model: model,
+        reasoningEffort: reasoningEffort,
+        thinkingMode: thinkingMode,
+        tokenSavingMode: tokenSavingMode,
+        advertised: advertisedEfforts,
+        customReasoning: customReasoning,
+      );
 
   /// Only auto-configure models with verified reasoning-effort support.
   /// Other compatible APIs keep their own defaults unless explicitly opted in.
@@ -249,6 +257,7 @@ class TranslationConfig {
     ModelThinkingMode? thinkingMode,
     CustomReasoningParameters? customReasoning,
     bool clearCustomReasoning = false,
+    Map<String, ModelReasoningPreference>? modelReasoning,
     int? maxOutputTokens,
     bool? semanticQualityCheck,
     bool? autoApplyVerifiedCorrections,
@@ -300,6 +309,7 @@ class TranslationConfig {
       httpProxy: httpProxy ?? this.httpProxy,
       reasoningEffort: reasoningEffort ?? this.reasoningEffort,
       thinkingMode: thinkingMode ?? this.thinkingMode,
+      modelReasoning: modelReasoning ?? this.modelReasoning,
       customReasoning: clearCustomReasoning
           ? null
           : (customReasoning ?? this.customReasoning),
@@ -349,6 +359,8 @@ class TranslationConfig {
       'httpProxy': httpProxyAddress,
       'reasoningEffort': reasoningEffort.name,
       'thinkingMode': thinkingMode.name,
+      if (modelReasoning.isNotEmpty)
+        'modelReasoning': modelReasoning.map((k, v) => MapEntry(k, v.toJson())),
       if (customReasoning != null) 'customReasoning': customReasoning!.toJson(),
       'maxOutputTokens': maxOutputTokens,
       'semanticQualityCheck': semanticQualityCheck,
@@ -492,6 +504,7 @@ class TranslationConfig {
         (value) => value.name == json['thinkingMode'],
         orElse: () => ModelThinkingMode.automatic,
       ),
+      modelReasoning: ModelReasoningPreference.readAll(json['modelReasoning']),
       customReasoning: CustomReasoningParameters.fromJson(
         json['customReasoning'],
       ),

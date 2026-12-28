@@ -60,6 +60,7 @@ class PendingInspector extends EpubInspector {
     TranslationProgressCallback? onProgress,
     TranslationCancellationCheck? isCancelled,
     AppStrings? strings,
+    int? estimateChunkSize,
   }) => reply.future;
 }
 

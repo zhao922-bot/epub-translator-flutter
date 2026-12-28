@@ -42,9 +42,24 @@ class TranslationRunEstimate {
 
   /// CJK Unified Ideographs (+ extensions), Hangul syllables, Hiragana,
   /// Katakana, Bopomofo, CJK symbols/punctuation and fullwidth forms.
-  static final RegExp _cjkChar = RegExp(
-    r'[\u2e00-\u2fff\u3000-\u30ff\u3100-\u312f\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]',
-  );
+  /// Keep the same UTF-16 ranges as the token model. Counting code units
+  /// avoids allocating a regular expression match for every CJK character.
+  static int _countCjk(String text) {
+    int count = 0;
+    for (int i = 0; i < text.length; i++) {
+      final int c = text.codeUnitAt(i);
+      if (c < 0x2e00) continue;
+      if (c <= 0x312f ||
+          (c >= 0x3400 && c <= 0x4dbf) ||
+          (c >= 0x4e00 && c <= 0x9fff) ||
+          (c >= 0xac00 && c <= 0xd7af) ||
+          (c >= 0xf900 && c <= 0xfaff) ||
+          (c >= 0xff00 && c <= 0xffef)) {
+        count++;
+      }
+    }
+    return count;
+  }
 
   /// Rough token estimate for [text]: CJK characters count ~1.75
   /// chars/token, everything else ~4 chars/token.
@@ -52,7 +67,7 @@ class TranslationRunEstimate {
     if (text.isEmpty) {
       return 1;
     }
-    final int cjkChars = _cjkChar.allMatches(text).length;
+    final int cjkChars = _countCjk(text);
     final int otherChars = text.length - cjkChars;
     return max(1, (cjkChars / 1.75 + otherChars / 4).ceil());
   }
@@ -108,57 +123,58 @@ class TranslationRunEstimate {
     );
   }
 
-  /// The expensive, run-invariant part of the estimate: everything derived
-  /// from the source text (per-block CJK token estimates, batch packing,
-  /// source volume). The source text never changes during a run, so the
-  /// controller computes this once per run/selection and refreshes only the
-  /// progress fields via [withProgress] on every progress callback —
-  /// otherwise each callback re-runs the CJK regex over the whole book on
-  /// the UI isolate (tens to hundreds of ms per batch on big books).
+  /// Reuse the summaries produced during inspection when available. Indices
+  /// correspond to the full spine, including unselected and empty chapters.
   static TranslationRunEstimate staticPart(
     List<InspectedChapter> chapters, {
     required int chunkSize,
+    List<ChapterEstimate?> chapterEstimates = const [],
   }) {
-    final List<InspectedChapter> selected = chapters
-        .where(
-          (InspectedChapter chapter) =>
-              chapter.includeInTranslation && chapter.blocks.isNotEmpty,
-        )
-        .toList(growable: false);
-    final int totalBlocks = selected.fold<int>(
-      0,
-      (int sum, InspectedChapter chapter) => sum + chapter.blocks.length,
-    );
-    final int sourceChars = selected.fold<int>(
-      0,
-      (int sum, InspectedChapter chapter) =>
-          sum +
-          chapter.blocks.fold<int>(
-            0,
-            (int blockSum, ExtractedBlock block) =>
-                blockSum + block.sourceText.length,
-          ),
-    );
-    final int inputTokens = max(
-      1,
-      selected.fold<int>(
-        0,
-        (int sum, InspectedChapter chapter) =>
-            sum +
-            chapter.blocks.fold<int>(
-              0,
-              (int blockSum, ExtractedBlock block) =>
-                  blockSum + estimateInputTokens(block.sourceText),
-            ),
-      ),
-    );
-
+    final selected = <InspectedChapter>[];
+    final footnotes = <int, List<ExtractedBlock>>{};
+    int totalBlocks = 0;
+    int sourceChars = 0;
+    int inputTokens = 0;
+    int batches = 0;
+    for (int i = 0; i < chapters.length; i++) {
+      final chapter = chapters[i];
+      if (!chapter.includeInTranslation || chapter.blocks.isEmpty) continue;
+      final cached = chapterEstimates.length == chapters.length
+          ? chapterEstimates[i]
+          : null;
+      final estimate = cached != null && cached.chunkSize == chunkSize
+          ? cached
+          : ChapterEstimate.measure(chapter, chunkSize);
+      totalBlocks += chapter.blocks.length;
+      sourceChars += estimate.sourceChars;
+      inputTokens += estimate.inputTokens;
+      if (estimate.apiBatches == null) {
+        footnotes[selected.length] = chapter.blocks;
+      } else {
+        batches += estimate.apiBatches!;
+      }
+      selected.add(chapter);
+    }
+    // Removing a normal chapter can join two runs of notes. Pack those in
+    // selection order using the same cross-file rules as real requests.
+    if (footnotes.isNotEmpty) {
+      batches += const FootnoteBatchPlanner()
+          .plan(
+            chapters: selected,
+            pendingBlocksByChapter: footnotes,
+            footnoteClassificationByChapter: {
+              for (final i in footnotes.keys) i: true,
+            },
+            chunkSize: chunkSize,
+          )
+          .length;
+    }
     return TranslationRunEstimate(
       selectedChapters: selected.length,
       totalBlocks: totalBlocks,
-      estimatedApiBatches: _estimateBatchCount(selected, chunkSize),
+      estimatedApiBatches: batches,
       estimatedSourceChars: sourceChars,
-      estimatedInputTokens: inputTokens,
+      estimatedInputTokens: max(1, inputTokens),
     );
   }
 
@@ -319,46 +335,6 @@ class TranslationRunEstimate {
     );
   }
 
-  static int _estimateBatchCount(
-    List<InspectedChapter> chapters,
-    int chunkSize,
-  ) {
-    // Full-source estimate: pending cache misses and bookMemory are not yet
-    // known. Use the actual planners so title/snippet overhead cannot
-    // diverge. Standalone footnote chapters go through FootnoteBatchPlanner
-    // (up to 12 references per batch, packed across contiguous footnote
-    // files), which yields far fewer batches than per-chapter planning for
-    // note-heavy books.
-    int count = 0;
-    final Map<int, List<ExtractedBlock>> footnotePending =
-        <int, List<ExtractedBlock>>{};
-    for (int i = 0; i < chapters.length; i++) {
-      final InspectedChapter chapter = chapters[i];
-      if (FootnoteBatchPlanner.isStandaloneFootnoteChapter(chapter)) {
-        footnotePending[i] = chapter.blocks;
-      } else {
-        count += const TranslationBatchPlanner()
-            .plan(
-              pendingBlocks: chapter.blocks,
-              chunkSize: chunkSize,
-              chapterBlocks: chapter.blocks,
-              chapterTitle: chapter.title,
-            )
-            .length;
-      }
-    }
-    if (footnotePending.isNotEmpty) {
-      count += const FootnoteBatchPlanner()
-          .plan(
-            chapters: chapters,
-            pendingBlocksByChapter: footnotePending,
-            chunkSize: chunkSize,
-          )
-          .length;
-    }
-    return count;
-  }
-
   static double? _blocksPerMinute(int completedBlocks, Duration? elapsed) {
     if (completedBlocks <= 0 ||
         elapsed == null ||
@@ -381,6 +357,52 @@ class TranslationRunEstimate {
     final double remainingMinutes = remainingBlocks / blocksPerMinute;
     return Duration(
       milliseconds: (remainingMinutes * Duration.millisecondsPerMinute).round(),
+    );
+  }
+}
+
+/// A source-only summary that can cross the worker boundary without keeping
+/// a second reference to the chapter, its markup or its extracted paragraphs.
+class ChapterEstimate {
+  const ChapterEstimate._({
+    required this.chunkSize,
+    required this.sourceChars,
+    required this.inputTokens,
+    required this.apiBatches,
+  });
+
+  final int chunkSize;
+  final int sourceChars;
+  final int inputTokens;
+
+  /// Null for notes, which may share a batch with the next selected chapter.
+  final int? apiBatches;
+
+  factory ChapterEstimate.measure(InspectedChapter chapter, int chunkSize) {
+    int chars = 0;
+    int tokens = 0;
+    for (final block in chapter.blocks) {
+      chars += block.sourceText.length;
+      tokens += TranslationRunEstimate.estimateInputTokens(block.sourceText);
+    }
+    int? batches;
+    if (chapter.blocks.isEmpty) {
+      batches = 0;
+    } else if (!FootnoteBatchPlanner.isStandaloneFootnoteChapter(chapter)) {
+      batches = const TranslationBatchPlanner()
+          .plan(
+            pendingBlocks: chapter.blocks,
+            chunkSize: chunkSize,
+            chapterBlocks: chapter.blocks,
+            chapterTitle: chapter.title,
+          )
+          .length;
+    }
+    return ChapterEstimate._(
+      chunkSize: chunkSize,
+      sourceChars: chars,
+      inputTokens: tokens,
+      apiBatches: batches,
     );
   }
 }

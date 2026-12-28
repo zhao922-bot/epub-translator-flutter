@@ -84,8 +84,7 @@ class ApiProfile {
     } on FormatException {
       return null;
     }
-    final parameters =
-        custom && config.customReasoning?.matches(endpoint, model) == true
+    final parameters = config.customReasoning?.matches(endpoint, model) == true
         ? config.customReasoning
         : null;
     // A custom field for a previous route must not become active later.
@@ -121,21 +120,23 @@ class ApiProfile {
 
   TranslationConfig applyTo(TranslationConfig current, String key) {
     final custom = provider == ApiProviderSelection.custom;
-    return current.copyWith(
-      apiProviderSelection: provider,
-      apiBaseUrl: endpoint,
-      apiKey: key,
-      model: model,
-      customApiBaseUrl: custom ? endpoint : null,
-      customApiKey: custom ? key : null,
-      customModel: custom ? model : null,
-      deepseekApiKey: custom ? null : key,
-      useStreamingApi: streaming,
-      reasoningEffort: effort,
-      thinkingMode: thinking,
-      customReasoning: parameters,
-      clearCustomReasoning: custom && parameters == null,
-      maxOutputTokens: maxOutputTokens,
-    );
+    return current
+        .copyWith(
+          apiProviderSelection: provider,
+          apiBaseUrl: endpoint,
+          apiKey: key,
+          model: model,
+          customApiBaseUrl: custom ? endpoint : null,
+          customApiKey: custom ? key : null,
+          customModel: custom ? model : null,
+          deepseekApiKey: custom ? null : key,
+          useStreamingApi: streaming,
+          reasoningEffort: effort,
+          thinkingMode: thinking,
+          customReasoning: parameters,
+          clearCustomReasoning: parameters == null,
+          maxOutputTokens: maxOutputTokens,
+        )
+        .selectReasoningFrom(current, explicitProfile: true);
   }
 }

@@ -407,21 +407,61 @@ body.epub-translator-cjk .epub-translator-translation {
       final isDegraded = degradedBlockIds.contains(
         degradedKeyForBlock(chapterPath: chapter.path, blockId: block.id),
       );
-      // Whitespace can be significant through inherited/external CSS, which
-      // is unavailable when rendering a detached block. Leave it to readers.
-      final String normalizedTranslation = _normalizeCjkInitialTypography(
+      final parent = target.parentNode;
+      final container = _replacementContainerFor(target);
+      final fragment = XhtmlHtmlCompatibility.parseFragment(
         translatedHtml,
-        container: _replacementContainerFor(target),
+        container: container,
       );
+      // Whitespace can be significant through inherited/external CSS.
+      // Keep the original text nodes throughout typography and labeling.
+      final hasCjk = _containsCjk(fragment.text ?? '');
       containsCjkTranslation =
-          containsCjkTranslation || _containsCjk(normalizedTranslation);
+          containsCjkTranslation || hasCjk || _containsCjk(translatedHtml);
+      if (parent != null &&
+          !isDegraded &&
+          nameMappings.isEmpty &&
+          prefixedRoot == null &&
+          languageTag != null &&
+          target.localName == 'p' &&
+          fragment.nodes.length == 1 &&
+          _isInlineParagraph(fragment.nodes.first) &&
+          _isInlineParagraph(target)) {
+        final paragraph = fragment.nodes.first as dom.Element;
+        if (paragraph.nodes.every((node) => node is dom.Text) &&
+            paragraph.attributes.keys.every((key) => key == 'id')) {
+          if (bilingual) {
+            paragraph.attributes.remove('id');
+            paragraph.attributes['data-translation'] = 'true';
+          }
+          paragraph.attributes['lang'] = languageTag;
+          paragraph.attributes['xml:lang'] = languageTag;
+        } else {
+          if (hasCjk) _normalizeCjkInitialTypography(fragment);
+          if (bilingual) _markBilingual(fragment, languageTag);
+          _applyTranslationLanguage(fragment, target, languageTag);
+        }
+        fragment.nodes.clear();
+        (replacementsByParent[parent] ??= Map.identity())[target] = [
+          if (bilingual) ...[
+            EpubSemantics.cloneWithBindings(target),
+            dom.Text('\n'),
+          ],
+          paragraph,
+        ];
+        continue;
+      }
+      if (hasCjk) _normalizeCjkInitialTypography(fragment);
+      final normalizedTranslation = hasCjk
+          ? fragment.outerHtml
+          : translatedHtml;
       String translationPart = bilingual
           ? _sanitizeForBilingual(
               _safelyUnwrapReplacementForStructuralTag(
                 target,
                 normalizedTranslation,
               ),
-              container: _replacementContainerFor(target),
+              container: container,
               languageTag: isDegraded ? null : languageTag,
             )
           : _safelyUnwrapReplacementForStructuralTag(
@@ -465,7 +505,6 @@ body.epub-translator-cjk .epub-translator-translation {
         // wrappers, so the marker stays next to its degraded block.
         replacement = '$replacement<!-- UNTRANSLATED -->';
       }
-      final parent = target.parentNode;
       if (parent != null) {
         final nodes = _replacementNodes(target, replacement);
         if (nodes.isNotEmpty) {
@@ -584,6 +623,15 @@ body.epub-translator-cjk .epub-translator-translation {
       markup,
       container: _replacementContainerFor(target),
     );
+    _applyTranslationLanguage(fragment, target, languageTag);
+    return fragment.outerHtml;
+  }
+
+  void _applyTranslationLanguage(
+    dom.DocumentFragment fragment,
+    dom.Element target,
+    String languageTag,
+  ) {
     // A bare-text API response also needs a local language boundary.
     for (final node in fragment.nodes.toList()) {
       if (node is dom.Text && node.data.trim().isNotEmpty) {
@@ -695,7 +743,6 @@ body.epub-translator-cjk .epub-translator-translation {
         element.attributes['xml:lang'] = languageTag;
       }
     }
-    return fragment.outerHtml;
   }
 
   /// True when the model's language marking on [fragmentElement] merely
@@ -792,6 +839,54 @@ body.epub-translator-cjk .epub-translator-translation {
         .replaceAll('>', '&gt;');
   }
 
+  /// A single, ordinary paragraph can stay in the parsed DOM. Foreign
+  /// namespaces, structural wrappers, comments and other special content
+  /// still go through the full XHTML serialization and restoration path.
+  bool _isInlineParagraph(dom.Node root) {
+    if (root is! dom.Element || root.localName != 'p') return false;
+    const inline = {
+      'a',
+      'span',
+      'em',
+      'strong',
+      'i',
+      'b',
+      'u',
+      'small',
+      'sub',
+      'sup',
+    };
+    const attributes = {
+      'id',
+      'class',
+      'lang',
+      'xml:lang',
+      'title',
+      'href',
+      'name',
+    };
+    bool supported(dom.Element element) {
+      for (final entry in element.attributes.entries) {
+        if (!attributes.contains(entry.key) || entry.value.contains('\r')) {
+          return false;
+        }
+      }
+      for (final child in element.nodes) {
+        if (child is dom.Text) {
+          // Re-parsing a decoded carriage return would normalize it to LF.
+          if (child.data.contains('\r')) return false;
+        } else if (child is! dom.Element ||
+            !inline.contains(child.localName) ||
+            !supported(child)) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    return supported(root);
+  }
+
   List<dom.Node> _replacementNodes(dom.Element target, String replacementHtml) {
     final dom.DocumentFragment fragment = XhtmlHtmlCompatibility.parseFragment(
       replacementHtml,
@@ -819,6 +914,11 @@ body.epub-translator-cjk .epub-translator-translation {
       translatedHtml,
       container: container ?? 'body',
     );
+    _markBilingual(fragment, languageTag);
+    return fragment.outerHtml;
+  }
+
+  void _markBilingual(dom.DocumentFragment fragment, String? languageTag) {
     for (final dom.Element element in fragment.querySelectorAll('[id]')) {
       element.attributes.remove('id');
     }
@@ -842,24 +942,9 @@ body.epub-translator-cjk .epub-translator-translation {
         }
       }
     }
-    return fragment.outerHtml;
   }
 
-  String _normalizeCjkInitialTypography(
-    String translatedHtml, {
-    String container = 'body',
-  }) {
-    final dom.DocumentFragment fragment = XhtmlHtmlCompatibility.parseFragment(
-      translatedHtml,
-      container: container,
-    );
-    if (!_containsCjk(fragment.text ?? '')) {
-      // No typography edits: keep the validated input rather than serializing
-      // every ordinary paragraph again. The downstream replacement parser
-      // applies XHTML compatibility and foreign-content restoration.
-      return translatedHtml;
-    }
-
+  void _normalizeCjkInitialTypography(dom.DocumentFragment fragment) {
     final List<dom.Element> dropCaps = fragment
         .querySelectorAll('[class]')
         .where(
@@ -923,7 +1008,6 @@ body.epub-translator-cjk .epub-translator-translation {
         _removeClassesWhere(element, _isInitialSmallCapsClass);
       }
     }
-    return fragment.outerHtml;
   }
 
   bool _isInsideFootnoteMarkerAnchor(dom.Element element) {

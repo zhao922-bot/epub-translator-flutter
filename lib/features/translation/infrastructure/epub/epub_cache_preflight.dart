@@ -46,6 +46,13 @@ class _CachePreflight {
       config: config,
       confirmedStyleProfile: style,
     );
+    // Verify source identity above even on first use. Both exact matches
+    // and incremental proofs require an actual block on disk. Custom stores
+    // may keep their data in memory, and live restoration always verifies.
+    if (store.runtimeType == TranslationCacheStore &&
+        await store.isBlockCacheEmpty()) {
+      return 0;
+    }
     var hits = 0;
     // Retain one chapter of HTML at most. No job checkpoint or temporary
     // restoration spool is needed just to count hits.

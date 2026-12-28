@@ -203,6 +203,7 @@ class EpubTranslationRepository implements TranslationRepository {
       return await _inspector.inspect(
         inputPath: inputPath,
         outputDirectory: outputDirectory,
+        estimateChunkSize: config.chunkSize,
         cancelToken: cancelToken,
         onProgress: onProgress,
         isCancelled: isCancelled,

@@ -23,6 +23,133 @@ InspectedChapter _chapter({
 }
 
 void main() {
+  for (final bilingual in [false, true]) {
+    test(
+      'inline paragraph output matches the full glossary path (bilingual=$bilingual)',
+      () {
+        const samples = [
+          (
+            '<p id="h1"><em lang="en">A &amp; B</em> met <strong>C</strong>.</p>',
+            '<p id="h1"><em lang="en">甲 &amp; 乙</em>碰到了<strong>丙</strong>。</p>',
+          ),
+          (
+            '<p class="lead"><span class="dropcap">T</span><span class="smallcaps">HE</span> boat.</p>',
+            '<p class="lead"><span class="dropcap">T</span><span class="smallcaps">小船</span>靠岸了。</p>',
+          ),
+          (
+            '<p><a id="a1" name="ref" href="#h1">Heading</a>. <i>Text.</i></p>',
+            '<p><a id="a1" name="ref" href="#h1">标题</a>。 <i lang="en">Text.</i></p>',
+          ),
+          (
+            '<p><b>Water</b> <span>and sky</span>.</p>',
+            '<p><b>&#x6C34;</b>\u00a0 <span>天 &lt; &amp; &gt;  空</span>。</p>',
+          ),
+          (
+            '<p xml:lang="en">Hello <a href="https://example.com/?a=1&amp;b=2">there.</a></p>',
+            '<p xml:lang="en">你好 <a href="https://example.com/?a=1&amp;b=2">世界。</a></p>',
+          ),
+        ];
+        String render({
+          String glossary = '',
+        }) => EpubRepacker().renderTranslatedChapter(
+          chapter: _chapter(
+            path: 'inline.xhtml',
+            originalHtml:
+                '<html lang="en"><body>${samples.map((s) => s.$1).join("\n")}</body></html>',
+            blocks: [
+              for (final (i, pair) in samples.indexed)
+                ExtractedBlock(
+                  id: 'b$i',
+                  tagName: 'p',
+                  sourceHtml: pair.$1,
+                  sourceText: 'Source $i',
+                  translatedHtml: pair.$2,
+                ),
+            ],
+          ),
+          bilingual: bilingual,
+          lockedGlossary: glossary,
+        );
+        final output = render();
+        expect(output, render(glossary: 'Adam Smith => 亚当·斯密'));
+        final doc = html_parser.parse(output);
+        expect(doc.querySelectorAll('#a1'), hasLength(1));
+        expect(doc.querySelectorAll('a[name="ref"]'), hasLength(1));
+        expect(
+          doc.querySelectorAll('em').last.attributes['lang'],
+          startsWith('zh'),
+        );
+        expect(doc.querySelectorAll('i').last.attributes['lang'], 'en');
+        expect(doc.querySelectorAll('.lead').last.text, '小船靠岸了。');
+      },
+    );
+
+    test(
+      'plain and entity-encoded paragraphs render identically (bilingual=$bilingual)',
+      () {
+        const source = [
+          '<p id="p-1">An &amp; B.</p>',
+          '<p>Two  spaces.</p>',
+          '<p class="keep"><a href="#p-1">Return</a></p>',
+          '<p id="fallback">Original.</p>',
+        ];
+        String render(String initial) => EpubRepacker().renderTranslatedChapter(
+          chapter: _chapter(
+            path: 'chapter.xhtml',
+            originalHtml:
+                '<html lang="en"><body>${source.join("\n<!-- separator -->\n")}</body></html>',
+            blocks: [
+              for (final (i, translated) in [
+                '<p id="p-1">$initial文  🫧。</p>',
+                '<p>  $initial文\n二。 </p>',
+                '<p class="keep"><a href="#p-1">返回</a></p>',
+                '<p id="fallback">Original.</p>',
+              ].indexed)
+                ExtractedBlock(
+                  id: 'block$i',
+                  tagName: 'p',
+                  sourceHtml: source[i],
+                  sourceText: 'Paragraph $i',
+                  translatedHtml: translated,
+                ),
+            ],
+          ),
+          bilingual: bilingual,
+          degradedBlockIds: {
+            EpubRepacker.degradedKeyForBlock(
+              chapterPath: 'chapter.xhtml',
+              blockId: 'block3',
+            ),
+          },
+        );
+        final result = render('译');
+        expect(result, render('&#x8BD1;'));
+        final doc = html_parser.parse(result);
+        expect(doc.querySelectorAll('#p-1'), hasLength(1));
+        expect(
+          doc.querySelectorAll('a[href="#p-1"]'),
+          hasLength(bilingual ? 2 : 1),
+        );
+        final translated = doc
+            .querySelectorAll('p')
+            .firstWhere((p) => p.text.contains('🫧'));
+        expect(translated.attributes['lang'], startsWith('zh'));
+        expect(
+          translated.attributes['xml:lang'],
+          translated.attributes['lang'],
+        );
+        expect(translated.attributes['id'], bilingual ? null : 'p-1');
+        expect(
+          translated.attributes['data-translation'],
+          bilingual ? 'true' : null,
+        );
+        expect(translated.text, '译文  🫧。');
+        expect(result, contains('UNTRANSLATED'));
+        expect('<!-- separator -->'.allMatches(result), hasLength(3));
+      },
+    );
+  }
+
   group('bilingual repack', () {
     test('table cell translation keeps its td wrapper', () {
       const String source =

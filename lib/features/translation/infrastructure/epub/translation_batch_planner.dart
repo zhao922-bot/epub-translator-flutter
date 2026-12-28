@@ -424,8 +424,34 @@ class TranslationBatchPlanner {
         .toList(growable: false);
   }
 
+  static final _whitespace = RegExp(r'\s+');
+
+  // Extracted prose usually has no leading, trailing or repeated spaces.
+  // Leave controls, possible Unicode whitespace and BOMs to the normalizer.
+  static bool _hasCanonicalSpacing(String value) {
+    bool space = true;
+    for (int i = 0; i < value.length; i++) {
+      final c = value.codeUnitAt(i);
+      if (c == 0x20) {
+        if (space || i == value.length - 1) return false;
+        space = true;
+      } else {
+        if (c < 0x20 ||
+            (c > 0x7e && c < 0x2e00) ||
+            c == 0x3000 ||
+            c == 0xfeff) {
+          return false;
+        }
+        space = false;
+      }
+    }
+    return true;
+  }
+
   String trimContextText(String value) {
-    final String collapsed = value.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final String collapsed = _hasCanonicalSpacing(value)
+        ? value
+        : value.replaceAll(_whitespace, ' ').trim();
     if (collapsed.length <= contextTextLimit) {
       return collapsed;
     }

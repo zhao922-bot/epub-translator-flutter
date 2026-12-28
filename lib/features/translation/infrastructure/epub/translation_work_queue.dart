@@ -8,11 +8,10 @@ import '../../domain/translation_pause.dart';
 /// enqueue child requests (which would deadlock when all permits are held).
 class TranslationRequestBudget {
   TranslationRequestBudget(int concurrency)
-    : limit = concurrency < 1 ? 1 : concurrency;
+    : _requests = TranslationConcurrencyLimit(concurrency);
 
-  final int limit;
-  int _active = 0;
-  final Queue<Completer<void>> _waiting = Queue<Completer<void>>();
+  final TranslationConcurrencyLimit _requests;
+  int get limit => _requests.limit;
   final Stopwatch _clock = Stopwatch()..start();
   Duration _cooldownUntil = Duration.zero;
   Duration _pacedUntil = Duration.zero;
@@ -52,7 +51,31 @@ class TranslationRequestBudget {
   Future<T> run<T>(
     Future<T> Function() request, {
     void Function()? throwIfCancelled,
-  }) async {
+  }) {
+    return _requests.run(() async {
+      final gate = TranslationPause.current;
+      if (gate != null) await gate.wait();
+      if (_clock.elapsed < _cooldownUntil || _clock.elapsed < _pacedUntil) {
+        await _waitForStart(throwIfCancelled);
+      } else {
+        throwIfCancelled?.call();
+      }
+      return request();
+    });
+  }
+}
+
+/// FIFO permits independent of network pacing and pause. A released slot is
+/// handed directly to the next waiter, including after a failed operation.
+class TranslationConcurrencyLimit {
+  TranslationConcurrencyLimit(int concurrency)
+    : limit = concurrency < 1 ? 1 : concurrency;
+
+  final int limit;
+  int _active = 0;
+  final Queue<Completer<void>> _waiting = Queue<Completer<void>>();
+
+  Future<T> run<T>(Future<T> Function() operation) async {
     if (_active < limit) {
       _active += 1;
     } else {
@@ -61,14 +84,7 @@ class TranslationRequestBudget {
       await ready.future;
     }
     try {
-      final gate = TranslationPause.current;
-      if (gate != null) await gate.wait();
-      if (_clock.elapsed < _cooldownUntil || _clock.elapsed < _pacedUntil) {
-        await _waitForStart(throwIfCancelled);
-      } else {
-        throwIfCancelled?.call();
-      }
-      return await request();
+      return await operation();
     } finally {
       if (_waiting.isEmpty) {
         _active -= 1;
@@ -89,6 +105,7 @@ class TranslationWorkQueue {
     required int concurrency,
     required Future<R> Function(T item, int index) process,
     void Function()? throwIfCancelled,
+    bool waitForResume = true,
   }) async {
     if (items.isEmpty) return <R>[];
     final int limit = concurrency < 1 ? 1 : concurrency;
@@ -100,7 +117,7 @@ class TranslationWorkQueue {
     Future<void> worker() async {
       while (failure == null && next < items.length) {
         try {
-          final gate = TranslationPause.current;
+          final gate = waitForResume ? TranslationPause.current : null;
           if (gate != null) {
             await gate.wait();
             if (failure != null || next >= items.length) return;

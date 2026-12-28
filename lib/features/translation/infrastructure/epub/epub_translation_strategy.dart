@@ -524,29 +524,43 @@ class _EpubTranslationStrategy {
           }
 
           final Map<String, String> okById = <String, String>{};
-          final List<ExtractedBlock> failedBlocks = <ExtractedBlock>[];
-          for (final ExtractedBlock block in batch.blocks) {
-            try {
-              final String? translated = translatedById[block.id];
-              if (translated == null || translated.isEmpty) {
-                throw const FormatException(
-                  'A translated block is missing from the batch response.',
-                );
-              }
-              final String locked =
-                  EpubChapterTranslator._lockAndValidateTranslatedBlock(
-                    config: config,
-                    block: block,
-                    translatedHtml: translated,
-                  );
-              okById[block.id] = locked;
-              await onValidated?.call(block.id, locked);
-            } on FormatException {
-              // Both structure and quality failures are local to this item.
-              failedBlocks.add(block);
-            }
-          }
-          return _BatchParseOutcome(okById: okById, failedBlocks: failedBlocks);
+          // This response was already paid for. Drain independent validated
+          // writes even when paused. Keep review callbacks serial, and retain
+          // source order for the failed subset sent to individual retries.
+          final failures = await const TranslationWorkQueue()
+              .map<ExtractedBlock, ExtractedBlock?>(
+                batch.blocks,
+                concurrency: config.semanticQualityCheck || onValidated == null
+                    ? 1
+                    : 4,
+                waitForResume: false,
+                process: (block, _) async {
+                  try {
+                    final String? translated = translatedById[block.id];
+                    if (translated == null || translated.isEmpty) {
+                      throw const FormatException(
+                        'A translated block is missing from the batch response.',
+                      );
+                    }
+                    final String locked =
+                        EpubChapterTranslator._lockAndValidateTranslatedBlock(
+                          config: config,
+                          block: block,
+                          translatedHtml: translated,
+                        );
+                    okById[block.id] = locked;
+                    await onValidated?.call(block.id, locked);
+                    return null;
+                  } on FormatException {
+                    // Both structure and quality failures are local to this item.
+                    return block;
+                  }
+                },
+              );
+          return _BatchParseOutcome(
+            okById: okById,
+            failedBlocks: failures.whereType<ExtractedBlock>().toList(),
+          );
         },
       );
       if (parsed.failedBlocks.isNotEmpty) {

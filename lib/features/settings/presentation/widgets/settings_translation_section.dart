@@ -10,15 +10,12 @@ import '../../application/settings_controller.dart';
 import 'glossary_library_dialog.dart';
 import 'settings_copy.dart';
 import 'settings_fields.dart';
-import 'settings_reasoning_controls.dart';
 import 'settings_sections.dart';
 import 'settings_slider.dart';
 import 'translation_profile_selector.dart';
 
 class SettingsTranslationSection extends ConsumerWidget {
-  const SettingsTranslationSection({super.key, this.commitPendingApiFields});
-
-  final Future<bool> Function()? commitPendingApiFields;
+  const SettingsTranslationSection({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -106,12 +103,7 @@ class SettingsTranslationSection extends ConsumerWidget {
           ExpansionTile(
             tilePadding: EdgeInsets.zero,
             title: Text(strings.advancedTuning),
-            children: [
-              _AdvancedTuning(
-                isRunActive: isRunActive,
-                commitPendingApiFields: commitPendingApiFields,
-              ),
-            ],
+            children: [_AdvancedTuning(isRunActive: isRunActive)],
           ),
           const SizedBox(height: 4),
           Text(
@@ -154,13 +146,9 @@ class _TuningPresetSelector extends ConsumerWidget {
 }
 
 class _AdvancedTuning extends ConsumerStatefulWidget {
-  const _AdvancedTuning({
-    required this.isRunActive,
-    this.commitPendingApiFields,
-  });
+  const _AdvancedTuning({required this.isRunActive});
 
   final bool isRunActive;
-  final Future<bool> Function()? commitPendingApiFields;
 
   @override
   ConsumerState<_AdvancedTuning> createState() => _AdvancedTuningState();
@@ -212,7 +200,6 @@ class _AdvancedTuningState extends ConsumerState<_AdvancedTuning> {
   @override
   Widget build(BuildContext context) {
     final isRunActive = widget.isRunActive;
-    final commitPendingApiFields = widget.commitPendingApiFields;
     final strings = ref.watch(appStringsProvider);
     final controller = ref.read(settingsProvider.notifier);
     final config = ref.watch(
@@ -230,10 +217,6 @@ class _AdvancedTuningState extends ConsumerState<_AdvancedTuning> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SettingsReasoningControls(
-          enabled: !isRunActive,
-          commitPendingApiFields: commitPendingApiFields,
-        ),
         SettingsSlider(
           inputKey: const ValueKey('settings-maxOutputTokens'),
           select: (c) => c.maxOutputTokens.toDouble(),

@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import '../../domain/models/translation_config.dart';
 import '../translation_cache_store.dart';
 import '../../../../shared/logging/app_logger.dart';
+import 'translation_progress_persistence.dart';
 
 /// Metadata shares the bounded, atomic, checksummed cache with block HTML.
 /// Base64 keeps JSON values distinct from HTML character-reference validation.
@@ -61,7 +62,8 @@ class TranslationArtifactCache {
 
   Future<void> write(String key, Map<String, dynamic> payload) async {
     try {
-      await store.putBlockTranslation(
+      await TranslationProgressPersistence.writeBlock(
+        store,
         key,
         jsonEncode({
           'artifactVersion': 1,

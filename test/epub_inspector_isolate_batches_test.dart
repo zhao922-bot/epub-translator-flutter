@@ -10,6 +10,7 @@ import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:epub_translator_flutter/features/translation/domain/models/inspected_chapter.dart';
 import 'package:epub_translator_flutter/features/translation/domain/models/translation_job.dart';
+import 'package:epub_translator_flutter/features/translation/domain/models/translation_run_estimate.dart';
 import 'package:epub_translator_flutter/features/translation/domain/repositories/translation_repository.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/epub/epub_html_extractor.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/epub/epub_inspector.dart';
@@ -35,7 +36,29 @@ class _WorkerCheckingExtractor extends EpubHtmlExtractor {
   }
 }
 
-Future<File> _book(Directory temp, {bool brokenLast = false}) async {
+// Each worker receives a fresh isolate copy. Its local counter exposes batch
+// boundaries without depending on process timing or private inspector APIs.
+class _BatchCountingExtractor extends EpubHtmlExtractor {
+  int seen = 0;
+
+  @override
+  InspectedChapter inspectChapterBytes({
+    required String chapterPath,
+    required List<int> bytes,
+  }) {
+    seen++;
+    return super
+        .inspectChapterBytes(chapterPath: chapterPath, bytes: bytes)
+        .copyWith(body: seen.toString());
+  }
+}
+
+Future<File> _book(
+  Directory temp, {
+  bool brokenLast = false,
+  int count = 9,
+  Map<int, int> padding = const {},
+}) async {
   final archive = Archive()
     ..addFile(
       ArchiveFile.string(
@@ -46,19 +69,19 @@ Future<File> _book(Directory temp, {bool brokenLast = false}) async {
     ..addFile(
       ArchiveFile.string('OPS/book.opf', '''
 <package><manifest>
-${List.generate(9, (i) => '<item id="c$i" href="c$i.xhtml" media-type="application/xhtml+xml"/>').join()}
+${List.generate(count, (i) => '<item id="c$i" href="c$i.xhtml" media-type="application/xhtml+xml"/>').join()}
 </manifest><spine>
-${List.generate(9, (i) => '<itemref idref="c$i"/>').join()}
+${List.generate(count, (i) => '<itemref idref="c$i"/>').join()}
 <itemref idref="unknown"/></spine></package>'''),
     );
-  for (int i = 0; i < 9; i++) {
+  for (int i = 0; i < count; i++) {
     if (i == 2) continue; // A missing file within the first batch.
     archive.addFile(
       ArchiveFile.string(
         'OPS/c$i.xhtml',
         brokenLast && i == 4
             ? '<?xml version="1.0" encoding="GBK"?><html/>'
-            : '<html><head><title>Chapter $i</title></head><body><p>Hello $i<br/>world.</p><p>中文。</p></body></html>',
+            : '<html><head><title>Chapter $i</title></head><body><p>Hello $i<br/>world.</p><p>中文。</p>${" " * (padding[i] ?? 0)}</body></html>',
       ),
     );
   }
@@ -272,6 +295,77 @@ void main() {
         expect(chapter.sourceIdentity?.sha256, hash);
         expect(chapter.sourceIdentity?.inputPath, file.absolute.path);
       }
+    },
+  );
+
+  test(
+    'worker summaries align with surviving chapters even when some were skipped',
+    () async {
+      final file = await _book(temp, count: 44);
+      final result = await EpubInspector().inspect(
+        inputPath: file.path,
+        outputDirectory: temp.path,
+        cancelToken: CancelToken(),
+        estimateChunkSize: 720,
+      );
+      expect(result.chapterEstimates, hasLength(43));
+      for (final (i, chapter) in result.chapters.indexed) {
+        final summary = result.chapterEstimates[i];
+        final expected = ChapterEstimate.measure(chapter, 720);
+        expect(summary.chunkSize, 720);
+        expect(summary.sourceChars, expected.sourceChars);
+        expect(summary.inputTokens, expected.inputTokens);
+        expect(summary.apiBatches, expected.apiBatches);
+      }
+    },
+  );
+
+  test(
+    'short files share a worker after the first cancellation point, with a cap',
+    () async {
+      final file = await _book(temp, count: 38);
+      final result = await EpubInspector(extractor: _BatchCountingExtractor())
+          .inspect(
+            inputPath: file.path,
+            outputDirectory: temp.path,
+            cancelToken: CancelToken(),
+          );
+      expect(result.chapters.map((c) => int.parse(c.body)), [
+        1,
+        2,
+        3,
+        ...List.generate(32, (i) => i + 1),
+        1,
+        2,
+      ]);
+    },
+  );
+
+  test(
+    'batch byte limit splits large chapters and makes progress on oversized ones',
+    () async {
+      final file = await _book(
+        temp,
+        count: 10,
+        padding: {4: 70 * 1024, 5: 72 * 1024, 7: 140 * 1024},
+      );
+      final result = await EpubInspector(extractor: _BatchCountingExtractor())
+          .inspect(
+            inputPath: file.path,
+            outputDirectory: temp.path,
+            cancelToken: CancelToken(),
+          );
+      expect(result.chapters.map((c) => int.parse(c.body)), [
+        1,
+        2,
+        3,
+        1,
+        1,
+        2,
+        1,
+        1,
+        2,
+      ]);
     },
   );
 

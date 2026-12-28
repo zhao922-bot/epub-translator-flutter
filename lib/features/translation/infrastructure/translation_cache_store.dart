@@ -244,6 +244,24 @@ class TranslationCacheStore {
     await cleanStaleAtomicTempFiles(directory);
   }
 
+  static bool _isMissingPath(FileSystemException error) {
+    // ENOENT on POSIX, ERROR_FILE_NOT_FOUND / ERROR_PATH_NOT_FOUND on Windows.
+    final code = error.osError?.errorCode;
+    return code == 2 || (Platform.isWindows && code == 3);
+  }
+
+  /// Read-only preflight shortcut. Stop on the first entry. If the directory
+  /// cannot be inspected, let normal per-file verification handle the error.
+  Future<bool> isBlockCacheEmpty() async {
+    final root = await _cacheRoot();
+    final blocks = Directory(path.join(root.path, 'blocks'));
+    try {
+      return await blocks.list(followLinks: false).isEmpty;
+    } on FileSystemException catch (error) {
+      return _isMissingPath(error);
+    }
+  }
+
   Future<String?> getBlockTranslation(String cacheKey) async {
     final File file = await _blockCacheFile(cacheKey);
     try {
@@ -270,10 +288,7 @@ class TranslationCacheStore {
       validateEpubXmlMarkup(payload);
       return payload;
     } on FileSystemException catch (error) {
-      // ENOENT on POSIX; ERROR_FILE_NOT_FOUND / ERROR_PATH_NOT_FOUND on
-      // Windows. Other failures remain unreadable-cache errors to callers.
-      final code = error.osError?.errorCode;
-      if (code == 2 || (Platform.isWindows && code == 3)) return null;
+      if (_isMissingPath(error)) return null;
       rethrow;
     }
   }

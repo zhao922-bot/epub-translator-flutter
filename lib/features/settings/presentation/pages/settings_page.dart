@@ -94,12 +94,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
           ),
           SettingsApiSection(key: _apiSection),
           const SizedBox(height: 14),
-          SettingsTranslationSection(
-            key: _translationSection,
-            commitPendingApiFields: () =>
-                _apiSection.currentState?.commitPendingFields() ??
-                Future<bool>.value(true),
-          ),
+          SettingsTranslationSection(key: _translationSection),
           const SizedBox(height: 28),
           SettingsAppearanceSection(key: _appearanceSection),
           const SizedBox(height: 14),

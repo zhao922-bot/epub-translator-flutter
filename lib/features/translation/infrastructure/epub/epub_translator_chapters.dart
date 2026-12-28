@@ -463,6 +463,7 @@ extension _EpubSessionChapters on _EpubTranslationSession {
       throwIfCancelled: throwIfCancelled,
       process: (TranslationBlockBatch batch, int batchIndex) async {
         final int batchNumber = batchIndex + 1;
+        final blocksById = {for (final block in batch.blocks) block.id: block};
         final Stopwatch apiStopwatch = Stopwatch()..start();
         final List<String> translated = await _strategy.translateBlockBatch(
           dio: dio,
@@ -480,7 +481,7 @@ extension _EpubSessionChapters on _EpubTranslationSession {
                 },
           rememberReusable: incrementalCache?.remember,
           onValidated: (String id, String html) async {
-            final block = batch.blocks.firstWhere((b) => b.id == id);
+            final block = blocksById[id]!;
             final Stopwatch stopwatch = Stopwatch()..start();
             if (await putValidated(cacheKeyForBlock(block), html)) {
               chapterCacheWrites += 1;

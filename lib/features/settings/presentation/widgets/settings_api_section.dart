@@ -9,7 +9,12 @@ import '../../../translation/domain/models/translation_config.dart';
 import '../../application/api_profile_service.dart';
 import '../../application/custom_endpoint_template.dart';
 import '../../application/settings_controller.dart';
+import '../../infrastructure/model_catalog.dart';
 import 'api_profiles_dialog.dart';
+import 'model_picker_dialog.dart';
+import 'reasoning_probe_dialog.dart';
+import 'reasoning_probe_copy.dart';
+import 'settings_reasoning_controls.dart';
 import 'settings_copy.dart';
 import 'settings_fields.dart';
 import 'settings_sections.dart';
@@ -124,6 +129,49 @@ class SettingsApiSectionState extends ConsumerState<SettingsApiSection> {
     }
   }
 
+  Future<void> _openModelTool({bool probe = false}) async {
+    if (_committingConnectionFields ||
+        ref.read(connectionTestProvider).isLoading) {
+      return;
+    }
+    setState(() => _committingConnectionFields = true);
+    try {
+      FocusManager.instance.primaryFocus?.unfocus();
+      if (!await commitPendingFields() || !mounted) return;
+      final controller = ref.read(settingsProvider.notifier);
+      if (!controller.canTestConnection ||
+          ref.read(translationDashboardProvider).isRunActive) {
+        return;
+      }
+      final config = ref.read(settingsProvider);
+      if (probe) {
+        if (ref.read(connectionTestProvider).isLoading) return;
+        await showDialog<void>(
+          context: context,
+          builder: (_) => ReasoningProbeDialog(config: config),
+        );
+        return;
+      }
+      final model = await showDialog<AvailableModel>(
+        context: context,
+        builder: (_) => ModelPickerDialog(config: config),
+      );
+      if (!mounted ||
+          model == null ||
+          ref.read(translationDashboardProvider).isRunActive ||
+          !ref.read(settingsProvider).sameModelConnection(config)) {
+        return;
+      }
+      await controller.setModel(
+        model.id,
+        fetchedFor: config,
+        advertised: model.effortInfo,
+      );
+    } finally {
+      if (mounted) setState(() => _committingConnectionFields = false);
+    }
+  }
+
   Future<void> _testConnection() async {
     if (_committingConnectionFields ||
         !ref.read(settingsProvider.notifier).canTestConnection) {
@@ -180,6 +228,12 @@ class SettingsApiSectionState extends ConsumerState<SettingsApiSection> {
       ApiProviderSelection.custom => ApiProviderPreset.custom,
     };
     final endpointEditingEnabled = !isRunActive && !_committingConnectionFields;
+    final canUseModelTools =
+        settingsLoaded &&
+        endpointEditingEnabled &&
+        !connectionTestState.isLoading &&
+        !config.apiKeyReadFailed &&
+        !config.proxyReadFailed;
     return SettingsSection(
       title: strings.apiSection,
       icon: Icons.cloud_outlined,
@@ -313,22 +367,64 @@ class SettingsApiSectionState extends ConsumerState<SettingsApiSection> {
             ),
           ),
           const SizedBox(height: 10),
-          SettingsTextField(
-            key: _connectionFields[2],
-            strings: strings,
-            fieldKey: const ValueKey<String>('settings-model'),
-            // Common identifiers contain dots, slashes and hyphens.
-            keyboardType: TextInputType.url,
-            readOnly: _committingConnectionFields,
-            value: config.model,
-            onChanged: controller.setModel,
-            onCommit: controller.setModel,
-            resetKey: config.providerRevision,
-            enabled: !isRunActive,
-            decoration: InputDecoration(
-              labelText: strings.model,
-              prefixIcon: const Icon(Icons.memory_rounded),
-              isDense: true,
+          LayoutBuilder(
+            builder: (context, box) {
+              final compact =
+                  box.maxWidth <
+                  MediaQuery.textScalerOf(
+                    context,
+                  ).scale(strings.isChinese ? 275 : 315);
+              final fetch = TextButton(
+                key: const ValueKey('settings-fetch-models'),
+                onPressed: canUseModelTools ? _openModelTool : null,
+                child: Text(strings.fetchModels),
+              );
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  SettingsTextField(
+                    key: _connectionFields[2],
+                    strings: strings,
+                    fieldKey: const ValueKey<String>('settings-model'),
+                    // Common identifiers contain dots, slashes and hyphens.
+                    keyboardType: TextInputType.url,
+                    readOnly: _committingConnectionFields,
+                    value: config.model,
+                    onChanged: controller.setModel,
+                    onCommit: controller.setModel,
+                    resetKey: config.providerRevision,
+                    enabled: !isRunActive,
+                    decoration: InputDecoration(
+                      labelText: strings.model,
+                      prefixIcon: const Icon(Icons.memory_rounded),
+                      suffixIcon: compact
+                          ? null
+                          : Padding(
+                              padding: const EdgeInsetsDirectional.only(end: 4),
+                              child: fetch,
+                            ),
+                      isDense: true,
+                    ),
+                  ),
+                  if (compact) fetch,
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 12),
+          SettingsReasoningControls(
+            enabled: endpointEditingEnabled && settingsLoaded,
+            commitPendingApiFields: commitPendingFields,
+          ),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              key: const ValueKey('probe-open'),
+              onPressed: canUseModelTools
+                  ? () => _openModelTool(probe: true)
+                  : null,
+              icon: const Icon(Icons.fact_check_outlined, size: 18),
+              label: Text(strings.probeTitle),
             ),
           ),
           const SizedBox(height: 10),

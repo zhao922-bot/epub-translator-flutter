@@ -549,10 +549,7 @@ class TranslationApiClient {
     // Dio concatenates baseUrl and a relative path as strings. Construct the
     // absolute endpoint first so a base query/fragment cannot absorb the path.
     final Uri base = Uri.parse(dio.options.baseUrl);
-    final Uri endpoint = base.replace(
-      path: '${base.path.replaceAll(RegExp(r'/+$'), '')}/chat/completions',
-      fragment: '',
-    );
+    final Uri endpoint = chatCompletionsEndpoint(base);
     final request = Map<String, dynamic>.from(data);
     final budgetedBody = request.remove('_folioFerryBudgetedBody') == true;
     final bodyRepair = request.remove('_folioFerryBodyRepair') == true;
@@ -1448,6 +1445,27 @@ class TranslationApiClient {
     if (uri == null) throw const FormatException('Invalid API base URL.');
     return uri.toString();
   }
+
+  /// Stricter validation for user-initiated discovery and capability probes.
+  Uri validatedBaseUri(String input) {
+    if (input.trim().isEmpty || RegExp(r'[\s\\：／。．]').hasMatch(input.trim())) {
+      throw const FormatException('Invalid API address.');
+    }
+    final uri = Uri.parse(normalizedBaseUrl(input));
+    if (!{'http', 'https'}.contains(uri.scheme) ||
+        uri.host.isEmpty ||
+        uri.port < 1 ||
+        uri.port > 65535 ||
+        uri.userInfo.isNotEmpty) {
+      throw const FormatException('Invalid API address.');
+    }
+    return uri;
+  }
+
+  static Uri chatCompletionsEndpoint(Uri base) => base.replace(
+    path: '${base.path.replaceAll(RegExp(r'/+$'), '')}/chat/completions',
+    fragment: '',
+  );
 
   String lockedGlossaryInstruction(TranslationConfig config) {
     final String glossary = config.lockedGlossary.trim();

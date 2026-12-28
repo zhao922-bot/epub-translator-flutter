@@ -13,6 +13,7 @@ import '../../../../shared/logging/app_logger.dart';
 import '../../domain/models/inspection_result.dart';
 import '../../domain/models/inspected_chapter.dart';
 import '../../domain/models/translation_job.dart';
+import '../../domain/models/translation_run_estimate.dart';
 import '../../domain/models/translation_config.dart';
 import '../../domain/repositories/translation_repository.dart';
 import '../epub_isolate_worker.dart';
@@ -53,6 +54,7 @@ class EpubInspector {
     TranslationProgressCallback? onProgress,
     TranslationCancellationCheck? isCancelled,
     AppStrings? strings,
+    int? estimateChunkSize,
   }) async {
     // Per-call strings win over the constructor default so the repository
     // can localize with the run's UI language.
@@ -211,20 +213,26 @@ class EpubInspector {
     final publicationIdentifier = _publicationIdentifier(opfDocument);
     final sourceDigests = <String, String>{};
     final List<InspectedChapter> chapters = <InspectedChapter>[];
+    final chapterEstimates = <ChapterEstimate>[];
     final List<String> missingChapterFiles = <String>[];
     int totalBlocks = 0;
-    // Keep each transfer bounded and await it before starting the next batch:
-    // progress listeners can cancel without queuing the rest of the book.
-    const int batchSize = 4;
-    for (int start = 0; start < chapterPaths.length; start += batchSize) {
+    // Publish the first progress quickly, then amortize worker startup over
+    // short files. Bound transfers by uncompressed bytes as well as file
+    // count. A chapter larger than the limit gets a worker to itself.
+    const maxBatchBytes = 128 * 1024;
+    for (int start = 0; start < chapterPaths.length;) {
       throwIfCancelled();
-      final int end = (start + batchSize < chapterPaths.length)
-          ? start + batchSize
-          : chapterPaths.length;
-      final Map<String, List<int>> batch = <String, List<int>>{};
-      for (int index = start; index < end; index += 1) {
-        final String chapterPath = chapterPaths[index];
-        final List<int>? chapterBytes = files[chapterPath];
+      final int maxFiles = start == 0 ? 4 : 32;
+      final batch = <String, List<int>>{};
+      int totalBytes = 0;
+      int end = start;
+      while (end < chapterPaths.length && end - start < maxFiles) {
+        final chapterPath = chapterPaths[end];
+        final chapterBytes = files[chapterPath];
+        final size = chapterBytes?.length ?? 0;
+        if (end > start && totalBytes + size > maxBatchBytes) break;
+        end++;
+        totalBytes += size;
         if (chapterBytes == null) {
           missingChapterFiles.add(chapterPath);
         } else {
@@ -235,16 +243,19 @@ class EpubInspector {
           ? (
               chapters: const <InspectedChapter>[],
               sourceDigests: const <String, String>{},
+              estimates: const <ChapterEstimate>[],
             )
           : await EpubIsolateWorker.inspectChapterBatchCancellable(
               chapters: batch,
               extractor: _extractor,
               fingerprintChapters: publicationIdentifier == null,
+              estimateChunkSize: estimateChunkSize,
               isCancelled: () =>
                   cancelToken.isCancelled || (isCancelled?.call() ?? false),
             );
       throwIfCancelled();
       sourceDigests.addAll(indexed.sourceDigests);
+      chapterEstimates.addAll(indexed.estimates);
       int resultIndex = 0;
       for (int index = start; index < end; index += 1) {
         throwIfCancelled();
@@ -277,6 +288,7 @@ class EpubInspector {
       for (final String chapterPath in batch.keys) {
         files.remove(chapterPath);
       }
+      start = end;
       throwIfCancelled();
     }
 
@@ -376,6 +388,7 @@ class EpubInspector {
     return InspectionResult(
       job: inspectedJob,
       chapters: chapters,
+      chapterEstimates: chapterEstimates,
       warnings: warnings,
     );
   }

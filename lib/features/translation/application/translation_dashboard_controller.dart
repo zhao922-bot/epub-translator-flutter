@@ -875,6 +875,7 @@ class TranslationDashboardController
         runEstimate: _buildEstimate(
           chapters: inspectedChapters,
           job: inspectedJob,
+          initialEstimates: result.chapterEstimates,
         ),
         inspectedChapters: inspectedChapters,
         draftStatus: replaced ? ChapterDraftStatus.changed : draft?.status,
@@ -1801,7 +1802,9 @@ class TranslationDashboardController
     List<InspectedChapter>? chapters,
     TranslationConfig? config,
     TranslationJob? job,
+    List<ChapterEstimate> initialEstimates = const [],
   }) => _estimateMemoizer.build(
+    initialEstimates: initialEstimates,
     sourceChapters: chapters ?? state.inspectedChapters,
     stateChapters: state.inspectedChapters,
     config: config ?? state.config,

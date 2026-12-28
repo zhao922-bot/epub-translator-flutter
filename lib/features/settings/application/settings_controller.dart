@@ -9,6 +9,9 @@ import '../../translation/domain/models/translation_profile.dart';
 import '../../translation/domain/repositories/translation_repository.dart';
 import '../../translation/infrastructure/repositories/epub_translation_repository.dart';
 import '../infrastructure/api_profile_store.dart';
+import '../infrastructure/model_catalog.dart';
+import '../infrastructure/reasoning_probe_client.dart';
+import '../infrastructure/reasoning_probe_store.dart';
 import 'api_profile.dart';
 import 'connection_test_controller.dart';
 import 'custom_endpoint_template.dart';
@@ -95,6 +98,9 @@ Set<String> _changedFields(TranslationConfig before, TranslationConfig after) {
     changed.add('lockedGlossary');
   }
   if (before.httpProxy != after.httpProxy) changed.add('httpProxy');
+  if (before.modelReasoning != after.modelReasoning) {
+    changed.add('modelReasoning');
+  }
   if (before.prices != after.prices) changed.add('modelPrices');
   if (before.maxBookTokens != after.maxBookTokens) changed.add('maxBookTokens');
   if (before.tokenSavingMode != after.tokenSavingMode) {
@@ -1111,14 +1117,16 @@ class SettingsController extends StateNotifier<TranslationConfig> {
     final String editTimeModel = state.model;
     return _update((config) {
       final String nextUrl = value.trim();
-      return config.copyWith(
-        apiProviderSelection: ApiProviderSelection.custom,
-        apiBaseUrl: nextUrl,
-        customApiBaseUrl: nextUrl,
-        customApiKey: editTimeKey,
-        apiKey: editTimeKey,
-        customModel: editTimeModel,
-      );
+      return config
+          .copyWith(
+            apiProviderSelection: ApiProviderSelection.custom,
+            apiBaseUrl: nextUrl,
+            customApiBaseUrl: nextUrl,
+            customApiKey: editTimeKey,
+            apiKey: editTimeKey,
+            customModel: editTimeModel,
+          )
+          .selectReasoningFrom(config);
     }, connectionEdit: true);
   }
 
@@ -1138,12 +1146,14 @@ class SettingsController extends StateNotifier<TranslationConfig> {
       return config;
     }
     providerSelectionRevision++;
-    return config.copyWith(
-      apiBaseUrl: template.baseUrl,
-      customApiBaseUrl: template.baseUrl,
-      model: template.model,
-      customModel: template.model,
-    );
+    return config
+        .copyWith(
+          apiBaseUrl: template.baseUrl,
+          customApiBaseUrl: template.baseUrl,
+          model: template.model,
+          customModel: template.model,
+        )
+        .selectReasoningFrom(config);
   }, connectionEdit: true);
 
   Future<bool> setApiKey(String value) => _update(
@@ -1161,14 +1171,28 @@ class SettingsController extends StateNotifier<TranslationConfig> {
     },
   );
 
-  Future<bool> setModel(String value) => _update((config) {
+  Future<bool> setModel(
+    String value, {
+    TranslationConfig? fetchedFor,
+    ModelEffortInfo? advertised,
+  }) => _update((config) {
+    if (fetchedFor != null && !config.sameModelConnection(fetchedFor)) {
+      return config;
+    }
     final String nextModel = value.trim();
-    return config.copyWith(
-      model: nextModel,
-      customModel: config.apiProviderSelection == ApiProviderSelection.custom
-          ? nextModel
-          : null,
-    );
+    return config
+        .copyWith(
+          model: nextModel,
+          customModel:
+              config.apiProviderSelection == ApiProviderSelection.custom
+              ? nextModel
+              : null,
+        )
+        .selectReasoningFrom(
+          config,
+          refreshed: fetchedFor != null,
+          advertised: advertised,
+        );
   }, connectionEdit: true);
 
   Future<bool> setModelPrice(String key, ModelPricing? price) =>
@@ -1255,23 +1279,55 @@ class SettingsController extends StateNotifier<TranslationConfig> {
   Future<void> setStyleProfileEnabled(bool value) =>
       _update((config) => config.copyWith(styleProfileEnabled: value));
 
-  Future<void> setReasoningEffort(ModelReasoningEffort value) =>
-      _update((config) => config.copyWith(reasoningEffort: value));
+  Future<void> setReasoningEffort(ModelReasoningEffort value) {
+    final route = state.reasoningRoute;
+    return _update((config) {
+      if (config.reasoningRoute != route) return config;
+      if (ModelReasoningEffort.wireValues.contains(value) &&
+          !config.capabilities.supportedEfforts.contains(value)) {
+        return config;
+      }
+      return config.copyWith(
+        reasoningEffort: value,
+        thinkingMode: config.thinkingMode == ModelThinkingMode.disabled
+            ? ModelThinkingMode.automatic
+            : config.thinkingMode,
+      );
+    }, connectionEdit: true);
+  }
 
-  Future<void> setThinkingMode(ModelThinkingMode value) =>
-      _update((config) => config.copyWith(thinkingMode: value));
+  Future<void> setThinkingMode(ModelThinkingMode value) {
+    final route = state.reasoningRoute;
+    return _update(
+      (config) => config.reasoningRoute == route
+          ? config.copyWith(
+              thinkingMode: value,
+              reasoningEffort:
+                  config.reasoningEffort == ModelReasoningEffort.providerDefault
+                  ? ModelReasoningEffort.automatic
+                  : config.reasoningEffort,
+            )
+          : config,
+      connectionEdit: true,
+    );
+  }
 
   Future<void> setCustomReasoning(CustomReasoningParameters parameters) =>
       _update((config) {
-        if (config.apiProviderSelection != ApiProviderSelection.custom ||
-            !parameters.matches(config.apiBaseUrl, config.model)) {
+        if (!parameters.matches(config.apiBaseUrl, config.model)) {
           return config;
         }
-        return config.copyWith(
+        final next = config.copyWith(
           reasoningEffort: ModelReasoningEffort.custom,
           customReasoning: parameters,
+          thinkingMode:
+              parameters.field.isEffort &&
+                  config.thinkingMode == ModelThinkingMode.disabled
+              ? ModelThinkingMode.automatic
+              : config.thinkingMode,
         );
-      });
+        return next.capabilities.acceptsSavedCustom ? next : config;
+      }, connectionEdit: true);
   Future<void> setMaxOutputTokens(double value) => _update(
     (config) =>
         config.copyWith(maxOutputTokens: value.round().clamp(512, 32768)),
@@ -1318,7 +1374,7 @@ class SettingsController extends StateNotifier<TranslationConfig> {
   Future<void> applyApiProviderPreset(ApiProviderPreset preset) =>
       _update((config) {
         providerSelectionRevision++;
-        return preset.applyTo(config);
+        return preset.applyTo(config).selectReasoningFrom(config);
       }, connectionEdit: true);
 
   Future<void> reduceConcurrencyForRateLimit() => _update((config) {

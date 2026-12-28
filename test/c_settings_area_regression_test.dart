@@ -2,6 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:dio/dio.dart' show CancelToken;
+import 'package:epub_translator_flutter/features/settings/application/reasoning_probe.dart';
+import 'package:epub_translator_flutter/features/settings/infrastructure/model_catalog.dart';
+import 'package:epub_translator_flutter/features/settings/infrastructure/reasoning_probe_client.dart';
+import 'package:epub_translator_flutter/features/settings/infrastructure/reasoning_probe_store.dart';
 import 'package:epub_translator_flutter/features/settings/application/custom_endpoint_template.dart';
 import 'package:epub_translator_flutter/features/settings/application/settings_controller.dart';
 import 'package:epub_translator_flutter/features/settings/infrastructure/settings_store.dart';
@@ -74,6 +79,77 @@ class _Secrets implements SettingsSecretStore {
       write(SettingsSecretSlot.proxy, null);
 }
 
+class _Catalog extends ModelCatalog {
+  final requests = <TranslationConfig>[];
+  final tokens = <CancelToken?>[];
+  final results = <Completer<List<AvailableModel>>>[];
+  @override
+  Future<List<AvailableModel>> fetch(
+    TranslationConfig config, {
+    CancelToken? cancelToken,
+  }) {
+    requests.add(config);
+    tokens.add(cancelToken);
+    return results.removeAt(0).future;
+  }
+}
+
+class _Probe extends ReasoningProbeClient {
+  final runs = <ProbePlan>[];
+  final tokens = <CancelToken>[];
+  final results = <Completer<ProbeReport?>>[];
+
+  @override
+  Future<ProbeReport?> run(
+    ProbePlan plan, {
+    required Iterable<ProbeChoice> selected,
+    required CancelToken cancelToken,
+    void Function(int, int)? onProgress,
+  }) {
+    runs.add(plan);
+    tokens.add(cancelToken);
+    final chosen = plan.select(selected);
+    onProgress?.call(1, 2 * chosen.length);
+    if (results.isNotEmpty) return results.removeAt(0).future;
+    return Future.value(
+      ProbeReport(DateTime.utc(2026, 12, 28, 3, 45), [
+        for (final option in chosen)
+          ProbeRow(
+            option,
+            List.filled(
+              2,
+              ProbeSample.count(
+                option.off
+                    ? 0
+                    : option.value == 'low'
+                    ? 23
+                    : 121,
+              ),
+            ),
+          ),
+      ]),
+    );
+  }
+}
+
+class _ProbeHistory extends ReasoningProbeStore {
+  final saved = <String, ProbeReport>{};
+  bool failWrite = false;
+  @override
+  Future<ProbeReport?> load(TranslationConfig config) async =>
+      saved[config.reasoningRoute];
+  @override
+  Future<void> save(TranslationConfig config, ProbeReport report) async {
+    if (failWrite) throw StateError('secret storage path');
+    saved[config.reasoningRoute] = report;
+  }
+
+  @override
+  Future<void> clear(TranslationConfig config) async {
+    saved.remove(config.reasoningRoute);
+  }
+}
+
 class _DelayedStore extends SettingsStore {
   final loading = Completer<TranslationConfig>();
   final saved = <TranslationConfig>[];
@@ -112,12 +188,22 @@ Future<File> _file() async {
   return File('${dir.path}/settings.json');
 }
 
-ProviderContainer _container(SettingsStore store, {_Repository? repository}) {
+ProviderContainer _container(
+  SettingsStore store, {
+  _Repository? repository,
+  ModelCatalog? catalog,
+  _Probe? probe,
+  _ProbeHistory? probeHistory,
+}) {
   final container = ProviderContainer(
     overrides: [
       settingsStoreProvider.overrideWithValue(store),
       jobHistoryStoreProvider.overrideWithValue(_History()),
       sessionPathStoreProvider.overrideWithValue(MemorySessionPathStore()),
+      if (catalog != null) modelCatalogProvider.overrideWithValue(catalog),
+      if (probe != null) reasoningProbeClientProvider.overrideWithValue(probe),
+      if (probeHistory != null)
+        reasoningProbeStoreProvider.overrideWithValue(probeHistory),
       if (repository != null)
         settingsRepositoryProvider.overrideWithValue(repository),
     ],
@@ -174,6 +260,635 @@ void main() {
       expect(find.textContaining('full-width punctuation'), findsNothing);
       expect(repository.tested, isEmpty);
       await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  test(
+    'model changes remember reasoning by endpoint and ID across a settings round trip',
+    () async {
+      final store = _DelayedStore()
+        ..loading.complete(TranslationConfig.defaults());
+      final container = _container(store);
+      final controller = container.read(settingsProvider.notifier);
+      await controller.ready;
+      await controller.setReasoningEffort(ModelReasoningEffort.max);
+      await controller.setThinkingMode(ModelThinkingMode.enabled);
+      await controller.setModel('unseen');
+      expect(store.saved.last.reasoningEffort, ModelReasoningEffort.automatic);
+      expect(store.saved.last.thinkingMode, ModelThinkingMode.automatic);
+      expect(store.saved.last.capabilities.reasoningParameters, isEmpty);
+      await controller.setApiBaseUrl('https://other.example/v1');
+      await controller.setModel('deepseek-v4-flash');
+      expect(store.saved.last.capabilities.reasoningParameters, isEmpty);
+      final custom = CustomReasoningParameters.forEndpoint(
+        baseUrl: store.saved.last.apiBaseUrl,
+        model: store.saved.last.model,
+        field: CustomReasoningField.thinkingBudget,
+        value: '2048',
+      )!;
+      await controller.setCustomReasoning(custom);
+      await controller.applyApiProviderPreset(ApiProviderPreset.deepseek);
+      expect(store.saved.last.reasoningEffort, ModelReasoningEffort.max);
+      expect(store.saved.last.thinkingMode, ModelThinkingMode.enabled);
+      final json = store.saved.last.toJson();
+      expect(
+        jsonEncode(json['modelReasoning']),
+        isNot(contains('other.example')),
+      );
+      final loaded = _DelayedStore()
+        ..loading.complete(TranslationConfig.fromJson(json));
+      final restored = _container(loaded).read(settingsProvider.notifier);
+      await restored.ready;
+      await restored.applyApiProviderPreset(ApiProviderPreset.custom);
+      expect(loaded.saved.last.capabilities.reasoningParameters, {
+        'thinking_budget': 2048,
+      });
+      await restored.setModel('other');
+      expect(loaded.saved.last.capabilities.reasoningParameters, isEmpty);
+      await restored.setModel('deepseek-v4-flash');
+      expect(loaded.saved.last.capabilities.reasoningParameters, {
+        'thinking_budget': 2048,
+      });
+    },
+  );
+
+  testWidgets(
+    'fetch is explicit, uses pending URL and key, filters and applies an unseen model',
+    (tester) async {
+      final catalog = _Catalog();
+      final store = _DelayedStore()
+        ..loading.complete(
+          TranslationConfig.defaults().copyWith(
+            apiProviderSelection: ApiProviderSelection.custom,
+            model: '',
+          ),
+        );
+      final container = _container(store, catalog: catalog);
+      await container.read(settingsProvider.notifier).ready;
+      await _page(tester, container);
+      await tester.pumpAndSettle();
+      final fetch = find.byKey(const ValueKey('settings-fetch-models'));
+      final url = find.byKey(const ValueKey('settings-api-base-url'));
+      final key = find.byKey(const ValueKey('settings-api-key'));
+      expect(find.byType(DropdownButton<ModelReasoningEffort>), findsOneWidget);
+      expect(catalog.requests, isEmpty);
+      await tester.enterText(url, 'https://openrouter.ai/api/v1');
+      await tester.enterText(key, 'fixture-key');
+      final data = Completer<List<AvailableModel>>();
+      catalog.results.add(data);
+      await tester.ensureVisible(fetch);
+      await tester.tap(fetch);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 320));
+      expect(catalog.requests.single.apiKey, 'fixture-key');
+      expect(
+        catalog.requests.single.apiBaseUrl,
+        'https://openrouter.ai/api/v1',
+      );
+      expect(catalog.requests.single.model, isEmpty);
+      final info = ModelEffortInfo.fromModel(
+        Uri.parse(catalog.requests.single.apiBaseUrl),
+        {
+          'reasoning': {
+            'supported_efforts': ['low', 'high', 'ultra'],
+            'mandatory': true,
+          },
+        },
+      );
+      data.complete([
+        const AvailableModel('older-model'),
+        AvailableModel('lab/Future', effortInfo: info),
+      ]);
+      await tester.pumpAndSettle();
+      final search = find.byKey(const ValueKey('settings-model-search'));
+      await tester.enterText(search, 'fUTU');
+      await tester.pumpAndSettle();
+      expect(find.text('older-model'), findsNothing);
+      await tester.tap(find.text('lab/Future'));
+      await tester.pumpAndSettle();
+      final active = container.read(settingsProvider);
+      expect(active.model, 'lab/Future');
+      expect(active.customModel, 'lab/Future');
+      expect(find.text('lab/Future'), findsOneWidget);
+      expect(active.capabilities.requiresThinking, isTrue);
+      expect(find.byType(DropdownButton<ModelThinkingMode>), findsNothing);
+      final allLevels = find.byType(DropdownButton<Object>);
+      await tester.ensureVisible(allLevels);
+      await tester.tap(allLevels);
+      await tester.pumpAndSettle();
+      expect(find.text('Low'), findsWidgets);
+      expect(find.text('Disabled'), findsNothing);
+      await tester.tap(find.text('ultra').last);
+      await tester.pumpAndSettle();
+      expect(store.saved.last.capabilities.reasoningParameters, {
+        'reasoning': {'effort': 'ultra'},
+      });
+      expect(tester.takeException(), isNull);
+      expect(catalog.requests, hasLength(1));
+    },
+  );
+
+  testWidgets(
+    'closing discovery cancels it and late results never change the model',
+    (tester) async {
+      final catalog = _Catalog();
+      final pending = Completer<List<AvailableModel>>();
+      catalog.results.add(pending);
+      final store = _DelayedStore()
+        ..loading.complete(
+          TranslationConfig.defaults().copyWith(apiKey: 'fake'),
+        );
+      final container = _container(store, catalog: catalog);
+      await container.read(settingsProvider.notifier).ready;
+      await _page(tester, container);
+      await tester.pumpAndSettle();
+      final fetch = find.byKey(const ValueKey('settings-fetch-models'));
+      await tester.ensureVisible(fetch);
+      await tester.tap(fetch);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 320));
+      expect(catalog.requests, hasLength(1));
+      await tester.tap(find.byKey(const ValueKey('settings-close-models')));
+      await tester.pumpAndSettle();
+      expect(catalog.tokens.single!.isCancelled, isTrue);
+      pending.complete([const AvailableModel('late')]);
+      await tester.pumpAndSettle();
+      expect(container.read(settingsProvider).model, 'deepseek-v4-flash');
+      expect(find.text('late'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  Future<void> probeTap(WidgetTester tester, String name) async {
+    final finder = find.byKey(ValueKey('probe-$name'));
+    await tester.ensureVisible(finder);
+    await tester.pumpAndSettle();
+    await tester.tap(finder);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'a paid reasoning probe requires confirmation every time and reopens saved evidence offline',
+    (tester) async {
+      tester.view.physicalSize = const Size(340, 735);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 1.25;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final probe = _Probe();
+      final history = _ProbeHistory();
+      final store = _DelayedStore()
+        ..loading.complete(
+          TranslationConfig.defaults().copyWith(
+            uiLanguage: UiLanguage.chinese,
+            model: 'deepseek-flash',
+            apiKey: 'offline-key-12345',
+          ),
+        );
+      final container = _container(store, probe: probe, probeHistory: history);
+      final controller = container.read(settingsProvider.notifier);
+      await controller.ready;
+      await _page(tester, container);
+      await tester.pumpAndSettle();
+      expect(probe.runs, isEmpty);
+      await probeTap(tester, 'open');
+      expect(probe.runs, isEmpty);
+      expect(find.textContaining('最多 6 次'), findsOneWidget);
+      expect(find.textContaining('可能产生费用'), findsWidgets);
+      expect(
+        find.descendant(
+          of: find.byType(Dialog),
+          matching: find.textContaining('offline-key-12345'),
+        ),
+        findsNothing,
+      );
+      final keyInput = find.byWidgetPredicate(
+        (widget) =>
+            widget is EditableText &&
+            widget.controller.text == 'offline-key-12345',
+      );
+      expect(tester.widget<EditableText>(keyInput).obscureText, isTrue);
+      await probeTap(tester, 'close');
+      expect(probe.runs, isEmpty);
+      await probeTap(tester, 'open');
+      await probeTap(tester, 'choice-max');
+      expect(find.textContaining('最多 4 次'), findsOneWidget);
+      await probeTap(tester, 'choice-high');
+      expect(probe.runs, isEmpty);
+      await probeTap(tester, 'confirm');
+      expect(probe.runs, hasLength(1));
+      expect(history.saved, hasLength(1));
+      expect(find.textContaining('已验证'), findsWidgets);
+      expect(find.textContaining('0 / 0'), findsWidgets);
+      expect(find.textContaining('121 / 121'), findsWidgets);
+      expect(find.byKey(const ValueKey('probe-confirm')), findsNothing);
+      await probeTap(tester, 'close');
+      await probeTap(tester, 'open');
+      expect(probe.runs, hasLength(1));
+      expect(find.textContaining('已验证'), findsWidgets);
+      await probeTap(tester, 'again');
+      expect(find.textContaining('可能产生费用'), findsWidgets);
+      expect(probe.runs, hasLength(1));
+      await probeTap(tester, 'close');
+      await controller.setModel('deepseek-v4-pro');
+      await tester.pumpAndSettle();
+      await probeTap(tester, 'open');
+      expect(find.byKey(const ValueKey('probe-again')), findsNothing);
+      expect(probe.runs, hasLength(1));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'paid checks cancel on dismissal or connection changes, ignoring late results',
+    (tester) async {
+      final probe = _Probe();
+      final history = _ProbeHistory();
+      final store = _DelayedStore()
+        ..loading.complete(
+          TranslationConfig.defaults().copyWith(
+            uiLanguage: UiLanguage.english,
+            model: 'deepseek-flash',
+            apiKey: 'fake-key',
+          ),
+        );
+      final container = _container(store, probe: probe, probeHistory: history);
+      final controller = container.read(settingsProvider.notifier);
+      await controller.ready;
+      await _page(tester, container);
+      await tester.pumpAndSettle();
+      for (final action in ['cancel', 'back', 'credentials']) {
+        final delayed = Completer<ProbeReport?>();
+        probe.results.add(delayed);
+        await probeTap(tester, 'open');
+        expect(find.textContaining('may incur charges'), findsWidgets);
+        await probeTap(tester, 'confirm');
+        expect(find.byKey(const ValueKey('probe-confirm')), findsNothing);
+        final plan = probe.runs.last;
+        if (action == 'cancel') {
+          await probeTap(tester, 'cancel');
+        } else if (action == 'back') {
+          await tester.binding.handlePopRoute();
+          await tester.pumpAndSettle();
+        } else {
+          await controller.setApiKey('a-new-key');
+          await tester.pumpAndSettle();
+          await controller.setApiKey('fake-key');
+          await tester.pumpAndSettle();
+        }
+        expect(probe.tokens.last.isCancelled, isTrue);
+        delayed.complete(
+          ProbeReport(DateTime.now(), [
+            for (final c in plan.defaults)
+              ProbeRow(c, List.filled(2, const ProbeSample.count(0))),
+          ]),
+        );
+        await tester.pumpAndSettle();
+        expect(history.saved, isEmpty);
+        final close = find.byKey(const ValueKey('probe-close'));
+        if (close.evaluate().isNotEmpty) await probeTap(tester, 'close');
+      }
+      expect(probe.runs, hasLength(3));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'unknown trial protocols are opt-in and retrying a failed save never rebills',
+    (tester) async {
+      final probe = _Probe();
+      final history = _ProbeHistory()..failWrite = true;
+      final store = _DelayedStore()
+        ..loading.complete(
+          TranslationConfig.defaults().copyWith(
+            uiLanguage: UiLanguage.chinese,
+            apiProviderSelection: ApiProviderSelection.custom,
+            apiBaseUrl: 'https://relay.example/v1?region=hidden',
+            model: 'unlisted-test',
+            apiKey: 'offline-key-5678',
+          ),
+        );
+      final container = _container(store, probe: probe, probeHistory: history);
+      final controller = container.read(settingsProvider.notifier);
+      await controller.ready;
+      await _page(tester, container);
+      await tester.pumpAndSettle();
+      await probeTap(tester, 'open');
+      expect(find.byKey(const ValueKey('probe-confirm')), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(Dialog),
+          matching: find.textContaining('region=hidden'),
+        ),
+        findsNothing,
+      );
+      final trial = find.byType(DropdownButton<ProbeDialect>);
+      await tester.ensureVisible(trial);
+      await tester.tap(trial);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('enable_thinking').last);
+      await tester.pumpAndSettle();
+      expect(probe.runs, isEmpty);
+      await probeTap(tester, 'confirm');
+      expect(find.textContaining('secret storage path'), findsNothing);
+      expect(history.saved, isEmpty);
+      history.failWrite = false;
+      await probeTap(tester, 'save');
+      expect(history.saved, hasLength(1));
+      expect(probe.runs, hasLength(1));
+      await probeTap(tester, 'clear');
+      expect(history.saved, hasLength(1));
+      await probeTap(tester, 'clear-confirm');
+      expect(history.saved, isEmpty);
+      expect(probe.runs, hasLength(1));
+      expect(
+        container.read(settingsProvider).capabilities.reasoningParameters,
+        isEmpty,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'model picker retries, fits a narrow screen and rejects stale results',
+    (tester) async {
+      tester.view.physicalSize = const Size(340, 730);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetViewInsets);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final catalog = _Catalog();
+      final failed = Completer<List<AvailableModel>>();
+      final retried = Completer<List<AvailableModel>>();
+      catalog.results.addAll([failed, retried]);
+      final store = _DelayedStore()
+        ..loading.complete(
+          TranslationConfig.defaults().copyWith(uiLanguage: UiLanguage.chinese),
+        );
+      final container = _container(store, catalog: catalog);
+      final controller = container.read(settingsProvider.notifier);
+      await controller.ready;
+      await _page(tester, container);
+      await tester.pumpAndSettle();
+      final fetch = find.byKey(const ValueKey('settings-fetch-models'));
+      await tester.ensureVisible(fetch);
+      await tester.tap(fetch);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 320));
+      failed.completeError(ModelCatalogError.timeout);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('重试'));
+      await tester.pump();
+      retried.complete(const [
+        AvailableModel('deepseek-flash'),
+        AvailableModel('deepseek-v4-pro'),
+      ]);
+      await tester.pumpAndSettle();
+      expect(catalog.requests, hasLength(2));
+      expect(
+        tester
+            .getSize(
+              find
+                  .descendant(
+                    of: find.byType(Dialog),
+                    matching: find.byType(Material),
+                  )
+                  .first,
+            )
+            .height,
+        lessThan(490),
+      );
+      final search = find.byKey(const ValueKey('settings-model-search'));
+      await tester.enterText(search, 'pro');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 382);
+      await tester.pumpAndSettle();
+      expect(find.text('deepseek-v4-pro'), findsOneWidget);
+      await controller.setApiKey('replacement-fixture');
+      await tester.pumpAndSettle();
+      expect(find.text('deepseek-v4-pro'), findsNothing);
+      expect(find.textContaining('重新获取'), findsOneWidget);
+      expect(container.read(settingsProvider).model, isNot('deepseek-v4-pro'));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'shows only a switch on a switch-only route and no off for mandatory R1',
+    (tester) async {
+      final store = _DelayedStore()
+        ..loading.complete(
+          TranslationConfig.defaults().copyWith(
+            apiProviderSelection: ApiProviderSelection.custom,
+            apiBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+            model: 'qwen3.6-plus',
+            uiLanguage: UiLanguage.english,
+          ),
+        );
+      final container = _container(store);
+      final controller = container.read(settingsProvider.notifier);
+      await controller.ready;
+      await _page(tester, container);
+      await tester.pumpAndSettle();
+      final mode = find.byType(DropdownButton<ModelThinkingMode>);
+      expect(mode, findsOneWidget);
+      expect(find.byType(DropdownButton<ModelReasoningEffort>), findsNothing);
+      await tester.ensureVisible(mode);
+      await tester.tap(mode);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Disabled').last);
+      await tester.pumpAndSettle();
+      expect(
+        container.read(settingsProvider).capabilities.reasoningParameters,
+        {'enable_thinking': false},
+      );
+      await controller.setModel('deepseek-r1-distill-qwen-32b');
+      await tester.pumpAndSettle();
+      expect(mode, findsNothing);
+      expect(find.text('Thinking required'), findsOneWidget);
+      expect(find.text('Configure custom reasoning'), findsNothing);
+      expect(
+        container.read(settingsProvider).capabilities.reasoningParameters,
+        isEmpty,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('new router models can declare a budget without an off switch', (
+    tester,
+  ) async {
+    final store = _DelayedStore()
+      ..loading.complete(
+        TranslationConfig.defaults().copyWith(
+          apiProviderSelection: ApiProviderSelection.custom,
+          apiBaseUrl: 'https://openrouter.ai/api/v1',
+          model: 'test/next',
+          uiLanguage: UiLanguage.english,
+        ),
+      );
+    final container = _container(store);
+    final controller = container.read(settingsProvider.notifier);
+    await controller.ready;
+    final cfg = container.read(settingsProvider);
+    await controller.setModel(
+      cfg.model,
+      fetchedFor: cfg,
+      advertised: ModelEffortInfo.fromModel(Uri.parse(cfg.apiBaseUrl), {
+        'reasoning': {'mandatory': true, 'supports_max_tokens': true},
+      }),
+    );
+    await _page(tester, container);
+    await tester.pumpAndSettle();
+    expect(find.byType(DropdownButton<ModelThinkingMode>), findsNothing);
+    final budget = find.byKey(const ValueKey('settings-reasoning-budget'));
+    await tester.ensureVisible(budget);
+    await tester.tap(budget);
+    await tester.pumpAndSettle();
+    expect(find.byType(DropdownButton<CustomReasoningField>), findsNothing);
+    final input = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(TextFormField),
+    );
+    await tester.enterText(input, '1024');
+    await tester.pump();
+    await tester.tap(find.text('Apply parameter'));
+    await tester.pumpAndSettle();
+    expect(container.read(settingsProvider).capabilities.reasoningParameters, {
+      'reasoning': {'max_tokens': 1024},
+    });
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'an ID-only model accepts a documented future level scoped to that ID',
+    (tester) async {
+      final store = _DelayedStore()
+        ..loading.complete(
+          TranslationConfig.defaults().copyWith(
+            apiProviderSelection: ApiProviderSelection.custom,
+            apiBaseUrl: 'https://custom.example/v1',
+            model: 'unknown',
+            uiLanguage: UiLanguage.english,
+          ),
+        );
+      final container = _container(store);
+      final controller = container.read(settingsProvider.notifier);
+      await controller.ready;
+      await _page(tester, container);
+      await tester.pumpAndSettle();
+      final custom = find.text('Configure custom reasoning');
+      await tester.ensureVisible(custom);
+      await tester.tap(custom);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(DropdownButton<String>),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Other level…').last);
+      await tester.pumpAndSettle();
+      final input = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextFormField),
+      );
+      await tester.enterText(input, 'ultra_next');
+      await tester.pump();
+      await tester.tap(find.text('Apply parameter'));
+      await tester.pumpAndSettle();
+      final active = container.read(settingsProvider);
+      expect(active.capabilities.reasoningParameters, {
+        'reasoning_effort': 'ultra_next',
+      });
+      await controller.setModel('unknown', fetchedFor: active);
+      expect(
+        container.read(settingsProvider).capabilities.reasoningParameters,
+        {'reasoning_effort': 'ultra_next'},
+      );
+      await controller.setModel('other');
+      expect(
+        container.read(settingsProvider).capabilities.reasoningParameters,
+        isEmpty,
+      );
+      await controller.setModel('unknown');
+      await tester.pumpAndSettle();
+      expect(
+        container.read(settingsProvider).capabilities.reasoningParameters,
+        {'reasoning_effort': 'ultra_next'},
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('an explicitly empty list cannot offer ignored manual controls', (
+    tester,
+  ) async {
+    final store = _DelayedStore()
+      ..loading.complete(
+        TranslationConfig.defaults().copyWith(
+          apiProviderSelection: ApiProviderSelection.custom,
+          apiBaseUrl: 'https://openrouter.ai/api/v1',
+          model: 'lab/fixed',
+          uiLanguage: UiLanguage.english,
+        ),
+      );
+    final container = _container(store);
+    final controller = container.read(settingsProvider.notifier);
+    await controller.ready;
+    final cfg = container.read(settingsProvider);
+    await controller.setModel(
+      cfg.model,
+      fetchedFor: cfg,
+      advertised: ModelEffortInfo.fromModel(Uri.parse(cfg.apiBaseUrl), {
+        'reasoning': {'supported_efforts': []},
+      }),
+    );
+    await _page(tester, container);
+    await tester.pumpAndSettle();
+    expect(find.byType(DropdownButton<ModelReasoningEffort>), findsNothing);
+    expect(find.text('Configure custom reasoning'), findsNothing);
+    expect(find.textContaining('No adjustable reasoning'), findsOneWidget);
+  });
+
+  testWidgets(
+    'switching thinking off hides effort and restores the chosen level when enabled',
+    (tester) async {
+      final store = _DelayedStore()
+        ..loading.complete(
+          TranslationConfig.defaults().copyWith(
+            model: 'deepseek-v4-pro',
+            reasoningEffort: ModelReasoningEffort.max,
+            uiLanguage: UiLanguage.english,
+          ),
+        );
+      final container = _container(store);
+      await container.read(settingsProvider.notifier).ready;
+      await _page(tester, container);
+      await tester.pumpAndSettle();
+      final mode = find.byType(DropdownButton<ModelThinkingMode>);
+      final level = find.byType(DropdownButton<ModelReasoningEffort>);
+      for (final value in ['Disabled', 'Enabled']) {
+        await tester.ensureVisible(mode);
+        await tester.tap(mode);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(value).last);
+        await tester.pumpAndSettle();
+        expect(level, value == 'Disabled' ? findsNothing : findsOneWidget);
+        final parameters = container
+            .read(settingsProvider)
+            .capabilities
+            .reasoningParameters;
+        expect(parameters['thinking'], {'type': value.toLowerCase()});
+        expect(
+          parameters['reasoning_effort'],
+          value == 'Disabled' ? null : 'max',
+        );
+      }
+      expect(tester.takeException(), isNull);
     },
   );
 

@@ -3,6 +3,7 @@ import 'dart:math' show max;
 import '../../domain/models/job_resume_state.dart';
 import '../../domain/models/translation_job.dart';
 import '../translation_cache_store.dart';
+import 'translation_work_queue.dart';
 
 /// Run-local, serialized checkpoints. Concurrent workers must not overwrite a
 /// newer checkpoint with an older snapshot or reset another worker's counters.
@@ -29,13 +30,23 @@ class TranslationProgressPersistence {
 
   void blockCompleted() => _completedSinceSave += 1;
 
+  // Concurrent batches and fallback writes share the same disk budget.
+  // A pause stops new requests but must never strand a paid response.
+  static final _writes = TranslationConcurrencyLimit(8);
+
+  static Future<void> writeBlock(
+    TranslationCacheStore store,
+    String key,
+    String html,
+  ) => _writes.run(() => store.putBlockTranslation(key, html));
+
   static Future<Object?> putError(
     TranslationCacheStore store,
     String key,
     String html,
   ) async {
     try {
-      await store.putBlockTranslation(key, html);
+      await writeBlock(store, key, html);
       return null;
     } catch (error) {
       return error;

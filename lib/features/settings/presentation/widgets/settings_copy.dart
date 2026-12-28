@@ -1,16 +1,99 @@
 import '../../../../shared/localization/app_strings.dart';
 import '../../../translation/domain/models/translation_config.dart';
+import '../../infrastructure/model_catalog.dart';
 
 extension SettingsCopy on AppStrings {
-  String get modelReasoningEffort =>
-      isChinese ? '模型推理强度' : 'Model reasoning effort';
+  String get fetchModels => isChinese ? '获取模型' : 'Fetch models';
+
+  String catalogError(ModelCatalogError problem) => switch (problem) {
+    ModelCatalogError.address =>
+      isChinese ? '请填写有效的接口地址。' : 'Enter a valid API base URL.',
+    ModelCatalogError.missingKey =>
+      isChinese
+          ? '请先填写此接口的 API 密钥。'
+          : 'Enter the API key for this endpoint first.',
+    ModelCatalogError.credentials =>
+      isChinese
+          ? '密钥未通过验证，请检查密钥和接口地址。'
+          : 'The key was rejected. Check the key and endpoint.',
+    ModelCatalogError.denied =>
+      isChinese ? '当前密钥无权读取模型列表。' : 'This key cannot access the model list.',
+    ModelCatalogError.unsupported =>
+      isChinese
+          ? '此地址未提供可直接读取的模型列表。'
+          : 'No model list is available directly at this endpoint.',
+    ModelCatalogError.rateLimited =>
+      isChinese ? '查询过于频繁，请稍后再试。' : 'Too many requests. Try again later.',
+    ModelCatalogError.invalidResponse =>
+      isChinese
+          ? '无法识别服务商返回的模型列表。'
+          : 'The provider returned an unrecognized model list.',
+    ModelCatalogError.empty =>
+      isChinese
+          ? '接口没有返回可选的模型。'
+          : 'The endpoint returned no selectable models.',
+    ModelCatalogError.tooLarge =>
+      isChinese ? '模型列表过大，已停止读取。' : 'The model list was too large to load.',
+    ModelCatalogError.timeout =>
+      isChinese
+          ? '获取模型超时，请检查网络后重试。'
+          : 'The request timed out. Check your connection and try again.',
+    ModelCatalogError.proxy =>
+      isChinese
+          ? '请检查代理地址和认证信息。'
+          : 'Check your proxy settings and credentials.',
+    ModelCatalogError.cancelled =>
+      isChinese ? '已取消获取模型。' : 'Model lookup cancelled.',
+    ModelCatalogError.server =>
+      isChinese
+          ? '服务商暂时无法提供模型列表。'
+          : 'The provider could not return a model list.',
+    ModelCatalogError.network =>
+      isChinese
+          ? '无法连接服务商，请检查地址和网络。'
+          : 'Cannot reach the provider. Check the address and connection.',
+  };
+
+  String reasoningOptions(
+    ModelCapabilityProfile caps, {
+    ModelEffortInfo? info,
+  }) {
+    final defaultLevel = info?.offByDefault == true ? null : info?.defaultLevel;
+    String label(String name, String display) {
+      if (name != defaultLevel) return display;
+      return isChinese ? '$display（默认）' : '$display (default)';
+    }
+
+    final choices = [
+      for (final level in ModelReasoningEffort.wireValues)
+        if (caps.supportedEfforts.contains(level))
+          label(
+            level.name,
+            isChinese
+                ? reasoningEffortLabel(level).split('（').first
+                : level.name,
+          ),
+      for (final extra in caps.additionalEfforts) label(extra, extra),
+    ];
+    return [
+      if (caps.requiresThinking)
+        isChinese ? '始终思考' : 'Thinking required'
+      else if (caps.supportsThinkingSwitch)
+        isChinese ? '可关闭思考' : 'Thinking on/off',
+      if (choices.isNotEmpty) choices.join(isChinese ? '、' : ', '),
+      if (caps.supportsRouterBudget) isChinese ? '可设思考预算' : 'Budget available',
+      if (!caps.requiresThinking && info?.offByDefault == true)
+        isChinese ? '默认关闭' : 'Off by default',
+    ].join(' · ');
+  }
+
+  String get modelReasoningEffort => isChinese ? '思考强度' : 'Reasoning effort';
 
   String reasoningEffortLabel(ModelReasoningEffort effort) => switch (effort) {
-    ModelReasoningEffort.automatic =>
-      isChinese ? '自动（按模型适配）' : 'Automatic (model-aware)',
+    ModelReasoningEffort.automatic => isChinese ? '自动（按模型适配）' : 'Automatic',
     ModelReasoningEffort.providerDefault =>
       isChinese ? '服务商默认' : 'Provider default',
-    ModelReasoningEffort.none => isChinese ? '无（none）' : 'None',
+    ModelReasoningEffort.none => isChinese ? '关闭（none）' : 'Off (none)',
     ModelReasoningEffort.minimal => isChinese ? '极低（minimal）' : 'Minimal',
     ModelReasoningEffort.low => isChinese ? '较低（low）' : 'Low',
     ModelReasoningEffort.medium => isChinese ? '中等（medium）' : 'Medium',
@@ -25,6 +108,16 @@ extension SettingsCopy on AppStrings {
   String savedReasoningChoice(ModelReasoningEffort effort) => isChinese
       ? '已保存（当前接口未验证）：${reasoningEffortLabel(effort)}'
       : '${reasoningEffortLabel(effort)} (saved, unverified for this endpoint)';
+
+  String get thinkingOffBody => isChinese
+      ? '已关闭思考。重新开启后可调节强度。'
+      : 'Turn thinking on to adjust the effort.';
+  String get automaticThinkingOffBody => isChinese
+      ? '当前接口默认关闭思考，可选服务商默认来省略此设置。'
+      : 'Automatic turns thinking off here. Choose provider default to omit this setting.';
+  String get unverifiedReasoningBody => isChinese
+      ? '此接口未确认该模型的思考档位。默认沿用服务商设置，也可以按文档手动配置。'
+      : 'No verified levels for this model. Use the provider default or configure a documented parameter.';
 
   String get automaticReasoningBody => isChinese
       ? '节省 Token 模式对普通正文使用当前接口已验证的低推理设置。'

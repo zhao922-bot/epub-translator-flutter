@@ -18,6 +18,7 @@ import 'epub/epub_dom.dart';
 import 'epub/epub_source_guard.dart';
 import '../domain/repositories/translation_repository.dart';
 import '../domain/models/inspected_chapter.dart';
+import '../domain/models/translation_run_estimate.dart';
 import 'epub/epub_html_extractor.dart';
 import 'epub/xhtml_html_compatibility.dart';
 import 'epub_output_recovery.dart';
@@ -36,6 +37,12 @@ export 'epub_streaming_zip.dart'
         DecodedEpubArchive,
         EpubDecompressionLimitException,
         InputFileLockedException;
+
+typedef InspectedChapterBatch = ({
+  List<InspectedChapter> chapters,
+  Map<String, String> sourceDigests,
+  List<ChapterEstimate> estimates,
+});
 
 /// Navigation only looks up container, OPF and manifest-selected nav/NCX
 /// entries. Indexing names must not inflate unrelated chapter/media payloads.
@@ -537,40 +544,52 @@ class EpubIsolateWorker {
 
   /// Same synchronous extractor semantics, but the outer isolate is killable;
   /// nesting the extractor's Isolate.run would leave that child unmanaged.
-  static Future<
-    ({List<InspectedChapter> chapters, Map<String, String> sourceDigests})
-  >
-  inspectChapterBatchCancellable({
+  static Future<InspectedChapterBatch> inspectChapterBatchCancellable({
     required Map<String, List<int>> chapters,
     required EpubHtmlExtractor extractor,
     required bool Function() isCancelled,
     bool fingerprintChapters = false,
+    int? estimateChunkSize,
   }) => prepareWithProgress(
-    operation: _chapterOperation(chapters, extractor, fingerprintChapters),
+    operation: _chapterOperation(
+      chapters,
+      extractor,
+      fingerprintChapters,
+      estimateChunkSize,
+    ),
     isCancelled: isCancelled,
   );
 
-  static ({List<InspectedChapter> chapters, Map<String, String> sourceDigests})
-  Function(void Function(int, int))
+  static InspectedChapterBatch Function(void Function(int, int))
   _chapterOperation(
     Map<String, List<int>> chapters,
     EpubHtmlExtractor extractor,
     bool fingerprintChapters,
-  ) =>
-      (_) => (
-        chapters: [
+    int? estimateChunkSize,
+  ) => (_) {
+    final inspected = [
+      for (final entry in chapters.entries)
+        extractor.inspectChapterBytes(
+          chapterPath: entry.key,
+          bytes: entry.value,
+        ),
+    ];
+    return (
+      chapters: inspected,
+      sourceDigests: {
+        if (fingerprintChapters)
           for (final entry in chapters.entries)
-            extractor.inspectChapterBytes(
-              chapterPath: entry.key,
-              bytes: entry.value,
-            ),
-        ],
-        sourceDigests: {
-          if (fingerprintChapters)
-            for (final entry in chapters.entries)
-              entry.key: sha256.convert(entry.value).toString(),
-        },
-      );
+            entry.key: sha256.convert(entry.value).toString(),
+      },
+      // Plan here while the sources are already on the cancellable worker.
+      // A restored draft may include chapters not selected by default.
+      estimates: [
+        if (estimateChunkSize != null)
+          for (final chapter in inspected)
+            ChapterEstimate.measure(chapter, estimateChunkSize),
+      ],
+    );
+  };
 
   /// Only the small title crosses the isolate boundary. ZIP limits and source
   /// identity still apply, but only container.xml and its OPF are inflated.

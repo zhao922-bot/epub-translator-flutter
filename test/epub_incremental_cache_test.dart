@@ -70,6 +70,37 @@ void main() {
   );
 
   test(
+    'an empty cache skips block reads without skipping the source guard',
+    () async {
+      final fixture = await _Fixture.create();
+      await fixture.writeBook();
+      final chapters = await fixture.inspect(fixture.config);
+      final root = Directory(p.join(fixture.root.path, 'new-cache'));
+      final store = TranslationCacheStore(cacheRoot: root);
+      expect(await store.isBlockCacheEmpty(), isTrue);
+      expect(await root.exists(), isFalse);
+      final blocks = await Directory(
+        p.join(root.path, 'blocks'),
+      ).create(recursive: true);
+      expect(await store.isBlockCacheEmpty(), isTrue);
+      await fixture.writeBook(revision: 2, repack: true);
+      await expectLater(
+        countReusableBlocks(
+          cacheStore: store,
+          inputPath: fixture.source.path,
+          chapters: chapters,
+          config: fixture.config,
+        ),
+        throwsA(isA<EpubSourceChangedException>()),
+      );
+      expect(await blocks.list().isEmpty, isTrue);
+      await store.putBlockTranslation('aa123', '<p>Saved translation</p>');
+      await store.waitForMaintenanceForTest();
+      expect(await store.isBlockCacheEmpty(), isFalse);
+    },
+  );
+
+  test(
     'preflight excludes non-translation replies and damaged proofs',
     () async {
       final fixture = await _Fixture.create();

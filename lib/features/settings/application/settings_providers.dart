@@ -2,6 +2,18 @@ part of 'settings_controller.dart';
 
 final settingsStoreProvider = Provider<SettingsStore>((ref) => SettingsStore());
 
+final modelCatalogProvider = Provider<ModelCatalog>(
+  (ref) => const ModelCatalog(),
+);
+
+final reasoningProbeClientProvider = Provider<ReasoningProbeClient>(
+  (ref) => const ReasoningProbeClient(),
+);
+
+final reasoningProbeStoreProvider = Provider<ReasoningProbeStore>(
+  (ref) => const ReasoningProbeStore(),
+);
+
 final settingsRepositoryProvider = Provider<TranslationRepository>(
   (ref) => EpubTranslationRepository(),
 );
@@ -128,6 +140,7 @@ final connectionTestProvider =
             previous.reasoningEffort != next.reasoningEffort ||
             previous.thinkingMode != next.thinkingMode ||
             previous.customReasoning != next.customReasoning ||
+            previous.modelReasoning != next.modelReasoning ||
             previous.tokenSavingMode != next.tokenSavingMode ||
             previous.httpProxy != next.httpProxy ||
             previous.targetLanguage != next.targetLanguage) {

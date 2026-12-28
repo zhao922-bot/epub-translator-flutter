@@ -16,13 +16,13 @@
 
 ## 下载与升级
 
-当前版本为 **1.9.1+65**。可在 [1.9.1 发布页](https://github.com/zhao922-bot/epub-translator-flutter/releases/tag/v1.9.1) 查看更新说明，并下载 [SHA-256 校验文件](https://github.com/zhao922-bot/epub-translator-flutter/releases/download/v1.9.1/SHA256SUMS.txt) 核对安装包。
+当前版本为 **1.9.2+66**。可在 [1.9.2 发布页](https://github.com/zhao922-bot/epub-translator-flutter/releases/tag/v1.9.2) 查看更新说明，并下载 [SHA-256 校验文件](https://github.com/zhao922-bot/epub-translator-flutter/releases/download/v1.9.2/SHA256SUMS.txt) 核对安装包。
 
 | 平台 | 下载 | 使用方式 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [EXE 安装包](https://github.com/zhao922-bot/epub-translator-flutter/releases/download/v1.9.1/folioferry-v1.9.1-windows-x64-setup.exe) | 为当前用户安装，可从开始菜单启动 |
-| Windows 便携版 | [ZIP 压缩包](https://github.com/zhao922-bot/epub-translator-flutter/releases/download/v1.9.1/folioferry-v1.9.1-windows-x64.zip) | 完整解压后运行 `FolioFerry.exe`，保留同目录 DLL 与 `data` 文件夹 |
-| Android | [APK 安装包](https://github.com/zhao922-bot/epub-translator-flutter/releases/download/v1.9.1/folioferry-v1.9.1-android.apk) | 中文系统显示“页渡”，其他系统显示“FolioFerry” |
+| Windows 10 / 11 x64 | [EXE 安装包](https://github.com/zhao922-bot/epub-translator-flutter/releases/download/v1.9.2/folioferry-v1.9.2-windows-x64-setup.exe) | 为当前用户安装，可从开始菜单启动 |
+| Windows 便携版 | [ZIP 压缩包](https://github.com/zhao922-bot/epub-translator-flutter/releases/download/v1.9.2/folioferry-v1.9.2-windows-x64.zip) | 完整解压后运行 `FolioFerry.exe`，保留同目录 DLL 与 `data` 文件夹 |
+| Android | [APK 安装包](https://github.com/zhao922-bot/epub-translator-flutter/releases/download/v1.9.2/folioferry-v1.9.2-android.apk) | 中文系统显示“页渡”，其他系统显示“FolioFerry” |
 
 - **Android 升级**沿用 v1.6.31 起的应用标识与发布签名，可直接覆盖安装同签名的旧版。使用更早或其他签名的版本时，请先备份设置与数据。
 - **Windows 升级**：安装包沿用原应用标识，已有安装会继续使用原安装目录；设置、密钥、任务记录和缓存继续从原数据位置读取。
@@ -46,13 +46,21 @@
 
 ## 五步开始
 
-1. 在“设置 → 接口与模型”中选择 DeepSeek 或 Custom，填写接口地址、API Key 和模型名称。Custom 用于兼容 OpenAI Chat Completions 的服务。
+1. 在“设置 → API”中选择 DeepSeek 或 Custom，填写接口地址和 API Key。点击“获取模型”搜索并选用模型，也可手动填写模型 ID。Custom 用于兼容 OpenAI Chat Completions 的服务。
 2. 测试连接，确认所填模型能返回正常文本。新用户的界面语言和字号默认跟随系统，也可以在“语言与外观”中调整。工作台的“翻译成”单独控制译文语言。
 3. 导入 EPUB，选择“仅本地检查”。从工作台或任务页重试失败、已取消的检查也只读取本机文件。选择分析风格时会向所配接口发送书摘，可能产生费用。
 4. 选择章节和风格。使用通用风格无需请求模型。在手机底部或桌面右侧查看范围、试译和费用预估。缺少价格时可直接填写当前模型单价。缓存预检查只在本机运行，费用区间尚未扣除预计的缓存命中。
 5. 开始翻译，完成后查看译本和复核建议。Android 会先将译本保存在应用内。点“保存到下载”后可看到实际文件名，直接打开或再存一份。
 
 检查书籍并按需确认风格后，可一键试译已选章节的前 3 个文本块，也可以自选某一章的起止块或试译整章。试译结果逐块展示原文和译文，继续翻译时沿用原来的章节选择。试译不导出 EPUB，API 用量计入本书预算。
+
+### 选择模型和思考强度
+
+- “获取模型”只向当前配置的服务查询列表，不发送书籍内容，也不逐个调用模型。部分接口不开放列表，或会返回嵌入、图像等非对话模型。选好后可点“测试”确认能否对话，这一步可能产生用量。
+- “思考强度”和“思考模式”随接口和模型变化。低强度仍会思考。需要关闭时，请选“关闭”。必须思考的模型没有关闭选项。想完全沿用接口设置，可选“服务商默认”。
+- 新模型上线后，再点“获取模型”并选择该模型，即可读取接口公布的档位。只返回 ID 的陌生模型默认沿用服务商设置。已确认参数的用户可在“设置自定义推理参数”中按文档填写，选“其他档位…”还能录入新的强度名称。
+- 应用按接口地址和模型 ID 分别记忆选择。重新获取并选中同一模型时，会检查旧选项是否仍适用。详见[模型与思考设置](docs/model-reasoning.md)。
+- 想核对服务商实际返回的推理用量，可打开[思考能力检测](docs/model-reasoning.md#思考能力检测)。查看历史不发送请求。确认检测后会用两道固定短题进行最多 6 次真实请求，可能产生费用。没有推理用量时显示“无法判断”。
 
 ### 规划翻译用量
 
@@ -101,7 +109,7 @@ Android 翻译期间使用前台服务显示进度。系统省电、后台时限
 - API Key 使用平台提供的安全存储机制或加密保护；日志对常见凭据进行脱敏。请勿将密钥写入公开仓库。
 - 书籍、设置、历史记录和缓存由应用保存在本机；导出的诊断与复核文件可能包含书籍内容。
 - 工作量估算与 token 预算是本地参考值；界面统计以服务商返回的 usage 为依据，未返回的用量标记为未知，最终费用以服务商账单为准。
-- 第三方接口的“兼容”程度可能不同。可以在高级设置中调整输出上限及受服务商支持的推理强度。
+- 第三方接口支持的参数可能不同。在“设置 → API”选择思考强度，在翻译高级设置中调整输出上限。
 
 ## 支持范围
 
@@ -128,7 +136,7 @@ Windows 需要 Visual Studio 的“使用 C++ 的桌面开发”组件。打包�
 powershell -ExecutionPolicy Bypass -File tool\package_windows.ps1
 
 # Windows EXE 安装包：需 Inno Setup 6.3+，先完成上述打包
-ISCC /DAppVersion=1.9.1 /DAppBuild=65 tool\windows_installer.iss
+ISCC /DAppVersion=1.9.2 /DAppBuild=66 tool\windows_installer.iss
 
 # Android 发布使用 Android SDK 与 JDK 17
 # 将 android/key.properties.example 复制为 android/key.properties，填写本机签名配置
