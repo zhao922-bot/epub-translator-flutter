@@ -168,6 +168,18 @@ void main() {
         final report = await store.load(result.qualityReportPath!);
         expect(report['corrections'], hasLength(2));
         expect(result.job.reviewSuggestionCount, 2);
+        final flagged = result.chapters.expand((c) => c.warningReasons.values);
+        expect(
+          flagged.where(
+            (reasons) => reasons.any((r) => r.name == 'suggestion'),
+          ),
+          hasLength(2),
+        );
+        expect(result.job.blocksToReview, flagged.length);
+        expect(
+          TranslationJob.fromJson(result.job.toJson()).blocksToReview,
+          flagged.length,
+        );
         expect(result.job.apiUsage, result.apiUsage);
         expect(
           result.apiUsage['usageReportedRequests'],

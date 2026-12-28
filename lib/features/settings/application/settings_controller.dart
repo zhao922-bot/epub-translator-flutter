@@ -60,7 +60,10 @@ Set<String> _changedFields(TranslationConfig before, TranslationConfig after) {
   }
   if (before.customApiKey != after.customApiKey) changed.add('customApiKey');
   if (before.customModel != after.customModel) changed.add('customModel');
-  if (before.uiLanguage != after.uiLanguage) changed.add('uiLanguage');
+  if (before.uiLanguage != after.uiLanguage ||
+      before.followSystemLanguage != after.followSystemLanguage) {
+    changed.add('uiLanguage');
+  }
   if (before.themeMode != after.themeMode) changed.add('themeMode');
   if (before.targetLanguage != after.targetLanguage) {
     changed.add('targetLanguage');
@@ -84,7 +87,10 @@ Set<String> _changedFields(TranslationConfig before, TranslationConfig after) {
   if (before.styleProfileEnabled != after.styleProfileEnabled) {
     changed.add('styleProfileEnabled');
   }
-  if (before.textScale != after.textScale) changed.add('textScale');
+  if (before.textScale != after.textScale ||
+      before.followSystemTextScale != after.followSystemTextScale) {
+    changed.add('textScale');
+  }
   if (before.lockedGlossary != after.lockedGlossary) {
     changed.add('lockedGlossary');
   }
@@ -154,6 +160,19 @@ class SettingsController extends StateNotifier<TranslationConfig> {
   }
 
   final SettingsStore _store;
+  UiLanguage _systemLanguage = UiLanguage.english;
+
+  TranslationConfig _resolveLanguage(TranslationConfig config) =>
+      config.followSystemLanguage && config.uiLanguage != _systemLanguage
+      ? config.copyWith(uiLanguage: _systemLanguage, followSystemLanguage: true)
+      : config;
+
+  /// Device changes are transient. Do not turn them into user edits or write
+  /// settings when the app returns from the operating system's settings.
+  void systemLanguageChanged(UiLanguage value) {
+    _systemLanguage = value;
+    if (mounted && _loaded) state = _resolveLanguage(state);
+  }
 
   /// Called with the failure when persisting settings fails, or with null
   /// after a successful persist (clears a previous error).
@@ -337,7 +356,7 @@ class SettingsController extends StateNotifier<TranslationConfig> {
   Future<bool> _load() async {
     final TranslationConfig loaded;
     try {
-      loaded = await _store.load();
+      loaded = _resolveLanguage(await _store.load());
     } catch (error) {
       if (mounted) onSaveError?.call(error);
       return false;
@@ -1177,6 +1196,13 @@ class SettingsController extends StateNotifier<TranslationConfig> {
 
   Future<void> setUiLanguage(UiLanguage value) =>
       _update((config) => config.copyWith(uiLanguage: value));
+
+  Future<void> followDeviceLanguage(bool value) => _update(
+    (config) => _resolveLanguage(config.copyWith(followSystemLanguage: value)),
+  );
+
+  Future<void> followDeviceTextScale(bool value) =>
+      _update((config) => config.copyWith(followSystemTextScale: value));
 
   Future<void> setThemeMode(AppThemeMode value) =>
       _update((config) => config.copyWith(themeMode: value));

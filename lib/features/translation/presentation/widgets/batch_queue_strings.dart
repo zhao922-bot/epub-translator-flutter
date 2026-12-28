@@ -11,8 +11,8 @@ extension BatchQueueStrings on AppStrings {
       isChinese ? '队列 Token 上限 · $limit' : 'Queue token limit · $limit';
   String get batchClearQueue => isChinese ? '清空队列' : 'Clear queue';
   String get batchQueueHelp => isChinese
-      ? '队列仅保留到应用关闭。所有书籍共用下方的输出目录，调用 API 可能产生费用。'
-      : 'Closing the app clears the queue. Books share the output folder below. API calls may incur charges.';
+      ? '所有书籍共用当前输出目录。启动队列会按当前设置调用 API，可能产生费用。'
+      : 'Books share the current output folder. Starting the queue may incur API charges with your current settings.';
   String batchApproxTokensUsed(int spent) =>
       isChinese ? '已计入约 $spent Token' : 'Approx. $spent tokens used';
   String batchQueueFinishedBanner(String summary) =>

@@ -496,9 +496,28 @@ ULONG STDMETHODCALLTYPE WindowDropTarget::Release() {
   return static_cast<ULONG>(next);
 }
 
+std::vector<std::wstring> ReadDroppedPaths(HDROP drop, UINT count) {
+  std::vector<std::wstring> paths;
+  for (UINT index = 0; index < count; ++index) {
+    const UINT length = ::DragQueryFileW(drop, index, nullptr, 0);
+    std::wstring path;
+    if (length > 0 && length < 32768) {
+      path.resize(static_cast<size_t>(length) + 1);
+      if (::DragQueryFileW(drop, index, path.data(), length + 1) == length) {
+        path.resize(length);
+      } else {
+        path.clear();
+      }
+    }
+    // Keep an unreadable entry in the count so the review can explain it.
+    paths.push_back(std::move(path));
+  }
+  return paths;
+}
+
 bool WindowDropTarget::InspectDataObject(IDataObject* data_obj,
                                          UINT* out_count,
-                                         std::wstring* out_first_path) {
+                                         std::vector<std::wstring>* out_paths) {
   if (data_obj == nullptr) {
     return false;
   }
@@ -517,13 +536,8 @@ bool WindowDropTarget::InspectDataObject(IDataObject* data_obj,
       const UINT count = ::DragQueryFileW(hdrop, 0xFFFFFFFF, nullptr, 0);
       if (count > 0) {
         *out_count = count;
-        if (out_first_path != nullptr) {
-          const UINT path_len = ::DragQueryFileW(hdrop, 0, nullptr, 0);
-          std::vector<wchar_t> buf(path_len + 1);
-          if (::DragQueryFileW(hdrop, 0, buf.data(),
-                               static_cast<UINT>(buf.size())) > 0) {
-            *out_first_path = buf.data();
-          }
+        if (out_paths != nullptr) {
+          *out_paths = ReadDroppedPaths(hdrop, count);
         }
         ok = true;
       }
@@ -578,8 +592,8 @@ HRESULT STDMETHODCALLTYPE WindowDropTarget::Drop(IDataObject* data_obj,
     on_drag_state_(false, 0);
   }
   UINT count = 0;
-  std::wstring first_path;
-  if (!InspectDataObject(data_obj, &count, &first_path) || first_path.empty()) {
+  std::vector<std::wstring> paths;
+  if (!InspectDataObject(data_obj, &count, &paths) || paths.empty()) {
     if (effect != nullptr) {
       *effect = DROPEFFECT_NONE;
     }
@@ -589,7 +603,7 @@ HRESULT STDMETHODCALLTYPE WindowDropTarget::Drop(IDataObject* data_obj,
     *effect = DROPEFFECT_COPY;
   }
   if (on_drop_) {
-    on_drop_(first_path, count);
+    on_drop_(paths, count);
   }
   return S_OK;
 }

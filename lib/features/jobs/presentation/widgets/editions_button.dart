@@ -18,24 +18,23 @@ class EditionsButton extends ConsumerWidget {
     return TextButton.icon(
       icon: const Icon(Icons.library_books_outlined, size: 18),
       label: Text(strings.editionsTitle),
-      onPressed: () {
-        final container = ProviderScope.containerOf(context, listen: false);
-        showDialog<void>(
-          context: context,
-          builder: (_) => EditionsDialog(
-            strings: strings,
-            load: () {
-              final state = container.read(translationDashboardProvider);
-              return const EditionStore().load([
-                ?state.job,
-                ...state.jobHistory,
-              ]);
-            },
-          ),
-        );
-      },
+      onPressed: () => showEditions(context, strings),
     );
   }
+}
+
+void showEditions(BuildContext context, AppStrings strings) {
+  final container = ProviderScope.containerOf(context, listen: false);
+  showDialog<void>(
+    context: context,
+    builder: (_) => EditionsDialog(
+      strings: strings,
+      load: () {
+        final state = container.read(translationDashboardProvider);
+        return const EditionStore().load([?state.job, ...state.jobHistory]);
+      },
+    ),
+  );
 }
 
 class EditionsDialog extends StatefulWidget {

@@ -50,7 +50,8 @@ bool _sameSelection(
     current.job?.isBudgetPaused != true;
 
 class TrialTranslationButton extends ConsumerWidget {
-  const TrialTranslationButton({super.key});
+  const TrialTranslationButton({super.key, this.compact = false});
+  final bool compact;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -104,6 +105,32 @@ class TrialTranslationButton extends ConsumerWidget {
       }
     }
 
+    final quickLabel = zh
+        ? '试译前 $count 块'
+        : 'Try first $count ${count == 1 ? 'block' : 'blocks'}';
+    final quickAction = OutlinedButton(
+      key: const ValueKey('workbench-trial'),
+      onPressed: () => open(custom: false),
+      child: Text(
+        compact && !zh && MediaQuery.textScalerOf(context).scale(1) >= 1.5
+            ? 'Try $count'
+            : quickLabel,
+        semanticsLabel: quickLabel,
+      ),
+    );
+    if (compact) {
+      return Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          quickAction,
+          IconButton(
+            tooltip: s.chooseRange,
+            onPressed: () => open(custom: true),
+            icon: const Icon(Icons.tune_rounded, size: 18),
+          ),
+        ],
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -112,15 +139,7 @@ class TrialTranslationButton extends ConsumerWidget {
           spacing: 8,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            OutlinedButton.icon(
-              onPressed: () => open(custom: false),
-              icon: const Icon(Icons.preview_outlined),
-              label: Text(
-                zh
-                    ? '试译前 $count 块'
-                    : 'Try first $count ${count == 1 ? 'block' : 'blocks'}',
-              ),
-            ),
+            quickAction,
             TextButton(
               onPressed: () => open(custom: true),
               child: Text(s.chooseRange),

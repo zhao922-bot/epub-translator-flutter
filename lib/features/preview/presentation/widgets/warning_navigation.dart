@@ -3,6 +3,14 @@ import 'package:flutter/material.dart';
 import '../../../../shared/localization/app_strings.dart';
 import '../preview_strings.dart';
 
+/// Book-wide position and chapter boundaries when reviewing specific blocks.
+typedef LinkedWarnings = ({
+  int offset,
+  int total,
+  VoidCallback? previousChapter,
+  VoidCallback? nextChapter,
+});
+
 /// Indexes are in reading order. Normal browsing can also leave the cursor
 /// between two flagged chapters or blocks.
 class WarningNavigation extends StatelessWidget {
@@ -14,6 +22,7 @@ class WarningNavigation extends StatelessWidget {
     required this.onSelect,
     this.blocks = false,
     this.onOpenBlock,
+    this.linked,
   });
 
   final AppStrings strings;
@@ -22,6 +31,7 @@ class WarningNavigation extends StatelessWidget {
   final ValueChanged<int> onSelect;
   final bool blocks;
   final VoidCallback? onOpenBlock;
+  final LinkedWarnings? linked;
 
   @override
   Widget build(BuildContext context) {
@@ -33,22 +43,26 @@ class WarningNavigation extends StatelessWidget {
       children: [
         IconButton(
           tooltip: strings.previousWarning,
-          onPressed: previous < 0 ? null : () => onSelect(indices[previous]),
+          onPressed: previous < 0
+              ? linked?.previousChapter
+              : () => onSelect(indices[previous]),
           icon: const Icon(Icons.chevron_left),
         ),
         Semantics(
           liveRegion: true,
           child: Text(
             strings.warningPosition(
-              position < 0 ? null : position + 1,
-              indices.length,
+              position < 0 ? null : (linked?.offset ?? 0) + position + 1,
+              linked?.total ?? indices.length,
               blocks: blocks,
             ),
           ),
         ),
         IconButton(
           tooltip: strings.nextWarning,
-          onPressed: next < 0 ? null : () => onSelect(indices[next]),
+          onPressed: next < 0
+              ? linked?.nextChapter
+              : () => onSelect(indices[next]),
           icon: const Icon(Icons.chevron_right),
         ),
         if (onOpenBlock != null)

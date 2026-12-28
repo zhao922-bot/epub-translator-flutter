@@ -7,6 +7,8 @@ import '../../../../shared/widgets/section_card.dart';
 import '../../application/translation_dashboard_controller.dart';
 import '../../domain/models/translation_job.dart';
 import 'batch_queue_strings.dart';
+import 'batch_import_dialog.dart';
+import 'batch_draft_controls.dart';
 
 class BatchQueuePanel extends ConsumerWidget {
   const BatchQueuePanel({super.key, required this.onReviewStyle});
@@ -16,6 +18,16 @@ class BatchQueuePanel extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final strings = ref.watch(appStringsProvider);
+    ref.listen(revealBatchProvider, (previous, next) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (context.mounted) {
+          Scrollable.ensureVisible(
+            context,
+            duration: const Duration(milliseconds: 220),
+          );
+        }
+      });
+    });
     final queue = ref.watch(translationDashboardProvider.notifier).batch;
     final dashboard = ref.watch(
       translationDashboardProvider.select(
@@ -113,6 +125,8 @@ class BatchQueuePanel extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(strings.batchQueueHelp, style: theme.textTheme.bodySmall),
+            if (queue.supportsDrafts && queue.draftLoaded)
+              BatchDraftControls(queue: queue, strings: strings, idle: idle),
             const SizedBox(height: 6),
             actions,
             if (queue.picking) const LinearProgressIndicator(),
@@ -236,7 +250,7 @@ class BatchQueuePanel extends ConsumerWidget {
         );
         return Padding(
           padding: const EdgeInsets.only(bottom: 12),
-          child: entries.isEmpty
+          child: entries.isEmpty && !queue.hasDraft && !queue.draftError
               ? ExpansionTile(
                   dense: true,
                   tilePadding: const EdgeInsets.symmetric(horizontal: 4),

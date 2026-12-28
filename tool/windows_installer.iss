@@ -1,7 +1,10 @@
-; Run after tool/package_windows.ps1 has bundled the VC++ runtime:
-; ISCC /DAppVersion=1.9.0 tool/windows_installer.iss
+﻿; Run after tool/package_windows.ps1 has bundled the VC++ runtime:
+; ISCC /DAppVersion=1.9.1 /DAppBuild=65 tool/windows_installer.iss
 #ifndef AppVersion
-  #error AppVersion is required (for example /DAppVersion=1.9.0).
+  #error AppVersion is required (for example /DAppVersion=1.9.1).
+#endif
+#ifndef AppBuild
+  #define AppBuild 0
 #endif
 #define AppName "页渡 · FolioFerry"
 #define AppExe "FolioFerry.exe"
@@ -13,6 +16,8 @@
 AppId={{6E8F9B31-179E-4E65-9397-C3E678828F59}
 AppName={#AppName}
 AppVersion={#AppVersion}
+VersionInfoVersion={#AppVersion}.{#AppBuild}
+VersionInfoProductVersion={#AppVersion}.{#AppBuild}
 AppPublisher=zhao922-bot
 AppPublisherURL=https://github.com/zhao922-bot/epub-translator-flutter
 AppSupportURL=https://github.com/zhao922-bot/epub-translator-flutter/issues

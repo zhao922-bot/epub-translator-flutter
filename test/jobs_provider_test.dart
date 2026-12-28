@@ -152,7 +152,8 @@ void main() {
     expect(jobs, hasLength(1));
     expect(jobs.single.title, 'real-book.epub');
     expect(jobs.single.status, TranslationJobStatus.inspected);
-    expect(jobs.single.progressLabel, '10 / 10 blocks');
+    // Inspection reports book contents, never translated work.
+    expect(jobs.single.progressLabel, '2 chapters · 10 blocks');
     expect(jobs.single.canOpenOutput, isFalse);
   });
 

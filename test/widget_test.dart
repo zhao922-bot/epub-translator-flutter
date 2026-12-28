@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:epub_translator_flutter/app/app.dart';
+import 'package:epub_translator_flutter/app/routes.dart';
+import 'package:epub_translator_flutter/shared/widgets/app_shell.dart';
 import 'package:epub_translator_flutter/features/settings/application/settings_controller.dart';
 import 'package:epub_translator_flutter/features/settings/infrastructure/settings_store.dart';
 import 'package:epub_translator_flutter/features/preview/application/preview_provider.dart';
@@ -76,6 +78,69 @@ void main() {
     await tester.tap(find.byIcon(Icons.translate_rounded).first);
     await tester.pumpAndSettle();
   }
+
+  for (final factor in [1.0, 1.3, 1.8, 2.0]) {
+    testWidgets(
+      'new installation follows Chinese locale and system text scale $factor',
+      (tester) async {
+        final dispatcher = tester.platformDispatcher;
+        dispatcher.localeTestValue = const Locale('zh', 'CN');
+        dispatcher.textScaleFactorTestValue = factor;
+        addTearDown(dispatcher.clearLocaleTestValue);
+        addTearDown(dispatcher.clearTextScaleFactorTestValue);
+        await tester.binding.setSurfaceSize(const Size(360, 740));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        appRouter.go('/');
+        addTearDown(() => appRouter.go('/'));
+        await tester.pumpWidget(testApp());
+        await tester.pumpAndSettle();
+        final element = tester.element(find.byType(AppShell));
+        final container = ProviderScope.containerOf(element, listen: false);
+        expect(container.read(settingsProvider).uiLanguage, UiLanguage.chinese);
+        expect(
+          MediaQuery.textScalerOf(element).scale(10),
+          closeTo(10 * factor, .001),
+        );
+        expect(tester.takeException(), isNull);
+        await openSettings(tester);
+        expect(find.text('界面语言'), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('jump-appearance')));
+        await tester.pumpAndSettle();
+        expect(find.text('跟随系统语言').hitTestable(), findsOneWidget);
+        expect(find.text('使用系统字号'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        dispatcher.localeTestValue = const Locale('en', 'GB');
+        await tester.pumpAndSettle();
+        expect(container.read(settingsProvider).uiLanguage, UiLanguage.english);
+        expect(find.text('Interface language'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets(
+    'upgrading preserves explicit language and text size even when the device differs',
+    (tester) async {
+      final dispatcher = tester.platformDispatcher;
+      dispatcher.localeTestValue = const Locale('zh', 'CN');
+      dispatcher.textScaleFactorTestValue = 1.8;
+      addTearDown(dispatcher.clearLocaleTestValue);
+      addTearDown(dispatcher.clearTextScaleFactorTestValue);
+      final saved = TranslationConfig.fromJson({
+        'uiLanguage': 'english',
+        'textScale': 1.2,
+      });
+      await tester.pumpWidget(
+        testApp(loadCompleter: Completer<TranslationConfig>()..complete(saved)),
+      );
+      await tester.pumpAndSettle();
+      final element = tester.element(find.byType(AppShell));
+      final container = ProviderScope.containerOf(element, listen: false);
+      expect(container.read(settingsProvider).uiLanguage, UiLanguage.english);
+      expect(MediaQuery.textScalerOf(element).scale(10), 12);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('settings page does not expose unsupported thinking toggle', (
     tester,

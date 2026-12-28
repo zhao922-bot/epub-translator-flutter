@@ -35,6 +35,8 @@ class TranslationOverview extends StatelessWidget {
     // double-tap duplicate files. Defaults keep existing callers working.
     this.isSaving = false,
     this.isSharing = false,
+    this.savedDownload,
+    this.onOpenDownload,
     this.actionableErrorTitle,
     this.actionableErrorBody,
     this.actionableErrorActionLabel,
@@ -49,6 +51,8 @@ class TranslationOverview extends StatelessWidget {
   final bool canTranslate;
   final bool isSaving;
   final bool isSharing;
+  final String? savedDownload;
+  final VoidCallback? onOpenDownload;
   final TranslationRunEstimate? estimate;
   final bool isPaused;
   final ModelPricing? pricing;
@@ -80,20 +84,44 @@ class TranslationOverview extends StatelessWidget {
     final bool hasWarnings =
         status == TranslationJobStatus.completedWithWarnings;
     final String? reportPath = job?.qualityReportPath;
+    final bool inspected = status == TranslationJobStatus.inspected;
+    final bool inspecting = job?.phase == TranslationJobPhase.inspection;
     final String statusText = manuallyPaused
-        ? (strings.isChinese ? '已暂停' : 'Paused')
+        ? strings.pausedRun
         : strings.jobStatusLabel(status);
     final double progress = (job?.progress ?? 0).clamp(0.0, 1.0);
     final int percent = (progress * 100).round();
     final bool restoringCache =
         job?.phase == TranslationJobPhase.cacheRestoration;
-    final String? progressTitle = restoringCache
-        ? strings.cacheRestorationTitle
-        : job?.currentChapter;
+    final stopped =
+        status == TranslationJobStatus.cancelled &&
+        !inspecting &&
+        canTranslate &&
+        (job?.totalBlocks ?? 0) > 0;
+    final String? progressTitle;
+    if (inspected) {
+      progressTitle = strings.inspectedContents(
+        job!.totalFiles,
+        job!.totalBlocks,
+      );
+    } else if (stopped) {
+      progressTitle = strings.isChinese
+          ? '可先检查本地缓存，再继续翻译。'
+          : 'Check local cache before continuing to see what can be reused.';
+    } else if (canExport) {
+      progressTitle = strings.processedBlocks(
+        job!.completedBlocks,
+        job!.blocksToReview,
+      );
+    } else {
+      progressTitle = restoringCache
+          ? strings.cacheRestorationTitle
+          : job?.currentChapter;
+    }
 
     return SectionCard(
-      title: strings.runOverview,
-      icon: Icons.timeline_rounded,
+      title: inspected ? strings.jobStatusLabel(status) : strings.runOverview,
+      icon: inspected ? Icons.menu_book_outlined : Icons.timeline_rounded,
       variant: SectionCardVariant.standard,
       trailing: canCancel
           ? FilledButton.tonalIcon(
@@ -132,24 +160,26 @@ class TranslationOverview extends StatelessWidget {
             ),
             const SizedBox(height: 12),
           ],
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: _StatusPill(status: status, label: statusText),
+          if (!inspected)
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: _StatusPill(status: status, label: statusText),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 12),
-              Text(
-                '$percent%',
-                style: theme.textTheme.titleMedium?.copyWith(
-                  color: scheme.primary,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
-          ),
+                if (!canExport) const SizedBox(width: 12),
+                if (!canExport)
+                  Text(
+                    '$percent%',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      color: scheme.primary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+              ],
+            ),
           if (progressTitle?.isNotEmpty == true) ...<Widget>[
             const SizedBox(height: 8),
             Text(
@@ -157,19 +187,82 @@ class TranslationOverview extends StatelessWidget {
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: scheme.onSurfaceVariant,
               ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+              maxLines: canExport || inspected || stopped ? null : 1,
+              overflow: canExport || inspected || stopped
+                  ? TextOverflow.visible
+                  : TextOverflow.ellipsis,
+            ),
+          ],
+          if (!inspected && !canExport) ...[
+            const SizedBox(height: 12),
+            Semantics(
+              label: inspecting
+                  ? strings.inspectionProgressSemantics(percent)
+                  : strings.translationProgressSemantics(percent),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(999),
+                child: LinearProgressIndicator(value: progress, minHeight: 8),
+              ),
             ),
           ],
           const SizedBox(height: 12),
-          Semantics(
-            label: strings.translationProgressSemantics(percent),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(999),
-              child: LinearProgressIndicator(value: progress, minHeight: 8),
+          if (canExport) ...<Widget>[
+            Semantics(
+              liveRegion: savedDownload != null,
+              child: Row(
+                children: <Widget>[
+                  Icon(
+                    hasWarnings
+                        ? Icons.warning_amber_rounded
+                        : Icons.check_circle_rounded,
+                    size: 18,
+                    color: hasWarnings ? scheme.tertiary : scheme.primary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      savedDownload == null
+                          ? path.basename(job!.outputPath)
+                          : savedDownload!.startsWith('content://')
+                          ? strings.savedInDownloads
+                          : '${strings.savedInDownloads} · ${path.basename(savedDownload!)}',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                      maxLines: savedDownload == null ? 2 : null,
+                      overflow: savedDownload == null
+                          ? TextOverflow.ellipsis
+                          : TextOverflow.visible,
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-          const SizedBox(height: 12),
+            if (PlatformUtils.isAndroid || savedDownload != null)
+              Wrap(
+                spacing: 8,
+                children: [
+                  if (savedDownload != null)
+                    TextButton.icon(
+                      key: const ValueKey('open-downloaded-epub'),
+                      onPressed: isSaving || isSharing ? null : onOpenDownload,
+                      icon: const Icon(Icons.open_in_new, size: 17),
+                      label: Text(strings.openOutput),
+                    ),
+                  TextButton(
+                    // H2: null onPressed renders the button disabled while
+                    // a save is in flight.
+                    onPressed: isSaving ? null : onSaveToDownloadsPressed,
+                    child: Text(
+                      savedDownload == null
+                          ? strings.saveToDownloads
+                          : strings.saveAnotherCopy,
+                    ),
+                  ),
+                ],
+              ),
+            const SizedBox(height: 12),
+          ],
           if (job?.isBudgetPaused == true) ...<Widget>[
             Semantics(
               liveRegion: true,
@@ -203,9 +296,7 @@ class TranslationOverview extends StatelessWidget {
                   child: Text(
                     job!.degradedBlockCount > 0
                         ? strings.degradedBlocksWarning(job!.degradedBlockCount)
-                        : (strings.isChinese
-                              ? "译本已导出；请查看待确认建议或尚未完成的检查。"
-                              : "EPUB exported; review pending suggestions or incomplete checks."),
+                        : strings.warningReviewSummary,
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: scheme.onTertiaryContainer,
                       fontWeight: FontWeight.w600,
@@ -282,7 +373,10 @@ class TranslationOverview extends StatelessWidget {
               spacing: 8,
               runSpacing: 6,
               children: <Widget>[
-                if (!restoringCache && (job?.totalBlocks ?? 0) > 0)
+                if (!canExport &&
+                    !inspecting &&
+                    !restoringCache &&
+                    (job?.totalBlocks ?? 0) > 0)
                   _MetaText(
                     '${strings.blocksLabel}: ${job!.completedBlocks}/${job!.totalBlocks}',
                   ),
@@ -329,42 +423,11 @@ class TranslationOverview extends StatelessWidget {
               apiUsage: job!.apiUsage,
               outputPath: job!.outputPath,
               reportPath: job!.qualityReportPath,
+              showReviewLink: !hasWarnings,
               elapsedMilliseconds: job!.elapsedMilliseconds,
               isChinese: strings.isChinese,
               enabled: canExport && !canCancel,
             ),
-          if (canExport) ...<Widget>[
-            const SizedBox(height: 12),
-            Row(
-              children: <Widget>[
-                Icon(
-                  hasWarnings
-                      ? Icons.warning_amber_rounded
-                      : Icons.check_circle_rounded,
-                  size: 18,
-                  color: hasWarnings ? scheme.tertiary : scheme.primary,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    path.basename(job!.outputPath),
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                if (PlatformUtils.isAndroid)
-                  TextButton(
-                    // H2: null onPressed renders the button disabled while
-                    // a save is in flight.
-                    onPressed: isSaving ? null : onSaveToDownloadsPressed,
-                    child: Text(strings.saveToDownloads),
-                  ),
-              ],
-            ),
-          ],
         ],
       ),
     );

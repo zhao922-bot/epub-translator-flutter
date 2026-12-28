@@ -303,11 +303,18 @@ class SettingsTextFieldState extends State<SettingsTextField> {
           )
         : widget.decoration;
 
+    // Keep identifiers literal even when a secret is temporarily visible.
+    final literal =
+        widget.obscureText || widget.keyboardType == TextInputType.url;
     return TextFormField(
       key: widget.fieldKey,
       controller: _controller,
       focusNode: _focusNode,
       keyboardType: widget.keyboardType,
+      autocorrect: !literal,
+      enableSuggestions: !literal,
+      smartDashesType: literal ? SmartDashesType.disabled : null,
+      smartQuotesType: literal ? SmartQuotesType.disabled : null,
       validator: widget.validator,
       autovalidateMode: widget.validator == null
           ? AutovalidateMode.disabled

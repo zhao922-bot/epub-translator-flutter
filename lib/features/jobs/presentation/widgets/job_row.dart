@@ -40,7 +40,9 @@ class JobRow extends StatelessWidget {
         : job.status == TranslationJobStatus.completed
         ? scheme.secondary
         : scheme.onSurfaceVariant;
-    final label = job.isActive
+    final label = job.phaseLabel.isNotEmpty
+        ? job.phaseLabel
+        : job.isActive
         ? strings.activeRun
         : job.hasWarnings || paused
         ? strings.jobStatusLabel(job.status)

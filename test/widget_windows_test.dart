@@ -5,6 +5,7 @@ library;
 // EPUB') and Windows file paths, so they only run on Windows.
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:epub_translator_flutter/app/app.dart';
 import 'package:epub_translator_flutter/features/settings/application/settings_controller.dart';
@@ -214,7 +215,107 @@ void main() {
     expect(find.text('C:\\Books\\dragged.epub'), findsOneWidget);
   });
 
-  testWidgets('multi-file drop imports the first file and says the rest '
+  testWidgets(
+    'full Windows drop previews mixed files and adds only confirmed unique EPUBs',
+    (tester) async {
+      final temp = Directory.systemTemp.createTempSync('folio-drops-');
+      addTearDown(() => temp.deleteSync(recursive: true));
+      final first = File('${temp.path}/First.epub')..writeAsStringSync('file');
+      final second = File('${temp.path}/河流.EPUB')..writeAsStringSync('file');
+      await tester.pumpWidget(testApp());
+      await tester.pumpAndSettle();
+      await openTranslation(tester);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(Scaffold).first),
+        listen: false,
+      );
+      final controller = container.read(translationDashboardProvider.notifier);
+      controller.setInputPath('current.epub');
+      await tester.pumpAndSettle();
+      Future<void> flushDrop() async {
+        // File checks and the channel handler run outside the fake widget clock.
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> drop() async {
+        await flushDrop();
+        const codec = StandardMethodCodec();
+        await tester.runAsync(() async {
+          await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+            'epub_translator/window_drop',
+            codec.encodeMethodCall(
+              MethodCall('fileDropped', {
+                'path': first.path,
+                'fileCount': 5,
+                'paths': [
+                  first.path,
+                  first.path.toLowerCase(),
+                  second.path,
+                  '${temp.path}/note.txt',
+                  '${temp.path}/missing.epub',
+                ],
+              }),
+            ),
+            (_) {},
+          );
+        });
+        await tester.pumpAndSettle();
+      }
+
+      await drop();
+      expect(
+        find.text('5 files · 2 ready · 1 duplicate · 2 unavailable'),
+        findsOneWidget,
+      );
+      expect(find.text('河流.EPUB'), findsWidgets);
+      expect(find.text('Not an EPUB'), findsOneWidget);
+      await tester.drag(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(ListView),
+        ),
+        const Offset(0, -300),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('File unavailable'), findsOneWidget);
+      expect(controller.state.inputPath, 'current.epub');
+      expect(controller.batch.entries, isEmpty);
+      await tester.tap(find.byKey(const ValueKey('cancel-batch-import')));
+      await tester.pumpAndSettle();
+      expect(controller.batch.entries, isEmpty);
+      await drop();
+      await tester.tap(find.byKey(const ValueKey('confirm-batch-import')));
+      await tester.pumpAndSettle();
+      await flushDrop();
+      expect(controller.batch.entries.map((e) => e.input), [
+        first.path,
+        second.path,
+      ]);
+      expect(controller.state.inputPath, 'current.epub');
+      expect(controller.batch.running, isFalse);
+      expect(controller.state.job, isNull);
+      expect(find.byKey(const ValueKey('batch-run')), findsOneWidget);
+      await drop();
+      expect(
+        find.text('5 files · 0 ready · 3 duplicates · 2 unavailable'),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.byKey(const ValueKey('confirm-batch-import')),
+            )
+            .onPressed,
+        isNull,
+      );
+      await tester.tap(find.byKey(const ValueKey('cancel-batch-import')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('legacy multi-file drop imports the first file and says the rest '
       'were ignored', (tester) async {
     await tester.pumpWidget(testApp());
     await tester.pumpAndSettle();

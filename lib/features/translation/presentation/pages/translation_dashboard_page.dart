@@ -7,9 +7,10 @@ import '../../../../shared/localization/book_budget_strings.dart';
 import '../../../../shared/platform/android_service_bridge.dart';
 import '../../../../shared/widgets/page_scaffold.dart';
 import '../../../settings/application/settings_controller.dart';
+import '../../../jobs/presentation/widgets/editions_button.dart';
+import '../../../jobs/presentation/widgets/editions_strings.dart';
 import '../../application/translation_dashboard_controller.dart';
 import '../../domain/models/actionable_error.dart';
-import '../../domain/models/translation_config.dart';
 import '../../domain/models/translation_job.dart';
 import '../../domain/models/translation_style_profile.dart';
 import '../../domain/models/translation_token_usage.dart';
@@ -18,16 +19,12 @@ import '../widgets/book_token_budget_dialog.dart';
 import '../widgets/translation_inputs.dart';
 import '../widgets/translation_logs.dart';
 import '../widgets/translation_overview.dart';
-import '../widgets/translation_preflight.dart';
-import '../widgets/trial_translation_button.dart';
+import '../widgets/workbench_actions.dart';
+import '../widgets/interrupted_job_card.dart';
+import '../widgets/workbench_chapters.dart';
 import '../widgets/translation_style_profile_card.dart';
 import '../widgets/translation_workflow_steps.dart';
 import '../workbench_strings.dart';
-
-bool _hasApiSettings(TranslationConfig config) =>
-    config.apiBaseUrl.trim().isNotEmpty &&
-    config.apiKey.trim().isNotEmpty &&
-    config.model.trim().isNotEmpty;
 
 /// Window drop is handled globally by [AppShell] so imports work on any page.
 ///
@@ -46,6 +43,13 @@ class TranslationDashboardPage extends ConsumerStatefulWidget {
 class _TranslationDashboardPageState
     extends ConsumerState<TranslationDashboardPage> {
   final _styleKey = GlobalKey();
+  final _scrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
 
   void _reviewStyle() {
     final target = _styleKey.currentContext;
@@ -61,6 +65,43 @@ class _TranslationDashboardPageState
   @override
   Widget build(BuildContext context) {
     final strings = ref.watch(appStringsProvider);
+
+    ref.listen(translationDashboardProvider.select((s) => s.outputError), (
+      _,
+      error,
+    ) {
+      if (error == null) return;
+      final state = ref.read(translationDashboardProvider);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(error.message),
+            action: SnackBarAction(
+              label: error.missing ? strings.editionsTitle : strings.retryJob,
+              onPressed: () {
+                if (!mounted) return;
+                if (error.missing) {
+                  showEditions(context, strings);
+                  return;
+                }
+                if (ref.read(translationDashboardProvider).outputIdentity !=
+                    state.outputIdentity) {
+                  return;
+                }
+                final controller = ref.read(
+                  translationDashboardProvider.notifier,
+                );
+                if (error.saving) {
+                  controller.saveTranslatedEpubToDownloads();
+                } else {
+                  controller.exportTranslatedEpub();
+                }
+              },
+            ),
+          ),
+        );
+    });
 
     // Storage permission permanently denied (Android 6-9): guide the user to
     // the app settings page. permissionNoticeId is bumped by the controller
@@ -82,19 +123,37 @@ class _TranslationDashboardPageState
       },
     );
 
+    ref.listen(
+      translationDashboardProvider.select(
+        (state) => (
+          confirmed: state.styleProfileConfirmed,
+          active: state.isRunActive,
+          path: state.inputPath,
+          done: state.job?.hasExportableEpub == true,
+        ),
+      ),
+      (previous, next) {
+        if (previous == null) return;
+        if (previous.active != next.active ||
+            previous.path != next.path ||
+            (!previous.confirmed && next.confirmed) ||
+            previous.done != next.done) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && _scrollController.hasClients) {
+              _scrollController.jumpTo(0);
+            }
+          });
+        }
+      },
+    );
     return PageScaffold(
       title: strings.translationPageTitle,
       subtitle: strings.translationPageSubtitle,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          const _DashboardOverview(),
-          const _DashboardWorkflow(),
-          BatchQueuePanel(onReviewStyle: _reviewStyle),
-          _DashboardInputs(onReviewStyle: _reviewStyle),
-          _DashboardStyleProfile(key: _styleKey),
-          const _DashboardLogs(),
-        ],
+      scrollBody: false,
+      child: _DashboardInputs(
+        onReviewStyle: _reviewStyle,
+        styleKey: _styleKey,
+        scrollController: _scrollController,
       ),
     );
   }
@@ -115,6 +174,7 @@ class _DashboardOverview extends ConsumerWidget {
           estimate: s.runEstimate,
           maxBookTokens: s.config.maxBookTokens,
           isSaving: s.isSaving,
+          savedDownload: s.savedDownload,
           isSharing: s.isSharing,
           actionableError: s.actionableError,
           isRunActive: s.isRunActive,
@@ -144,6 +204,15 @@ class _DashboardOverview extends ConsumerWidget {
     final bool canTranslate =
         selectedChapters.isNotEmpty &&
         (selectedBlocks == 0 || !overview.requiresStyleProfileConfirmation);
+    // A stopped translation already has a primary action in the workbench.
+    // Preserve the retry metadata and show actual failures in the banner.
+    final error =
+        job?.status == TranslationJobStatus.cancelled &&
+            canTranslate &&
+            overview.actionableError?.actionKind ==
+                ActionableErrorKind.retryTranslation
+        ? null
+        : overview.actionableError;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -179,11 +248,13 @@ class _DashboardOverview extends ConsumerWidget {
           job: job,
           onExportPressed: controller.exportTranslatedEpub,
           onSaveToDownloadsPressed: controller.saveTranslatedEpubToDownloads,
+          savedDownload: overview.savedDownload,
+          onOpenDownload: controller.openSavedDownload,
           canTranslate: canTranslate,
           onPreviewWarnings:
               overview.inspectedChapters.isNotEmpty &&
                   GoRouter.maybeOf(context) != null
-              ? () => context.go('/preview?warnings=1')
+              ? () => context.push('/preview?warnings=1&focus=block')
               : null,
           estimate: overview.estimate,
           isPaused: overview.paused,
@@ -216,12 +287,11 @@ class _DashboardOverview extends ConsumerWidget {
           onCancelPressed: controller.requestCancel,
           isSaving: overview.isSaving,
           isSharing: overview.isSharing,
-          actionableErrorTitle: overview.actionableError?.title,
-          actionableErrorBody: overview.actionableError?.message,
-          actionableErrorActionLabel: overview.actionableError?.actionLabel,
+          actionableErrorTitle: error?.title,
+          actionableErrorBody: error?.message,
+          actionableErrorActionLabel: error?.actionLabel,
           onDismissActionableError: controller.clearActionableError,
           onActionableErrorPressed: () async {
-            final ActionableError? error = overview.actionableError;
             if (error == null) {
               return;
             }
@@ -251,7 +321,13 @@ class _DashboardOverview extends ConsumerWidget {
 }
 
 class _DashboardInputs extends ConsumerWidget {
-  const _DashboardInputs({required this.onReviewStyle});
+  const _DashboardInputs({
+    required this.onReviewStyle,
+    required this.styleKey,
+    required this.scrollController,
+  });
+  final GlobalKey styleKey;
+  final ScrollController scrollController;
 
   final VoidCallback onReviewStyle;
 
@@ -270,154 +346,116 @@ class _DashboardInputs extends ConsumerWidget {
           reviewRequests: s.config.maxSemanticReviewRequests,
           reviewTokens: s.config.maxSemanticReviewTokens,
           budgetPaused: s.job?.isBudgetPaused ?? false,
-          pendingReviewRetry: s.pendingReviewRetry,
-          canResume: s.job?.canResumeTranslation ?? false,
+          hasStyle: s.hasStyleProfile,
+          hasError: s.actionableError != null,
+          done: s.job?.hasExportableEpub == true,
+          inspectionDone: s.job?.status == TranslationJobStatus.inspected,
+          interruption: s.interruptedJob,
+          resume: s.resumePreparation,
+          draft: s.draftStatus,
           styleEnabled: s.config.styleProfileEnabled,
-          hasApiSettings: _hasApiSettings(s.config),
           bilingual: s.config.bilingual,
           isRunActive: s.isRunActive,
           inspectedChapters: s.inspectedChapters,
-          requiresStyleProfileConfirmation: s.requiresStyleProfileConfirmation,
         ),
       ),
     );
-    final selectedChapters = inputs.inspectedChapters.where(
-      (chapter) => chapter.includeInTranslation,
-    );
-    final int selectedBlocks = selectedChapters.fold<int>(
-      0,
-      (int sum, chapter) => sum + chapter.blocks.length,
-    );
     final isRunActive = inputs.isRunActive;
+    final last = inputs.interruption;
+    final offerResume =
+        last != null &&
+        ref.watch(dismissedInterruptionProvider) !=
+            (last.id, last.runStartedAt);
     final inspected = inputs.inspectedChapters.isNotEmpty;
-    final needsStyle =
-        selectedBlocks > 0 && inputs.requiresStyleProfileConfirmation;
-    final needsApi =
-        !inputs.hasApiSettings &&
-        (inspected ? selectedBlocks > 0 : inputs.styleEnabled);
-    final autoStyle = inputs.styleEnabled && inputs.hasApiSettings;
     final zh = strings.isChinese;
-    final primaryActions = <Widget>[];
-    String? notice;
-
-    void inspect({required bool generateStyle}) {
+    final recheckLabel = inputs.styleEnabled
+        ? (zh ? '重新本地检查' : 'Re-inspect locally')
+        : strings.reinspectEpub;
+    Future<void> recheck() async {
       FocusScope.of(context).unfocus();
-      controller.startInspection(generateStyle: generateStyle);
+      if (inputs.hasStyle ||
+          inputs.inspectedChapters.any(
+            (ch) =>
+                ch.includeInTranslation !=
+                (ch.recommendedForTranslation && ch.blocks.isNotEmpty),
+          )) {
+        final replace = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(recheckLabel),
+            content: Text(
+              zh
+                  ? '重新检查会重置选章和已编辑的风格档案。已有译本和缓存会保留。'
+                  : 'Inspecting again resets your chapter selection and edited style. Existing EPUBs and cache are kept.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(strings.dialogCancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(recheckLabel),
+              ),
+            ],
+          ),
+        );
+        if (replace != true || !context.mounted) return;
+      }
+      final current = ref.read(translationDashboardProvider);
+      if (current.isRunActive ||
+          current.inputPath != inputs.inputPath ||
+          current.inspectedChapters != inputs.inspectedChapters) {
+        return;
+      }
+      await controller.startInspection(generateStyle: false);
     }
 
-    void translate() {
-      FocusScope.of(context).unfocus();
-      if (controller.batch.waitingForStyle) {
-        controller.batch.run();
-      } else {
-        controller.startTranslation();
-      }
-    }
-
-    if (!isRunActive && inputs.inputPath.isNotEmpty && !inputs.budgetPaused) {
-      if (!inspected) {
-        primaryActions.add(
-          FilledButton.icon(
-            onPressed: () => inspect(generateStyle: autoStyle),
-            icon: const Icon(Icons.playlist_add_check_circle_rounded),
-            label: Text(
-              autoStyle
-                  ? (zh ? '检查并分析风格（API）' : 'Inspect and analyze style (API)')
-                  : strings.inspectEpub,
-            ),
-          ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final showActions =
+            !offerResume &&
+            !isRunActive &&
+            !inputs.budgetPaused &&
+            inputs.inputPath.isNotEmpty;
+        final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
+        final wide =
+            showActions &&
+            constraints.maxWidth >=
+                808 *
+                    MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.35);
+        final docked =
+            !wide &&
+            showActions &&
+            !inputs.done &&
+            !keyboard &&
+            constraints.maxHeight >= 300;
+        final actions = WorkbenchActions(
+          wide: wide,
+          onReviewStyle: onReviewStyle,
         );
-        if (autoStyle) {
-          notice = zh
-              ? '自动分析风格会将书籍片段发送给 API 服务商，可能产生费用。仅本地检查不会调用 API。'
-              : 'Style analysis sends excerpts to your API provider and may incur charges. Local inspection makes no API calls.';
-          primaryActions.add(
-            TextButton(
-              onPressed: () => inspect(generateStyle: false),
-              child: Text(zh ? '仅本地检查' : 'Inspect locally only'),
-            ),
-          );
-        }
-      } else if (selectedChapters.isEmpty) {
-        primaryActions.add(
-          FilledButton.icon(
-            onPressed: () => context.go('/preview'),
-            icon: const Icon(Icons.checklist_rounded),
-            label: Text(zh ? '选择章节' : 'Choose chapters'),
-          ),
-        );
-      } else if (needsStyle) {
-        primaryActions.add(
-          FilledButton.icon(
-            onPressed: onReviewStyle,
-            icon: const Icon(Icons.edit_note_rounded),
-            label: Text(zh ? '查看并确认风格' : 'Review book style'),
-          ),
-        );
-      }
-
-      if (needsApi) {
-        notice = zh
-            ? '请在设置中填写 API 地址、密钥和模型。仍可在本地检查 EPUB、选择章节和编辑风格。'
-            : 'Set the API URL, key and model in Settings. You can still inspect locally, select chapters and edit the style.';
-        final label = Text(zh ? '配置 API' : 'Set up API');
-        void openSettings() => context.go('/settings');
-        primaryActions.add(
-          primaryActions.isEmpty
-              ? FilledButton.icon(
-                  onPressed: openSettings,
-                  icon: const Icon(Icons.settings_outlined),
-                  label: label,
-                )
-              : TextButton(onPressed: openSettings, child: label),
-        );
-      }
-      if (selectedChapters.isNotEmpty && !needsStyle) {
-        final action = ListenableBuilder(
-          listenable: controller.batch,
-          builder: (context, _) {
-            final label = Text(
-              controller.batch.waitingForStyle
-                  ? (zh ? '继续队列' : 'Resume queue')
-                  : inputs.canResume
-                  ? (zh ? '继续翻译' : 'Continue translation')
-                  : strings.translateSelected,
-            );
-            // Cache restoration and chapters with no text can run locally.
-            return needsApi
-                ? TextButton(onPressed: translate, child: label)
-                : FilledButton.icon(
-                    onPressed: translate,
-                    icon: const Icon(Icons.translate_rounded),
-                    label: label,
-                  );
-          },
-        );
-        primaryActions.add(action);
-      }
-      if (inspected) {
-        // Re-inspection only refreshes the local chapter list. Users can
-        // explicitly request a new analysis from the style card afterwards.
-        primaryActions.add(
-          TextButton(
-            onPressed: () => inspect(generateStyle: false),
-            child: Text(
-              inputs.styleEnabled
-                  ? (zh ? '重新本地检查' : 'Re-inspect locally')
-                  : strings.reinspectEpub,
-            ),
-          ),
-        );
-      }
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        TranslationInputs(
+        final book = TranslationInputs(
           key: const ValueKey<String>('translation-inputs'),
-          actions: primaryActions,
-          actionNotice: notice,
+          actions: [
+            if (inspected && !inputs.isRunActive && !inputs.budgetPaused)
+              TextButton.icon(
+                onPressed: recheck,
+                icon: const Icon(Icons.refresh_rounded, size: 17),
+                label: Text(recheckLabel),
+              ),
+          ],
+          chapterPicker:
+              wide && inspected && !inputs.isRunActive && !inputs.budgetPaused
+              ? SizedBox(
+                  height: 328,
+                  child: WorkbenchChapters(
+                    key: ValueKey(inputs.inputPath),
+                    chapters: inputs.inspectedChapters,
+                    strings: strings,
+                    onChanged: controller.selectChapterPaths,
+                  ),
+                )
+              : null,
           reviewBudget: inputs.reviewEnabled
               ? Tooltip(
                   message: strings.reviewBudgetDescription,
@@ -434,14 +472,7 @@ class _DashboardInputs extends ConsumerWidget {
                   ),
                 )
               : null,
-          chapterSummary: inputs.inspectedChapters.isNotEmpty
-              ? strings.chapterChecklistSummary(
-                  selectedChapters.length,
-                  inputs.inspectedChapters.length,
-                  selectedBlocks,
-                )
-              : null,
-          onPreviewPressed: () => context.go('/preview'),
+
           strings: strings,
           inputPath: inputs.inputPath,
           outputDirectory: inputs.outputDirectory,
@@ -464,20 +495,92 @@ class _DashboardInputs extends ConsumerWidget {
           onPickOutputPressed: isRunActive
               ? null
               : controller.pickOutputDirectory,
-        ),
-        if (inputs.pendingReviewRetry)
-          Text(
-            zh
-                ? '已选仅本次补审。确认风格后开始翻译将补做未完成的复核，可能产生 API 费用。更改设置或章节选择会取消补审。'
-                : 'One-time review retry selected. After confirming the style, starting translation will retry incomplete reviews and may incur API charges. Changing settings or chapters cancels this retry.',
-          )
-        else if (selectedBlocks > 0) ...[
-          if (!isRunActive && !inputs.budgetPaused)
-            const TrialTranslationButton(),
-          const TranslationPreflight(),
-        ],
-        const SizedBox(height: 12),
-      ],
+        );
+
+        final content = SingleChildScrollView(
+          controller: scrollController,
+          padding: const EdgeInsets.only(bottom: 20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (offerResume) InterruptedJobCard(job: last),
+              if (inputs.draft != ChapterDraftStatus.none)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(switch (inputs.draft) {
+                      ChapterDraftStatus.restored =>
+                        zh
+                            ? '已恢复这本书的上次选章。'
+                            : 'Restored your last chapter selection for this book.',
+                      ChapterDraftStatus.changed =>
+                        zh
+                            ? '书籍或目录有变化，未沿用旧的选章和风格。请重新确认。'
+                            : 'The book or its chapters changed. Review the new selection and style before continuing.',
+                      ChapterDraftStatus.saveFailed =>
+                        zh
+                            ? '本次选章已生效，但未能保存到本机。'
+                            : 'Selection applied, but it could not be saved locally.',
+                      ChapterDraftStatus.none => '',
+                    }),
+                  ),
+                ),
+              if (inputs.resume == ResumePreparation.changedSelection ||
+                  inputs.resume == ResumePreparation.unknownSelection)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text(
+                    inputs.resume == ResumePreparation.unknownSelection
+                        ? strings.logRetrySelectionUnknown
+                        : strings.logRetrySelectionChanged,
+                  ),
+                ),
+              if (!inputs.inspectionDone || inputs.hasError)
+                const _DashboardOverview(),
+              if (!offerResume) const _DashboardWorkflow(),
+              if (!isRunActive) book,
+              if (showActions && !docked && !wide) actions,
+              _DashboardStyleProfile(key: styleKey),
+              if (inputs.inspectionDone && !inputs.hasError) ...[
+                const SizedBox(height: 14),
+                const _DashboardOverview(),
+              ],
+              BatchQueuePanel(onReviewStyle: onReviewStyle),
+              const _DashboardLogs(),
+            ],
+          ),
+        );
+        if (wide) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: content),
+              const SizedBox(width: 24),
+              SizedBox(
+                width: (constraints.maxWidth * .4).clamp(362.0, 448.0),
+                child: actions,
+              ),
+            ],
+          );
+        }
+        return Column(
+          children: [
+            Expanded(child: content),
+            if (docked)
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight:
+                      constraints.maxHeight *
+                      (MediaQuery.textScalerOf(context).scale(1) >= 1.5
+                          ? .68
+                          : .61),
+                ),
+                child: actions,
+              ),
+          ],
+        );
+      },
     );
   }
 }
@@ -495,7 +598,9 @@ class _DashboardWorkflow extends ConsumerWidget {
           inspectedChapters: s.inspectedChapters,
           job: s.job,
           generatingStyle: s.isGeneratingStyleProfile,
-          hasApiSettings: _hasApiSettings(s.config),
+          paused: s.isPaused,
+          resuming: s.resumePreparation == ResumePreparation.sameSelection,
+          hasApiSettings: hasTranslationApi(s.config),
           requiresStyleProfileConfirmation: s.requiresStyleProfileConfirmation,
         ),
       ),
@@ -517,6 +622,8 @@ class _DashboardWorkflow extends ConsumerWidget {
       needsStyleReview:
           selectedBlocks > 0 && workflow.requiresStyleProfileConfirmation,
       generatingStyle: workflow.generatingStyle,
+      paused: workflow.paused,
+      resuming: workflow.resuming,
       needsApiSetup: selectedBlocks > 0 && !workflow.hasApiSettings,
       job: workflow.job,
     );
@@ -534,7 +641,7 @@ class _DashboardStyleProfile extends ConsumerWidget {
       translationDashboardProvider.select(
         (s) => (
           styleProfileEnabled: s.config.styleProfileEnabled,
-          hasApiSettings: _hasApiSettings(s.config),
+          hasApiSettings: hasTranslationApi(s.config),
           inspectedChapters: s.inspectedChapters,
           requiresStyleProfileConfirmation: s.requiresStyleProfileConfirmation,
           styleProfile: s.styleProfile,

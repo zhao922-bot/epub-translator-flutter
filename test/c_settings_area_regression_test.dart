@@ -137,6 +137,46 @@ Future<void> _page(WidgetTester tester, ProviderContainer container) =>
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  testWidgets(
+    'connection fields keep typed identifiers and flag full-width URL punctuation',
+    (tester) async {
+      final store = _DelayedStore()
+        ..loading.complete(
+          TranslationConfig.defaults().copyWith(uiLanguage: UiLanguage.english),
+        );
+      final repository = _Repository();
+      final container = _container(store, repository: repository);
+      await container.read(settingsProvider.notifier).ready;
+      await _page(tester, container);
+      await tester.pumpAndSettle();
+      Finder field(String name) => find.byKey(ValueKey('settings-$name'));
+      EditableText editable(String name) => tester.widget<EditableText>(
+        find.descendant(of: field(name), matching: find.byType(EditableText)),
+      );
+      for (final name in ['api-base-url', 'model', 'api-key', 'http-proxy']) {
+        final input = editable(name);
+        expect(
+          input.keyboardType,
+          name == 'api-key' ? TextInputType.visiblePassword : TextInputType.url,
+        );
+        expect(input.autocorrect, isFalse);
+        expect(input.enableSuggestions, isFalse);
+        expect(input.smartDashesType, SmartDashesType.disabled);
+        expect(input.smartQuotesType, SmartQuotesType.disabled);
+      }
+      const typed = 'https：／／example。test／v1';
+      await tester.enterText(field('api-base-url'), typed);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('full-width punctuation'), findsOneWidget);
+      expect(editable('api-base-url').controller.text, typed);
+      await tester.enterText(field('api-base-url'), 'https://example.test/v1');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('full-width punctuation'), findsNothing);
+      expect(repository.tested, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets('settings saves opt-in mode and shows model-specific reasoning', (
     tester,
   ) async {
@@ -576,7 +616,9 @@ void main() {
     'C-11 page slider drag-end flushes latest value without duplicate writes',
     (tester) async {
       final store = _DelayedStore()
-        ..loading.complete(TranslationConfig.defaults());
+        ..loading.complete(
+          TranslationConfig.defaults().copyWith(textScale: 1.0),
+        );
       final container = _container(store);
       await container.read(settingsProvider.notifier).ready;
       await _page(tester, container);

@@ -46,7 +46,7 @@ class FlutterWindow : public Win32Window {
   bool child_drag_active_ = false;
 
   void UpdateDragState(bool is_child, bool entered, UINT file_count);
-  void SendDroppedFilePath(const std::wstring& file_path, UINT file_count);
+  void SendDroppedFilePaths(const std::vector<std::wstring>& paths, UINT file_count);
   void SendDragState(bool entered, UINT file_count);
 };
 

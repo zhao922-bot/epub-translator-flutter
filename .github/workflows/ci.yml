@@ -58,6 +58,10 @@ jobs:
       - name: Build Windows release
         run: flutter build windows --release --no-pub
 
+      - name: Validate the Windows installer and portable ZIP
+        shell: pwsh
+        run: .\.github\scripts\package-windows.ps1
+
   android-unit-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -84,8 +88,11 @@ jobs:
             'build-tools;36.1.0' \
             'platform-tools'
 
-      - name: Configure Gradle cache
+      # A clean checkout omits gradlew and gradle-wrapper.jar.
+      - name: Set up Gradle for Android unit tests
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -107,4 +114,4 @@ jobs:
 
       - name: Run Android Kotlin unit tests
         working-directory: android
-        run: ./gradlew testDebugUnitTest --stacktrace
+        run: gradle :app:testDebugUnitTest --stacktrace

@@ -1,4 +1,4 @@
-name: Publish Android Release
+name: Publish Windows and Android Release
 
 on:
   push:
@@ -7,24 +7,102 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to build and publish (e.g. v1.7.7)'
+        description: 'Existing release tag, for example v1.9.1'
         required: true
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release-android:
+  prepare:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      code: ${{ steps.version.outputs.code }}
+      tag: ${{ steps.version.outputs.tag }}
+      sha: ${{ steps.version.outputs.sha }}
     steps:
       - name: Checkout release tag
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.ref }}
-          fetch-depth: 0
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          persist-credentials: false
+
+      - name: Match the tag to the app version
+        id: version
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        shell: bash
+        run: |
+          line="$(awk '/^version:/ {print $2; exit}' pubspec.yaml)"
+          if [[ ! "$line" =~ ^([0-9]+\.[0-9]+\.[0-9]+)\+([0-9]+)$ ]]; then
+            echo "Invalid version in pubspec.yaml" >&2
+            exit 1
+          fi
+          version=${BASH_REMATCH[1]}
+          code=${BASH_REMATCH[2]}
+          if [[ "$RELEASE_TAG" != "v$version" ]]; then
+            echo "Release tag does not match pubspec.yaml" >&2
+            exit 1
+          fi
+          {
+            echo "version=$version"
+            echo "code=$code"
+            echo "tag=$RELEASE_TAG"
+            echo "sha=$(git rev-parse HEAD)"
+          } >> "$GITHUB_OUTPUT"
+
+  release-windows:
+    needs: prepare
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.44.0'
+          cache: true
+
+      - name: Build Windows x64 with the locked dependencies
+        shell: pwsh
+        run: |
+          flutter pub get --enforce-lockfile
+          if ($LASTEXITCODE) { throw 'Pub get failed' }
+          flutter build windows --release --no-pub
+          if ($LASTEXITCODE) { throw 'Windows build failed' }
+          .\.github\scripts\package-windows.ps1
+
+      - name: Stage installer and portable ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            dist/folioferry-${{ needs.prepare.outputs.tag }}-windows-x64-setup.exe
+            dist/folioferry-${{ needs.prepare.outputs.tag }}-windows-x64.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  release-android:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      VERSION_NAME: ${{ needs.prepare.outputs.version }}
+      VERSION_CODE: ${{ needs.prepare.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -55,27 +133,6 @@ jobs:
           flutter-version: '3.44.0'
           cache: true
 
-      - name: Read app version and validate tag
-        shell: bash
-        run: |
-          RELEASE_TAG="${{ inputs.tag || github.ref_name }}"
-          VERSION_LINE="$(grep -E '^version:[[:space:]]*' pubspec.yaml | head -n 1 | sed -E 's/^version:[[:space:]]*([^[:space:]#]+).*/\1/')"
-          VERSION_NAME="${VERSION_LINE%%+*}"
-          VERSION_CODE="${VERSION_LINE#*+}"
-          if [ -z "$VERSION_NAME" ] || [ -z "$VERSION_CODE" ] || [ "$VERSION_NAME" = "$VERSION_LINE" ]; then
-            echo "Invalid version line in pubspec.yaml: $VERSION_LINE" >&2
-            exit 1
-          fi
-          if [ "v${VERSION_NAME}" != "${RELEASE_TAG}" ]; then
-            echo "Tag ${RELEASE_TAG} does not match pubspec.yaml version ${VERSION_NAME}" >&2
-            exit 1
-          fi
-          {
-            echo "RELEASE_TAG=${RELEASE_TAG}"
-            echo "VERSION_NAME=${VERSION_NAME}"
-            echo "VERSION_CODE=${VERSION_CODE}"
-          } >> "$GITHUB_ENV"
-
       - name: Configure Gradle wrapper and upstream Maven repos on runner
         shell: bash
         run: |
@@ -86,8 +143,8 @@ jobs:
 
       - name: Pub get and analyze
         run: |
-          flutter pub get
-          flutter analyze
+          flutter pub get --enforce-lockfile
+          flutter analyze --no-pub
 
       - name: Decode release keystore
         shell: bash
@@ -110,87 +167,104 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
-        run: flutter build apk --release
+        run: flutter build apk --release --no-pub
 
       - name: Clean up temporary keystore
         if: always()
         shell: bash
         run: rm -f "$RUNNER_TEMP/release-keystore.jks"
 
-      - name: Verify APK badging, V2 signature, and SHA-256
+      - name: Verify Android identity, version and release certificate
         shell: bash
         run: |
-          RELEASE_DIR="$RUNNER_TEMP/release"
-          mkdir -p "$RELEASE_DIR"
-          APK_NAME="folioferry-${RELEASE_TAG}-android.apk"
-          APK_PATH="${RELEASE_DIR}/${APK_NAME}"
-          cp build/app/outputs/flutter-apk/app-release.apk "$APK_PATH"
-
+          APK="build/app/outputs/flutter-apk/app-release.apk"
           BUILD_TOOLS="$ANDROID_HOME/build-tools/36.1.0"
-          BADGING="$("$BUILD_TOOLS/aapt2" dump badging "$APK_PATH" | head -n 5)"
-          echo "$BADGING"
-          echo "$BADGING" | grep -q "package: name='com.yang.epubtranslator' versionCode='${VERSION_CODE}' versionName='${VERSION_NAME}'"
+          "$BUILD_TOOLS/aapt2" dump badging "$APK" > "$RUNNER_TEMP/badging.txt"
+          grep -F "package: name='com.yang.epubtranslator' versionCode='${VERSION_CODE}' versionName='${VERSION_NAME}'" "$RUNNER_TEMP/badging.txt"
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK" > "$RUNNER_TEMP/certs.txt"
+          grep -F 'Verified using v2 scheme (APK Signature Scheme v2): true' "$RUNNER_TEMP/certs.txt"
+          grep -Fxi 'Signer #1 certificate SHA-256 digest: 584565fe8e3346a33cb7c801224bade36c223821e7193793b84cea7b6c360a0e' "$RUNNER_TEMP/certs.txt"
+          mkdir -p dist
+          cp "$APK" "dist/folioferry-${RELEASE_TAG}-android.apk"
 
-          VERIFY_OUT="$("$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK_PATH")"
-          echo "$VERIFY_OUT"
-          echo "$VERIFY_OUT" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true"
-          echo "$VERIFY_OUT" | grep -qi "584565fe8e3346a33cb7c801224bade36c223821e7193793b84cea7b6c360a0e"
+      - name: Stage signed APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist/folioferry-${{ needs.prepare.outputs.tag }}-android.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
 
-          (
-            cd "$RELEASE_DIR"
-            sha256sum "$APK_NAME" > SHA256SUMS.txt
-          )
-          cat "${RELEASE_DIR}/SHA256SUMS.txt"
+  publish:
+    needs: [prepare, release-android, release-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      VERSION_NAME: ${{ needs.prepare.outputs.version }}
+      RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
 
-      - name: Prepare release notes
+      - name: Collect both builds
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Verify all three packages and prepare release notes
         shell: bash
         run: |
+          cd dist
+          prefix="folioferry-${RELEASE_TAG}"
+          files=("$prefix-windows-x64-setup.exe" "$prefix-windows-x64.zip" "$prefix-android.apk")
+          for asset in "${files[@]}"; do
+            test -s "$asset"
+          done
+          unzip -tq "$prefix-windows-x64.zip"
+          unzip -tq "$prefix-android.apk"
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+          cd ..
           python3 - <<'PY'
-          import os, re, pathlib
+          import os, pathlib, re
           version = os.environ["VERSION_NAME"]
-          code = os.environ["VERSION_CODE"]
-          tag = os.environ["RELEASE_TAG"]
-          sha = os.environ["GITHUB_SHA"]
-          run_url = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
-          commit_url = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/commit/{sha}"
-          changelog = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
-          m = re.search(rf"^## \[{re.escape(version)}\].*?\n(.*?)(?=^## \[|\Z)", changelog, flags=re.S | re.M)
-          section = m.group(1).strip() if m else ""
-          apk_name = f"folioferry-{tag}-android.apk"
-          apk_sha = pathlib.Path(os.environ["RUNNER_TEMP"], "release", "SHA256SUMS.txt").read_text(encoding="utf-8").strip().split()[0]
-          body = f"""页渡 · FolioFerry {version}（构建号 {code}）
+          repo = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}"
+          sha = os.environ["RELEASE_SHA"]
+          run = os.environ["GITHUB_RUN_ID"]
+          log = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          section = re.search(rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## |\Z)", log, re.S | re.M)
+          if not section or not section[1].strip():
+              raise SystemExit("Missing release notes in CHANGELOG.md")
+          notes = f"""## 安装与升级
 
-          {section}
+          - **Windows 10 / 11 x64** 可选 EXE 安装包，或完整解压 ZIP 后运行 `FolioFerry.exe`。Windows 文件未使用商业代码签名。
+          - **Android** 下载 APK。沿用 v1.6.31 起的应用标识 `com.yang.epubtranslator` 和发布证书，可覆盖安装相同签名的旧版。
+          - 三个文件的 SHA-256 均收录在 `SHA256SUMS.txt`。
 
-          - Android APK 包名为 `com.yang.epubtranslator`，版本 `{version} ({code})`，V2 发布签名验证通过（证书 SHA-256：`584565fe8e3346a33cb7c801224bade36c223821e7193793b84cea7b6c360a0e`），沿用 v1.6.31 起的应用标识与发布签名，支持覆盖升级。
-          - APK SHA-256（`{apk_name}`）：`{apk_sha}`
+          ## 本版更新
 
-          附件：Android APK（`{apk_name}`）、`SHA256SUMS.txt`。
+          {section[1].strip()}
 
-          源码提交：{commit_url}
-
-          发布工作流：
-          {run_url}
+          [完整更新日志]({repo}/blob/{sha}/CHANGELOG.md) · [源码提交]({repo}/commit/{sha}) · [构建记录]({repo}/actions/runs/{run})
           """
-          lines = [line[10:] if line.startswith("          ") else line for line in body.splitlines()]
-          pathlib.Path(os.environ["RUNNER_TEMP"], "release_notes.md").write_text("\n".join(lines).strip() + "\n", encoding="utf-8")
+          pathlib.Path("release_notes.md").write_text(notes, encoding="utf-8")
           PY
 
-      - name: Publish GitHub Release
+      - name: Publish a single release with all packages
         env:
           GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
-          APK="$RUNNER_TEMP/release/folioferry-${RELEASE_TAG}-android.apk"
-          SUMS="$RUNNER_TEMP/release/SHA256SUMS.txt"
-          NOTES="$RUNNER_TEMP/release_notes.md"
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" \
-              --title "页渡 · FolioFerry ${VERSION_NAME}" \
-              --notes-file "$NOTES"
-            gh release upload "$RELEASE_TAG" "$APK" "$SUMS" --clobber
-          else
-            gh release create "$RELEASE_TAG" \
-              --title "页渡 · FolioFerry ${VERSION_NAME}" \
-              --notes-file "$NOTES" \
-              "$APK" "$SUMS"
-          fi
+          gh release create "$RELEASE_TAG" --verify-tag \
+            --title "页渡 · FolioFerry ${VERSION_NAME}" \
+            --notes-file release_notes.md \
+            "dist/folioferry-${RELEASE_TAG}-windows-x64-setup.exe" \
+            "dist/folioferry-${RELEASE_TAG}-windows-x64.zip" \
+            "dist/folioferry-${RELEASE_TAG}-android.apk" \
+            dist/SHA256SUMS.txt

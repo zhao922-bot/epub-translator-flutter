@@ -30,6 +30,7 @@ class TranslationInputs extends StatefulWidget {
     this.chapterSummary,
     this.onPreviewPressed,
     this.reviewBudget,
+    this.chapterPicker,
   });
 
   final AppStrings strings;
@@ -55,6 +56,7 @@ class TranslationInputs extends StatefulWidget {
   final String? chapterSummary;
   final VoidCallback? onPreviewPressed;
   final Widget? reviewBudget;
+  final Widget? chapterPicker;
 
   @override
   State<TranslationInputs> createState() => _TranslationInputsState();
@@ -236,66 +238,108 @@ class _TranslationInputsState extends State<TranslationInputs> {
             onTap: widget.enabled && widget.onPickInputPressed != null
                 ? () => _unfocusAndRun(widget.onPickInputPressed)
                 : null,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(
-                    showDropHighlight
-                        ? Icons.file_download_outlined
-                        : hasFile
-                        ? Icons.menu_book_outlined
-                        : Icons.upload_file_outlined,
-                    size: 32,
-                    color: showDropHighlight
-                        ? scheme.onPrimaryContainer
-                        : scheme.onSurfaceVariant,
-                  ),
-                  const SizedBox(height: 20),
-                  Semantics(
-                    liveRegion: showDropHighlight,
-                    child: Tooltip(
-                      message: hasFile ? widget.inputPath : '',
-                      child: Text(
-                        showDropHighlight
-                            ? widget.strings.releaseToImportEpub
-                            : hasFile
-                            ? fileName
-                            : PlatformUtils.isWindows
-                            ? widget.strings.dropOrChooseEpub
-                            : widget.strings.chooseEpub,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleMedium?.copyWith(
+            child: hasFile && !showDropHighlight
+                ? Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 4, 8, 4),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.menu_book_outlined,
+                          color: scheme.primary,
+                          size: 22,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Tooltip(
+                            message: widget.inputPath,
+                            child: Text(
+                              fileName,
+                              style: theme.textTheme.titleSmall,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                        if (widget.enabled)
+                          TextButton(
+                            onPressed: widget.onPickInputPressed == null
+                                ? null
+                                : () =>
+                                      _unfocusAndRun(widget.onPickInputPressed),
+                            child: Text(
+                              widget.strings.isChinese ? '换书' : 'Change',
+                            ),
+                          ),
+                      ],
+                    ),
+                  )
+                : Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 28,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          showDropHighlight
+                              ? Icons.file_download_outlined
+                              : Icons.upload_file_outlined,
+                          size: 32,
                           color: showDropHighlight
                               ? scheme.onPrimaryContainer
-                              : null,
+                              : scheme.onSurfaceVariant,
                         ),
-                      ),
+                        const SizedBox(height: 20),
+                        Semantics(
+                          liveRegion: showDropHighlight,
+                          child: Tooltip(
+                            message: hasFile ? widget.inputPath : '',
+                            child: Text(
+                              showDropHighlight
+                                  ? widget.strings.releaseToImportEpub
+                                  : PlatformUtils.isWindows
+                                  ? widget.strings.dropOrChooseEpub
+                                  : widget.strings.chooseEpub,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                color: showDropHighlight
+                                    ? scheme.onPrimaryContainer
+                                    : null,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          hasFile ? widget.strings.epubFormatLabel : fileName,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        OutlinedButton.icon(
+                          onPressed:
+                              widget.enabled &&
+                                  widget.onPickInputPressed != null
+                              ? () => _unfocusAndRun(widget.onPickInputPressed)
+                              : null,
+                          icon: const Icon(
+                            Icons.folder_open_outlined,
+                            size: 17,
+                          ),
+                          label: Text(widget.strings.browse),
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    hasFile ? widget.strings.epubFormatLabel : fileName,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  OutlinedButton.icon(
-                    onPressed:
-                        widget.enabled && widget.onPickInputPressed != null
-                        ? () => _unfocusAndRun(widget.onPickInputPressed)
-                        : null,
-                    icon: const Icon(Icons.folder_open_outlined, size: 17),
-                    label: Text(widget.strings.browse),
-                  ),
-                ],
-              ),
-            ),
           ),
         ),
+        if (widget.chapterPicker case final picker?) ...[
+          const SizedBox(height: 12),
+          picker,
+        ],
         if (widget.chapterSummary != null)
           Padding(
             padding: const EdgeInsets.only(top: 10),
@@ -350,7 +394,11 @@ class _TranslationInputsState extends State<TranslationInputs> {
               Tooltip(
                 message: widget.outputDirectory,
                 child: Text(
-                  widget.outputDirectory.isEmpty
+                  PlatformUtils.isAndroid
+                      ? (widget.strings.isChinese
+                            ? '先保存在应用内，完成后可另存到下载'
+                            : 'Saved in the app. Copy to Downloads after export.')
+                      : widget.outputDirectory.isEmpty
                       ? widget.strings.outputDirectoryHint
                       : widget.outputDirectory,
                   maxLines: 2,
@@ -384,7 +432,11 @@ class _TranslationInputsState extends State<TranslationInputs> {
                   808 * MediaQuery.textScalerOf(context).scale(1)) {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [book, const SizedBox(height: 26), preferences],
+                  children: [
+                    book,
+                    SizedBox(height: hasFile ? 16 : 26),
+                    preferences,
+                  ],
                 );
               }
               return Row(
@@ -397,9 +449,9 @@ class _TranslationInputsState extends State<TranslationInputs> {
               );
             },
           ),
-          const SizedBox(height: 24),
+          SizedBox(height: hasFile ? 8 : 24),
           const Divider(),
-          const SizedBox(height: 16),
+          SizedBox(height: hasFile ? 6 : 16),
           if (widget.actionNotice case final notice?) ...[
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,

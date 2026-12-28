@@ -13,16 +13,19 @@ final jobsProvider = Provider<List<JobSummary>>((ref) {
     :TranslationJob? job,
     :List<TranslationJob> jobHistory,
     :bool isRunActive,
+    :bool isPaused,
   ) = ref.watch(
     translationDashboardProvider.select(
       (TranslationDashboardState dashboard) => (
         job: dashboard.job,
         jobHistory: dashboard.jobHistory,
         isRunActive: dashboard.isRunActive,
+        isPaused: dashboard.isPaused,
       ),
     ),
   );
   final AppStrings strings = ref.watch(appStringsProvider);
+  final controller = ref.watch(translationDashboardProvider.notifier);
   // A finished book can stay open on the dashboard after its history row
   // is removed. Only live runs may appear before they have a saved entry.
   final currentJob =
@@ -51,12 +54,22 @@ final jobsProvider = Provider<List<JobSummary>>((ref) {
           qualityReportPath: job.qualityReportPath,
           elapsedMilliseconds: job.elapsedMilliseconds,
           title: path.basename(job.inputPath),
+          isInspection: job.phase == TranslationJobPhase.inspection,
           inputPath: job.inputPath,
           outputDirectory: job.outputDirectory,
           status: job.status,
+          phaseLabel: isPaused && currentJob?.id == job.id
+              ? strings.pausedRun
+              : controller.interruptedOnRestart(job)
+              ? job.phase == TranslationJobPhase.inspection
+                    ? strings.jobStatusInspectionInterrupted
+                    : strings.jobStatusTranslationInterrupted
+              : '',
           progressLabel: _progressLabel(job, strings),
           outputPath: job.outputPath,
-          errorMessage: job.errorMessage,
+          errorMessage: controller.interruptedOnRestart(job)
+              ? strings.jobInterruptedOnRestart
+              : job.errorMessage,
           isActive:
               job.status == TranslationJobStatus.queued ||
               job.status == TranslationJobStatus.running,
@@ -77,6 +90,12 @@ final jobsProvider = Provider<List<JobSummary>>((ref) {
 });
 
 String _progressLabel(TranslationJob job, AppStrings strings) {
+  if (job.hasExportableEpub && job.blocksToReview > 0) {
+    return strings.processedBlocks(job.completedBlocks, job.blocksToReview);
+  }
+  if (job.status == TranslationJobStatus.inspected) {
+    return strings.inspectedContents(job.totalFiles, job.totalBlocks);
+  }
   if (job.totalBlocks > 0) {
     return strings.jobProgressBlocks(job.completedBlocks, job.totalBlocks);
   }

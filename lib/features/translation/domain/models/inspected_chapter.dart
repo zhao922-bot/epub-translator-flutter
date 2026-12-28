@@ -1,5 +1,7 @@
 enum ChapterCategory { content, frontMatter, backMatter, reference, ancillary }
 
+enum BlockWarningReason { fallback, unreviewed, consistency, suggestion }
+
 /// Identity of the exact archive bytes used to inspect a chapter.
 class EpubSourceIdentity {
   const EpubSourceIdentity({
@@ -31,6 +33,7 @@ class InspectedChapter {
     this.degradedBlockCount = 0,
     this.reviewWarningBlockCount = 0,
     this.warningBlockIds = const [],
+    this.warningReasons = const {},
   });
 
   final String path;
@@ -48,6 +51,7 @@ class InspectedChapter {
   final int degradedBlockCount;
   final int reviewWarningBlockCount;
   final List<String> warningBlockIds;
+  final Map<String, Set<BlockWarningReason>> warningReasons;
 
   int get translatedBlockCount => blocks
       .where((ExtractedBlock block) => block.translatedHtml != null)
@@ -67,6 +71,7 @@ class InspectedChapter {
     int? degradedBlockCount,
     int? reviewWarningBlockCount,
     List<String>? warningBlockIds,
+    Map<String, Set<BlockWarningReason>>? warningReasons,
   }) {
     return InspectedChapter(
       path: path ?? this.path,
@@ -82,6 +87,7 @@ class InspectedChapter {
       sourceIdentity: sourceIdentity ?? this.sourceIdentity,
       degradedBlockCount: degradedBlockCount ?? this.degradedBlockCount,
       warningBlockIds: warningBlockIds ?? this.warningBlockIds,
+      warningReasons: warningReasons ?? this.warningReasons,
       reviewWarningBlockCount:
           reviewWarningBlockCount ?? this.reviewWarningBlockCount,
     );

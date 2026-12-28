@@ -17,10 +17,10 @@ extension WorkbenchStrings on AppStrings {
       : 'The EPUB is ready. Check pending suggestions or unfinished reviews.';
 
   String get previewTranslationWarnings =>
-      isChinese ? '预览章节' : 'Preview chapters';
+      isChinese ? '定位第一处警告' : 'Go to first warning';
 
   String get reviewTranslationWarnings =>
-      isChinese ? '查看检查结果' : 'Review warnings';
+      isChinese ? '查看全部建议' : 'Review all suggestions';
 
   String get editStyleProfile => isChinese ? '编辑风格档案' : 'Edit style profile';
 }

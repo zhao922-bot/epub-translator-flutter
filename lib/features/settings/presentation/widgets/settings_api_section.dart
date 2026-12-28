@@ -266,6 +266,12 @@ class SettingsApiSectionState extends ConsumerState<SettingsApiSection> {
             key: _connectionFields[0],
             strings: strings,
             fieldKey: const ValueKey<String>('settings-api-base-url'),
+            keyboardType: TextInputType.url,
+            validator: (value) => RegExp(r'[：／。．]').hasMatch(value ?? '')
+                ? (strings.isChinese
+                      ? '地址中有全角标点，请改用半角的 : / .'
+                      : 'This address contains full-width punctuation. Use : / . instead.')
+                : null,
             readOnly: _committingConnectionFields,
             value: config.apiBaseUrl,
             onChanged: controller.setApiBaseUrl,
@@ -274,6 +280,7 @@ class SettingsApiSectionState extends ConsumerState<SettingsApiSection> {
             enabled: !isRunActive,
             decoration: InputDecoration(
               labelText: strings.baseUrl,
+              errorMaxLines: 4,
               prefixIcon: const Icon(Icons.cloud_outlined),
               isDense: true,
             ),
@@ -283,6 +290,7 @@ class SettingsApiSectionState extends ConsumerState<SettingsApiSection> {
             key: _connectionFields[1],
             strings: strings,
             fieldKey: const ValueKey<String>('settings-api-key'),
+            keyboardType: TextInputType.visiblePassword,
             readOnly: _committingConnectionFields,
             value: config.apiKey,
             onChanged: controller.setApiKey,
@@ -309,6 +317,8 @@ class SettingsApiSectionState extends ConsumerState<SettingsApiSection> {
             key: _connectionFields[2],
             strings: strings,
             fieldKey: const ValueKey<String>('settings-model'),
+            // Common identifiers contain dots, slashes and hyphens.
+            keyboardType: TextInputType.url,
             readOnly: _committingConnectionFields,
             value: config.model,
             onChanged: controller.setModel,
@@ -326,6 +336,7 @@ class SettingsApiSectionState extends ConsumerState<SettingsApiSection> {
             key: _connectionFields[3],
             strings: strings,
             fieldKey: const ValueKey<String>('settings-http-proxy'),
+            keyboardType: TextInputType.url,
             readOnly: _committingConnectionFields,
             value: config.httpProxy,
             onChanged: controller.setHttpProxy,

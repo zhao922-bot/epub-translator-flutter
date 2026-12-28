@@ -51,6 +51,25 @@ class AndroidServiceBridge {
   static int _pauseRevision = 0;
   static (String, int)? _pendingPauseRequest;
 
+  static Future<bool> _forCurrentService(String method) async {
+    final runId = _notificationRunId;
+    if (!_isAndroid || runId == null) return false;
+    try {
+      final ok = await _channel
+          .invokeMethod<bool>(method, {'runId': runId})
+          .timeout(const Duration(seconds: 2));
+      return ok == true && _notificationRunId == runId;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> isTranslationServiceRunning() =>
+      _forCurrentService('isTranslationServiceRunning');
+
+  static Future<bool> moveTranslationToBackground() =>
+      _forCurrentService('moveTranslationToBackground');
+
   /// Opens the system app-info/settings screen so the user can re-grant a
   /// permanently denied permission.
   static Future<void> openAppSettings() async {

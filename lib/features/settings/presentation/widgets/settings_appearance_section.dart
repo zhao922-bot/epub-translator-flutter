@@ -14,8 +14,15 @@ class SettingsAppearanceSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final strings = ref.watch(appStringsProvider);
     final controller = ref.read(settingsProvider.notifier);
-    final (uiLanguage, themeMode) = ref.watch(
-      settingsProvider.select((c) => (c.uiLanguage, c.themeMode)),
+    final (uiLanguage, themeMode, systemLanguage, systemScale) = ref.watch(
+      settingsProvider.select(
+        (c) => (
+          c.uiLanguage,
+          c.themeMode,
+          c.followSystemLanguage,
+          c.followSystemTextScale,
+        ),
+      ),
     );
     return SettingsSection(
       title: strings.appearanceSection,
@@ -28,23 +35,47 @@ class SettingsAppearanceSection extends ConsumerWidget {
             style: Theme.of(context).textTheme.labelLarge,
           ),
           const SizedBox(height: 8),
-          SegmentedButton<UiLanguage>(
-            showSelectedIcon: false,
-            segments: <ButtonSegment<UiLanguage>>[
-              ButtonSegment<UiLanguage>(
-                value: UiLanguage.english,
-                label: Text(strings.englishLabel),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              ChoiceChip(
+                label: Text(
+                  strings.isChinese ? '跟随系统语言' : 'Follow system language',
+                ),
+                selected: systemLanguage,
+                onSelected: (_) => controller.followDeviceLanguage(true),
               ),
-              ButtonSegment<UiLanguage>(
-                value: UiLanguage.chinese,
-                label: Text(strings.chineseLabel),
-              ),
+              for (final language in UiLanguage.values)
+                ChoiceChip(
+                  label: Text(
+                    language == UiLanguage.english
+                        ? strings.englishLabel
+                        : strings.chineseLabel,
+                  ),
+                  selected: !systemLanguage && uiLanguage == language,
+                  onSelected: (_) => controller.setUiLanguage(language),
+                ),
             ],
-            selected: <UiLanguage>{uiLanguage},
-            onSelectionChanged: (Set<UiLanguage> selection) {
-              controller.setUiLanguage(selection.first);
-            },
           ),
+          const SizedBox(height: 12),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(strings.isChinese ? '使用系统字号' : 'Use system text size'),
+            value: systemScale,
+            onChanged: controller.followDeviceTextScale,
+          ),
+          if (!systemScale)
+            SettingsSlider(
+              select: (c) => c.textScale.clamp(0.9, 1.3),
+              label: (v) =>
+                  '${strings.textScaleLabel}: ${v.toStringAsFixed(2)}x',
+              min: 0.9,
+              max: 1.3,
+              divisions: 8,
+              onChanged: controller.setTextScale,
+              onChangeEnd: (_) => controller.flushSliderChanges(),
+            ),
           const SizedBox(height: 16),
           Text(
             strings.themeSection,
@@ -73,15 +104,6 @@ class SettingsAppearanceSection extends ConsumerWidget {
             },
           ),
           const SizedBox(height: 12),
-          SettingsSlider(
-            select: (c) => c.textScale.clamp(0.9, 1.3),
-            label: (v) => '${strings.textScaleLabel}: ${v.toStringAsFixed(2)}x',
-            min: 0.9,
-            max: 1.3,
-            divisions: 8,
-            onChanged: controller.setTextScale,
-            onChangeEnd: (_) => controller.flushSliderChanges(),
-          ),
         ],
       ),
     );

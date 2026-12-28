@@ -100,6 +100,8 @@ void main() {
           final dir = await Directory.systemTemp.createTemp('round9-cache-');
           addTearDown(() => dir.delete(recursive: true));
           final cache = TranslationCacheStore(cacheRoot: dir);
+          // Finish the background cleanup before deleting its temporary files.
+          addTearDown(cache.waitForMaintenanceForTest);
           final writes = <String>[];
           final result = await EpubChapterTranslator(cacheStore: cache)
               .translateBlockBatchForTest(

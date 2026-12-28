@@ -14,6 +14,10 @@ enum BatchStage {
   skipped,
 }
 
+enum BatchFileStatus { ready, duplicate, unsupported, unavailable }
+
+typedef BatchFile = ({String input, BatchFileStatus status});
+
 enum BatchNotice {
   none,
   collision,
@@ -46,7 +50,14 @@ class BatchEntry {
 /// One in-memory queue per dashboard. No credentials or book contents are
 /// copied into entries. Only the dashboard's current inspection can be reused.
 class BatchQueue extends ChangeNotifier {
-  BatchQueue._(this._dashboard);
+  BatchQueue._(this._dashboard) {
+    draftReady = _loadDraft();
+  }
+  late final Future<void> draftReady;
+  Future<void> _draftFlushed = Future.value();
+  BatchDraft? _savedDraft;
+  int _draftRevision = 0;
+  bool _keepDraft = false, _draftError = false, _draftLoaded = false;
   final TranslationDashboardController _dashboard;
   TranslationDashboardState get _state => _dashboard._snapshot;
   final _entries = <BatchEntry>[];
@@ -59,6 +70,36 @@ class BatchQueue extends ChangeNotifier {
   bool _running = false, _picking = false, _stop = false, _disposed = false;
   bool get running => _running;
   bool get picking => _picking;
+  bool get canEdit => _editable;
+
+  /// Check availability without parsing the books, replacing the open book,
+  /// or starting any provider work. Keep failed entries in their original order.
+  Future<List<BatchFile>> reviewFiles(Iterable<String> inputs) async {
+    final keys = _entries.map((e) => _key(e.input)).toSet();
+    final files = <BatchFile>[];
+    for (final raw in inputs) {
+      final input = raw.trim();
+      BatchFileStatus status;
+      if (input.isEmpty || input.contains('\u0000')) {
+        status = BatchFileStatus.unavailable;
+      } else if (path.extension(input).toLowerCase() != '.epub') {
+        status = BatchFileStatus.unsupported;
+      } else if (!keys.add(_key(input))) {
+        status = BatchFileStatus.duplicate;
+      } else {
+        try {
+          status = await File(input).exists()
+              ? BatchFileStatus.ready
+              : BatchFileStatus.unavailable;
+        } catch (_) {
+          status = BatchFileStatus.unavailable;
+        }
+      }
+      files.add((input: input, status: status));
+    }
+    return files;
+  }
+
   bool get _editable => !_disposed && !running && !picking;
   BatchEntry? get _next => _entries.where((e) => e._pending).firstOrNull;
   String? get current => _next?.input;
@@ -92,7 +133,12 @@ class BatchQueue extends ChangeNotifier {
   void _publish([BatchNotice value = BatchNotice.none]) {
     if (_disposed) return;
     _notice = value;
+    if (_keepDraft) _saveDraft();
     notifyListeners();
+  }
+
+  void _notifyDraft() {
+    if (!_disposed) notifyListeners();
   }
 
   String _key(String value) {

@@ -7,10 +7,15 @@
 #include <flutter/standard_method_codec.h>
 #include <oleidl.h>
 #include <windows.h>
+#include <shellapi.h>
 
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
+
+// Both OLE and WM_DROPFILES use the same ordered Unicode path extraction.
+std::vector<std::wstring> ReadDroppedPaths(HDROP drop, UINT count);
 
 // Registers native Win32/COM implementations for DPAPI secrets, modal file/folder
 // pickers owned by |hwnd|, elevation check, and LongPathsEnabled policy query.
@@ -33,7 +38,7 @@ class WindowsPlatformBridge {
 class WindowDropTarget final : public IDropTarget {
  public:
   using DropCallback =
-      std::function<void(const std::wstring& first_path, UINT file_count)>;
+      std::function<void(const std::vector<std::wstring>& paths, UINT file_count)>;
   using DragStateCallback =
       std::function<void(bool entered, UINT file_count)>;
 
@@ -58,7 +63,7 @@ class WindowDropTarget final : public IDropTarget {
   ~WindowDropTarget() = default;
 
   bool InspectDataObject(IDataObject* data_obj, UINT* out_count,
-                         std::wstring* out_first_path);
+                         std::vector<std::wstring>* out_paths);
 
   LONG ref_count_ = 1;
   bool has_valid_drop_ = false;

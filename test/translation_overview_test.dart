@@ -68,6 +68,7 @@ void main() {
                 completedBlocks: 12,
                 totalBlocks: 12,
                 degradedBlockCount: 2,
+                warningBlockCount: 3,
               ),
               onExportPressed: () {},
               onSaveToDownloadsPressed: () {},
@@ -79,6 +80,8 @@ void main() {
     );
 
     expect(find.text('完成但有警告'), findsOneWidget);
+    expect(find.text('已处理 12 块 · 3 处待复核'), findsOneWidget);
+    expect(find.text('100%'), findsNothing);
     expect(find.textContaining('2 个块未通过翻译检查'), findsOneWidget);
     expect(find.textContaining('待复核译文'), findsOneWidget);
     expect(find.textContaining('保留原文'), findsOneWidget);

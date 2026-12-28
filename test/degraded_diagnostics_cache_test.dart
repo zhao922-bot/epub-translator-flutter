@@ -122,6 +122,11 @@ void main() {
       expect(first.job.status, TranslationJobStatus.completedWithWarnings);
       expect(first.job.degradedBlockCount, 1);
       expect(first.chapters.single.degradedBlockCount, 1);
+      expect(first.job.blocksToReview, 1);
+      expect(
+        first.chapters.single.warningReasons.values.single.single.name,
+        'fallback',
+      );
       final output = first.job.outputPath;
       final report =
           jsonDecode(await File('$output.diagnostics.json').readAsString())
@@ -153,6 +158,8 @@ void main() {
       expect(second.job.cachedBlocks, 0);
       expect(second.job.degradedBlockCount, 0);
       expect(second.chapters.single.degradedBlockCount, 0);
+      expect(second.job.blocksToReview, 0);
+      expect(second.chapters.single.warningReasons, isEmpty);
       expect(api.bodyBlocks, 2);
       final refreshed =
           jsonDecode(await File('$output.diagnostics.json').readAsString())

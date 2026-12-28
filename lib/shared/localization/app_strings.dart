@@ -71,7 +71,7 @@ class AppStrings {
   String get outputDirectory => isChinese ? '输出' : 'Output';
   String get outputDirectoryHint => isChinese ? '译后保存位置' : 'Save location';
   String get chooseOutputDirectory => isChinese ? '更改' : 'Change';
-  String get targetLanguage => isChinese ? '目标语言' : 'Language';
+  String get targetLanguage => isChinese ? '翻译成' : 'Translate to';
   String get bilingualOutput => isChinese ? '双语' : 'Bilingual';
   String get translatedOnly => isChinese ? '仅译文' : 'Translation only';
   String get translationPreferences =>
@@ -101,6 +101,11 @@ class AppStrings {
   String get blocksLabel => isChinese ? '块' : 'Blocks';
   String get notStarted => isChinese ? '未开始' : 'Not started';
   String get saveToDownloads => isChinese ? '保存到下载' : 'Save to Downloads';
+  String get saveAnotherCopy => isChinese ? '再存一份' : 'Save another copy';
+  String get savedInDownloads => isChinese ? '已保存到下载' : 'Saved to Downloads';
+  String get openDownloadFailed => isChinese
+      ? '无法打开副本。请在“下载”中查找文件，并确认已安装 EPUB 阅读器。'
+      : 'Could not open the copy. Check Downloads and make sure an EPUB reader is installed.';
   String get shareEpub => isChinese ? '分享' : 'Share';
   String get openEpub => isChinese ? '打开' : 'Open';
   String get cancelRun => isChinese ? '取消' : 'Cancel';
@@ -123,6 +128,15 @@ class AppStrings {
       : '';
   String translationProgressSemantics(int percent) =>
       isChinese ? '翻译进度 $percent%' : 'Translation progress $percent%';
+  String inspectionProgressSemantics(int percent) =>
+      isChinese ? '检查进度 $percent%' : 'Inspection progress $percent%';
+  String get pausedRun => isChinese ? '已暂停' : 'Paused';
+  String processedBlocks(int processed, int flagged) => isChinese
+      ? '已处理 $processed 块${flagged > 0 ? ' · $flagged 处待复核' : ''}'
+      : 'Processed $processed ${processed == 1 ? 'block' : 'blocks'}${flagged > 0 ? ' · $flagged to review' : ''}';
+  String inspectedContents(int chapters, int blocks) => isChinese
+      ? '已识别 $chapters 章 · $blocks 块'
+      : '$chapters ${chapters == 1 ? 'chapter' : 'chapters'} · $blocks ${blocks == 1 ? 'block' : 'blocks'}';
   String estimateSummary(int batches, int tokens) => isChinese
       ? '$batches 批次 · $tokens tokens'
       : '$batches batches · $tokens tokens';
@@ -240,7 +254,7 @@ class AppStrings {
   }
 
   String get appearanceSection => isChinese ? '外观' : 'Appearance';
-  String get uiLanguage => isChinese ? '语言' : 'Language';
+  String get uiLanguage => isChinese ? '界面语言' : 'Interface language';
   String get englishLabel => 'English';
   String get chineseLabel => '中文';
   String get themeSection => isChinese ? '主题' : 'Theme';
@@ -509,7 +523,7 @@ class AppStrings {
       ? '已索引章节 $index/$total：$chapterPath'
       : 'Indexed chapter $index/$total: $chapterPath';
   String get inspectProgressReady =>
-      isChinese ? '就绪，可以开始翻译' : 'Ready for translation';
+      isChinese ? '已读取目录与正文' : 'Chapters and text loaded';
   String inspectLogComplete(int chapterCount) => isChinese
       ? 'EPUB 检查完成。预览现已显示 $chapterCount 个真实章节，并附带基础翻译筛选。'
       : 'EPUB inspection complete. Preview now shows $chapterCount real chapters with a basic translation filter.';

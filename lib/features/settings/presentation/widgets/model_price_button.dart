@@ -27,28 +27,33 @@ class ModelPriceButton extends ConsumerWidget {
               config.model.trim().isEmpty ||
               config.apiBaseUrl.trim().isEmpty
           ? null
-          : () async {
-              final result = await showDialog<({ModelPricing? price})>(
-                context: context,
-                builder: (_) =>
-                    _PriceDialog(zh: zh, model: config.model, initial: price),
-              );
-              if (result == null || !context.mounted) return;
-              final saved = await ref
-                  .read(settingsProvider.notifier)
-                  .setModelPrice(config.pricingKey, result.price);
-              if (!saved && context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      zh
-                          ? '模型单价保存失败，请重试。'
-                          : 'Could not save model prices. Please retry.',
-                    ),
-                  ),
-                );
-              }
-            },
+          : () => editCurrentModelPrice(context, ref),
+    );
+  }
+}
+
+/// Shared by API settings and the workbench so editing prices never loses the
+/// selection or changes the model that the estimate belongs to.
+Future<void> editCurrentModelPrice(BuildContext context, WidgetRef ref) async {
+  final zh = ref.read(appStringsProvider).isChinese;
+  final config = ref.read(settingsProvider);
+  final price = config.pricing;
+  if (config.model.trim().isEmpty || config.apiBaseUrl.trim().isEmpty) return;
+  final result = await showDialog<({ModelPricing? price})>(
+    context: context,
+    builder: (_) => _PriceDialog(zh: zh, model: config.model, initial: price),
+  );
+  if (result == null || !context.mounted) return;
+  final saved = await ref
+      .read(settingsProvider.notifier)
+      .setModelPrice(config.pricingKey, result.price);
+  if (!saved && context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          zh ? '模型单价保存失败，请重试。' : 'Could not save model prices. Please retry.',
+        ),
+      ),
     );
   }
 }

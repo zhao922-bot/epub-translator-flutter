@@ -1087,6 +1087,9 @@ void main() {
   // unrelated API section while the slider Consumer updated its value.
   testWidgets('C-性能-3 slider rebuild scope', (tester) async {
     final container = await showSettings(tester);
+    await container
+        .read(settingsProvider.notifier)
+        .followDeviceTextScale(false);
     await tester.pumpAndSettle();
     final chip = find.byType(ChoiceChip).first;
     final before = tester.widget(chip);

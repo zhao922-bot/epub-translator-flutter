@@ -31,6 +31,8 @@ import '../domain/repositories/translation_repository.dart';
 import '../domain/batch_budget.dart';
 import '../domain/translation_pause.dart';
 import '../infrastructure/edition_store.dart';
+import '../infrastructure/chapter_selection_store.dart';
+import '../infrastructure/batch_draft_store.dart';
 import '../infrastructure/epub/epub_chapter_translator.dart';
 import '../infrastructure/epub/translation_api_client.dart'
     show TranslationBudgetPausedException;
@@ -43,7 +45,10 @@ import 'dashboard_estimate_memoizer.dart';
 import 'dashboard_job_history_helper.dart';
 import 'dashboard_progress_coalescer.dart';
 
+export '../infrastructure/chapter_selection_store.dart' show ChapterDraftStatus;
+
 part 'batch_queue.dart';
+part 'batch_draft.dart';
 part 'dashboard_state.dart';
 part 'dashboard_file_picker.dart';
 part 'dashboard_style_profile.dart';
@@ -65,6 +70,10 @@ final sessionPathStoreProvider = Provider<SessionPathStore>(
   (ref) => SessionPathStore(),
 );
 
+final chapterSelectionStoreProvider = Provider(
+  (ref) => ChapterSelectionStore(),
+);
+
 final translationDashboardProvider =
     StateNotifierProvider<
       TranslationDashboardController,
@@ -79,6 +88,8 @@ final translationDashboardProvider =
             editionStore: const EditionStore(),
             historyStore: ref.watch(jobHistoryStoreProvider),
             pathStore: ref.watch(sessionPathStoreProvider),
+            selectionStore: ref.watch(chapterSelectionStoreProvider),
+            batchDraftStore: PlatformUtils.isWindows ? BatchDraftStore() : null,
             settingsReady: () => settingsController.ready,
           )..syncSettings(ref.read(settingsProvider));
       ref.listen<TranslationConfig>(settingsProvider, (
@@ -111,11 +122,14 @@ class TranslationDashboardController
     this.historyStore,
     this.editionStore,
     this.pathStore,
+    this.selectionStore,
+    this.batchDraftStore,
     this.settingsReady,
     this.defaultOutputDirectoryResolver,
     this.epubPickerOverride,
     this.directoryPickerOverride,
     this.windowsPathObserverOverride,
+    this.downloadWriter = PlatformUtils.saveToDownloads,
   }) : super(TranslationDashboardState.initial()) {
     _initialJobHistoryLoad = _loadJobHistory();
     _loadSessionPaths();
@@ -123,6 +137,11 @@ class TranslationDashboardController
   }
 
   final TranslationRepository repository;
+  final Future<String?> Function({
+    required String sourcePath,
+    required String displayName,
+  })
+  downloadWriter;
   final EditionStore? editionStore;
   late final BatchQueue batch = BatchQueue._(this);
   TranslationDashboardState get _snapshot => state;
@@ -142,6 +161,8 @@ class TranslationDashboardController
 
   final JobHistoryStore? historyStore;
   final SessionPathStore? pathStore;
+  final ChapterSelectionStore? selectionStore;
+  final BatchDraftStore? batchDraftStore;
   final Future<void> Function()? settingsReady;
   final Future<String> Function(String? inputPath)?
   defaultOutputDirectoryResolver;
@@ -326,6 +347,7 @@ class TranslationDashboardController
   int _activeTranslationRecordRevision = 0;
   String _activeTranslationOutputDirectory = '';
   List<String>? _activeTranslationChapterPaths;
+  String? _activeArchiveDigest;
   DateTime? _lastProgressHistoryPersistAt;
 
   @override
@@ -563,10 +585,46 @@ class TranslationDashboardController
       inspectedChapters: nextChapters,
       runEstimate: _buildEstimate(chapters: nextChapters),
     );
+    _saveSelection();
+  }
+
+  void _saveSelection({bool reset = false}) {
+    final store = selectionStore;
+    if (store == null || batch.running) return;
+    final chapters = state.inspectedChapters;
+    unawaited(
+      store.remember(chapters, reset: reset).then((ok) {
+        if (!ok && mounted && identical(state.inspectedChapters, chapters)) {
+          state = state.copyWith(draftStatus: ChapterDraftStatus.saveFailed);
+        }
+      }),
+    );
   }
 
   void resetChapterSelection() {
     applyChapterSelectionPreset(ChapterSelectionPreset.recommended);
+  }
+
+  /// Apply a confirmed draft as one update, including the fee estimate.
+  void selectChapterPaths(Set<String> paths) {
+    if (state.isRunActive || state.inspectedChapters.isEmpty) return;
+    bool changed = false;
+    final next = state.inspectedChapters
+        .map((ch) {
+          final include =
+              paths.contains(ch.path) &&
+              (ch.blocks.isNotEmpty || ch.includeInTranslation);
+          if (include == ch.includeInTranslation) return ch;
+          changed = true;
+          return ch.copyWith(includeInTranslation: include);
+        })
+        .toList(growable: false);
+    if (!changed) return;
+    state = state.copyWith(
+      inspectedChapters: next,
+      runEstimate: _buildEstimate(chapters: next),
+    );
+    _saveSelection();
   }
 
   void applyChapterSelectionPreset(ChapterSelectionPreset preset) {
@@ -581,6 +639,7 @@ class TranslationDashboardController
       runEstimate: _buildEstimate(chapters: nextChapters),
       logs: <String>[...state.logs, _s.logAppliedPreset(preset.name)],
     );
+    _saveSelection();
   }
 
   void clearActionableError() {
@@ -636,6 +695,7 @@ class TranslationDashboardController
   Future<void> startInspection({
     TranslationStyleProfile? preservedStyleProfile,
     List<String>? chapterSelection,
+    String? expectedArchiveDigest,
     bool generateStyle = true,
     // True when called from _retryJob: the retry flow manages
     // _pendingResumeProgressHint itself. A manual (re-)inspection abandons
@@ -692,6 +752,9 @@ class TranslationDashboardController
         : state.outputDirectory;
     // P2-02: a new inspection (including same-book reinspection or retry)
     // invalidates the finishing run and takes over its service cleanup.
+    final manualInspection =
+        !preserveResumeHint && chapterSelection == null && !batch.running;
+    final reinspection = manualInspection && state.inspectedChapters.isNotEmpty;
     final int inspectionGeneration = ++_translationRunGeneration;
     _progressCoalescer.clear();
     _clearActiveTranslationHistory();
@@ -772,18 +835,34 @@ class TranslationDashboardController
         _handleCancellation(const TranslationCancelledException());
         return;
       }
-      final inspectedChapters = chapterSelection == null
+      final digest = result.chapters.firstOrNull?.sourceIdentity?.sha256;
+      final replaced =
+          expectedArchiveDigest != null && expectedArchiveDigest != digest;
+      final draft = manualInspection && !reinspection && !replaced
+          ? await selectionStore?.lookup(result.chapters)
+          : null;
+      if (!mounted || _isStaleTranslationRun(inspectionGeneration, inputPath)) {
+        return;
+      }
+      if (_cancelRequested) {
+        _handleCancellation(const TranslationCancelledException());
+        return;
+      }
+      final paths = replaced
+          ? null
+          : (draft?.selection ?? chapterSelection?.toSet());
+      final profile = replaced ? null : preservedStyleProfile;
+      final inspectedChapters = paths == null
           ? result.chapters
           : result.chapters
                 .map(
                   (chapter) => chapter.copyWith(
-                    includeInTranslation: chapterSelection.contains(
-                      chapter.path,
-                    ),
+                    includeInTranslation: paths.contains(chapter.path),
                   ),
                 )
                 .toList();
       final TranslationJob inspectedJob = result.job.copyWith(
+        archiveDigest: digest,
         id: preservedJobId ?? result.job.id,
         phase: TranslationJobPhase.inspection,
         apiUsage: preservedApiUsage != null && preservedApiUsage.isNotEmpty
@@ -798,13 +877,17 @@ class TranslationDashboardController
           job: inspectedJob,
         ),
         inspectedChapters: inspectedChapters,
-        styleProfile: preservedStyleProfile ?? TranslationStyleProfile.empty,
+        draftStatus: replaced ? ChapterDraftStatus.changed : draft?.status,
+        styleProfile: profile ?? TranslationStyleProfile.empty,
         styleProfileConfirmed:
-            preservedStyleProfile != null || !state.config.styleProfileEnabled,
+            profile != null || !state.config.styleProfileEnabled,
         isGeneratingStyleProfile: false,
         actionableError: null,
       );
+      if (reinspection) _saveSelection(reset: true);
       if (generateStyle &&
+          !replaced &&
+          draft?.status != ChapterDraftStatus.changed &&
           state.config.styleProfileEnabled &&
           preservedStyleProfile == null &&
           (chapterSelection == null ||
@@ -1009,6 +1092,8 @@ class TranslationDashboardController
     _activeTranslationRunStartedAt = now > previousRun ? now : previousRun + 1;
     _activeTranslationRecordRevision = 0;
     _activeTranslationOutputDirectory = state.outputDirectory;
+    _activeArchiveDigest =
+        state.inspectedChapters.firstOrNull?.sourceIdentity?.sha256;
     final String nextJobId =
         resumeHint?.budgetPausedJob?.id ??
         (currentJob != null &&
@@ -1030,6 +1115,7 @@ class TranslationDashboardController
           runStartedAt: _activeTranslationRunStartedAt,
           recordRevision: _activeTranslationRecordRevision,
           selectedChapterPaths: selectedPaths,
+          archiveDigest: _activeArchiveDigest,
           status: TranslationJobStatus.queued,
           phase: TranslationJobPhase.cacheRestoration,
           apiUsage: queuedUsage,
@@ -1046,6 +1132,7 @@ class TranslationDashboardController
           cacheScanScannedBlocks: 0,
           cacheScanTotalBlocks: selectedBlocks,
           degradedBlockCount: 0,
+          warningBlockCount: 0,
           errorMessage: null,
           styleProfile: state.styleProfile,
           styleProfileConfirmed: state.styleProfileConfirmed,
@@ -1062,6 +1149,7 @@ class TranslationDashboardController
           phase: TranslationJobPhase.cacheRestoration,
           apiUsage: queuedUsage,
           selectedChapterPaths: selectedPaths,
+          archiveDigest: _activeArchiveDigest,
           progress: 0,
           currentChapter: _s.jobStatusRestoringCache,
           completedFiles: 0,
@@ -1505,15 +1593,43 @@ class TranslationDashboardController
   Future<void> saveTranslatedEpubToDownloads() =>
       _saveTranslatedEpubToDownloadsImpl();
 
+  Future<void> openSavedDownload() => _openSavedDownloadImpl();
+
   Future<String?> openJobOutput(String jobId) => _openJobOutputImpl(jobId);
 
-  Future<void> retryJob(String jobId, {bool retryReviewOnce = false}) async {
+  bool interruptedOnRestart(TranslationJob job) =>
+      _inferredInterruptions.containsKey(job);
+
+  Future<void> prepareInterruptedJob(TranslationJob job) async {
+    if (_isRetrying || batch.running || state.interruptedJob != job) return;
+    _isRetrying = true;
+    try {
+      await _retryJob(
+        job.id,
+        retryReviewOnce: false,
+        retryInspectionLocally: true,
+        prepareOnly: job,
+      );
+    } finally {
+      _isRetrying = false;
+    }
+  }
+
+  Future<void> retryJob(
+    String jobId, {
+    bool retryReviewOnce = false,
+    bool retryInspectionLocally = false,
+  }) async {
     if (_isRetrying) {
       return;
     }
     _isRetrying = true;
     try {
-      await _retryJob(jobId, retryReviewOnce: retryReviewOnce);
+      await _retryJob(
+        jobId,
+        retryReviewOnce: retryReviewOnce,
+        retryInspectionLocally: retryInspectionLocally,
+      );
     } finally {
       _isRetrying = false;
     }

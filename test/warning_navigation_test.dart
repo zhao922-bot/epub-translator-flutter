@@ -97,6 +97,122 @@ Future<ProviderContainer> _open(
 }
 
 void main() {
+  for (final size in [const Size(360, 740), const Size(1200, 900)]) {
+    testWidgets(
+      'explicit first warning opens the flagged passage once at $size',
+      (tester) async {
+        final recovery = Completer<void>();
+        await _open(
+          tester,
+          location: '/preview?warnings=1&focus=block',
+          size: size,
+          recovery: recovery.future,
+        );
+        expect(find.byType(Dialog), findsOneWidget);
+        expect(find.text('First paragraph 2'), findsOneWidget);
+        await tester.binding.handlePopRoute();
+        recovery.complete();
+        await tester.pumpAndSettle();
+        expect(find.byType(Dialog), findsNothing);
+        expect(find.text('View flagged block'), findsOneWidget);
+      },
+    );
+  }
+  testWidgets('a missing warning translation only describes that passage', (
+    tester,
+  ) async {
+    final mixed = _book[1];
+    final translated = mixed.blocks.first;
+    await _open(
+      tester,
+      location: '/preview?warnings=1&focus=block',
+      chapters: [
+        mixed.copyWith(
+          blocks: [
+            translated.copyWith(translatedHtml: '<p>Translated opening</p>'),
+            ...mixed.blocks.skip(1),
+          ],
+        ),
+      ],
+    );
+    final missing = find.text('No translation is available for this passage.');
+    expect(missing, findsOneWidget);
+    await tester.tap(find.byTooltip('Previous block'));
+    await tester.pumpAndSettle();
+    expect(find.text('Translated opening'), findsOneWidget);
+    expect(missing, findsNothing);
+  });
+
+  testWidgets('first warning skips a chapter with no matching paragraph', (
+    tester,
+  ) async {
+    final c = await _open(
+      tester,
+      location: '/preview?warnings=1&focus=block',
+      chapters: [_book.first, _book.last, _book[1]],
+    );
+    expect(c.read(previewSelectedIndexProvider), 2);
+    expect(find.text('First paragraph 2'), findsOneWidget);
+  });
+
+  testWidgets('warning reader steps across chapters in both directions', (
+    tester,
+  ) async {
+    final c = await _open(
+      tester,
+      location: '/preview?warnings=1&focus=block',
+      chapters: [
+        ..._book.take(3),
+        _book.last.copyWith(
+          warningBlockIds: const ['id3'],
+          warningReasons: const {
+            'id3': {BlockWarningReason.consistency},
+          },
+        ),
+      ],
+    );
+    Future<void> step(String tooltip) async {
+      await tester.tap(
+        find.descendant(
+          of: find.byType(Dialog),
+          matching: find.byTooltip(tooltip),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    expect(find.text('Flagged block 1 of 3'), findsOneWidget);
+    expect(find.textContaining('Translation checks failed'), findsOneWidget);
+    await step('Next warning');
+    expect(find.text('First paragraph 4'), findsOneWidget);
+    await step('Next warning');
+    expect(c.read(previewSelectedIndexProvider), 3);
+    expect(find.text('Last paragraph 3'), findsOneWidget);
+    expect(find.text('Flagged block 3 of 3'), findsOneWidget);
+    expect(find.textContaining('Check consistency'), findsOneWidget);
+    await step('Previous warning');
+    expect(find.text('First paragraph 4'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(c.read(previewSelectedIndexProvider), 1);
+    expect(find.byType(Dialog), findsNothing);
+  });
+
+  testWidgets('unknown warning ids only select the relevant chapter', (
+    tester,
+  ) async {
+    final c = await _open(
+      tester,
+      location: '/preview?warnings=1&focus=block',
+      chapters: [
+        _book.first,
+        _book.last.copyWith(warningBlockIds: const ['unknown']),
+      ],
+    );
+    expect(c.read(previewSelectedIndexProvider), 1);
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.text('Browse blocks'), findsOneWidget);
+  });
   testWidgets('direct link filters once and steps over clean chapters', (
     tester,
   ) async {

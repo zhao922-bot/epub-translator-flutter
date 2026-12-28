@@ -18,6 +18,8 @@ class ChapterBlockDialog extends StatefulWidget {
     required this.initialQuery,
     this.warningIndices = const [],
     this.focusWarning = false,
+    this.startAtLastWarning = false,
+    this.linkedWarnings,
   });
 
   final InspectedChapter chapter;
@@ -25,6 +27,8 @@ class ChapterBlockDialog extends StatefulWidget {
   final String initialQuery;
   final List<int> warningIndices;
   final bool focusWarning;
+  final bool startAtLastWarning;
+  final LinkedWarnings? linkedWarnings;
 
   @override
   State<ChapterBlockDialog> createState() => _ChapterBlockDialogState();
@@ -43,7 +47,9 @@ class _ChapterBlockDialogState extends State<ChapterBlockDialog> {
     super.initState();
     _reader = PreviewBlockReader(widget.chapter, () => !mounted);
     if (widget.focusWarning && widget.warningIndices.isNotEmpty) {
-      _block = widget.warningIndices.first;
+      _block = widget.startAtLastWarning
+          ? widget.warningIndices.last
+          : widget.warningIndices.first;
     }
     _search = TextEditingController(text: widget.initialQuery);
     _pattern = previewSearchPattern(widget.initialQuery);
@@ -68,6 +74,15 @@ class _ChapterBlockDialogState extends State<ChapterBlockDialog> {
   Widget build(BuildContext context) {
     final strings = widget.strings;
     final blockCount = widget.chapter.blocks.length;
+    final chapter = widget.chapter;
+    final flagged = widget.warningIndices.contains(_block);
+    final reasons = flagged && _block < blockCount
+        ? chapter.warningReasons[chapter.blocks[_block].id] ??
+              (chapter.degradedBlockCount > 0 &&
+                      chapter.reviewWarningBlockCount == 0
+                  ? const {BlockWarningReason.fallback}
+                  : const <BlockWarningReason>{})
+        : const <BlockWarningReason>{};
     final theme = Theme.of(context);
     return Dialog(
       child: SizedBox(
@@ -126,6 +141,21 @@ class _ChapterBlockDialogState extends State<ChapterBlockDialog> {
                           current: _block,
                           blocks: true,
                           onSelect: _selectBlock,
+                          linked: widget.linkedWarnings,
+                        ),
+                      if (flagged)
+                        Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            reasons.isEmpty
+                                ? strings.flaggedForReview
+                                : reasons
+                                      .map(strings.blockWarningReason)
+                                      .join('\n'),
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: theme.colorScheme.tertiary,
+                            ),
+                          ),
                         ),
                       _navigation(
                         position: strings.chapterBlockPosition(
@@ -177,7 +207,7 @@ class _ChapterBlockDialogState extends State<ChapterBlockDialog> {
                                 ? strings.previewSourceUnavailable
                                 : '',
                             translationPlaceholder: translation.isEmpty
-                                ? strings.noTranslationYet
+                                ? strings.previewTranslationUnavailable
                                 : '',
                             parallel:
                                 constraints.maxWidth >=

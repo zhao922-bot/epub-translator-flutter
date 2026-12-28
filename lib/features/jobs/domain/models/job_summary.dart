@@ -15,6 +15,7 @@ class JobSummary {
     this.outputDirectory = '',
     this.retryBlocked = false,
     this.canResume = false,
+    this.isInspection = false,
     this.phaseLabel = '',
     this.degradedBlockCount = 0,
     this.apiUsage = const {},
@@ -41,6 +42,7 @@ class JobSummary {
   /// explains via snackbar instead of silently no-op'ing in the controller.
   final bool retryBlocked;
   final bool canResume;
+  final bool isInspection;
   final String phaseLabel;
   final int degradedBlockCount;
 

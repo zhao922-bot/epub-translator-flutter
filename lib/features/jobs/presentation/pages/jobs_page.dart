@@ -284,11 +284,21 @@ class _JobsPageState extends ConsumerState<JobsPage> {
                     if (!context.mounted) return;
                     GoRouter.maybeOf(context)?.go('/');
                   }
-                  await controller.retryJob(job.id);
+                  // History does not record consent to send book excerpts.
+                  // Let the user request analysis after a local inspection.
+                  if (job.isInspection &&
+                      (job.status == TranslationJobStatus.cancelled ||
+                          job.status == TranslationJobStatus.failed)) {
+                    GoRouter.maybeOf(context)?.go('/');
+                  }
+                  await controller.retryJob(
+                    job.id,
+                    retryInspectionLocally: true,
+                  );
                 },
                 onPreviewWarnings:
                     canNavigateToPreview && job.id == previewJobId
-                    ? () => context.go('/preview?warnings=1')
+                    ? () => context.push('/preview?warnings=1&focus=block')
                     : null,
               );
             },

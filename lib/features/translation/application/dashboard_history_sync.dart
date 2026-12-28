@@ -1,7 +1,12 @@
 part of 'translation_dashboard_controller.dart';
 
 extension _DashboardHistorySync on TranslationDashboardController {
-  Future<void> _retryJob(String jobId, {required bool retryReviewOnce}) async {
+  Future<void> _retryJob(
+    String jobId, {
+    required bool retryReviewOnce,
+    required bool retryInspectionLocally,
+    TranslationJob? prepareOnly,
+  }) async {
     if (!await _waitForSettingsReady()) {
       return;
     }
@@ -9,6 +14,12 @@ extension _DashboardHistorySync on TranslationDashboardController {
       return;
     }
     final TranslationJob? job = _findKnownJob(jobId);
+    if (prepareOnly != null &&
+        (job != prepareOnly ||
+            _snapshot.interruptedJob != prepareOnly ||
+            batch.running)) {
+      return;
+    }
     if (job == null) {
       _snapshot = _snapshot.copyWith(
         logs: <String>[..._snapshot.logs, _s.logHistoryNotFound],
@@ -91,18 +102,25 @@ extension _DashboardHistorySync on TranslationDashboardController {
     );
     final bool resumePausedInspection =
         job.isBudgetPaused && job.phase == TranslationJobPhase.inspection;
+    final bool localInspectionRetry =
+        retryInspectionLocally && !wasTranslationFailure && !job.isBudgetPaused;
     await startInspection(
       preservedStyleProfile: preservedStyleProfile,
+      expectedArchiveDigest: wasTranslationFailure || job.isBudgetPaused
+          ? job.archiveDigest
+          : null,
       // A null selection means "unknown" (jobs written before 1.4.3 have no
       // selectedChapterPaths): fall back to the inspection's recommended
       // selection instead of an empty one that would stall the retry.
       chapterSelection: wasTranslationFailure || job.isBudgetPaused
           ? job.selectedChapterPaths
           : null,
-      // A one-off review must not silently buy a new style analysis.
+      // A one-off review or local retry must not buy a new style analysis.
       // Missing profiles can be edited or generated at the confirmation step.
       generateStyle:
+          prepareOnly == null &&
           !retryReviewOnce &&
+          !localInspectionRetry &&
           (!wasTranslationFailure ||
               (job.selectedChapterPaths?.isNotEmpty ?? true)),
       preserveResumeHint: true,
@@ -119,6 +137,10 @@ extension _DashboardHistorySync on TranslationDashboardController {
     }
     if (_cancelRequested) {
       _handleCancellation(const TranslationCancelledException());
+      return;
+    }
+    if (_snapshot.draftStatus == ChapterDraftStatus.changed) {
+      _pendingResumeProgressHint = null;
       return;
     }
     if (!wasTranslationFailure) {
@@ -139,12 +161,21 @@ extension _DashboardHistorySync on TranslationDashboardController {
         )) {
       _pendingResumeProgressHint = null;
       _snapshot = _snapshot.copyWith(
+        resumePreparation: selection == null
+            ? ResumePreparation.unknownSelection
+            : ResumePreparation.changedSelection,
         logs: <String>[
           ..._snapshot.logs,
           selection == null
               ? _s.logRetrySelectionUnknown
               : _s.logRetrySelectionChanged,
         ],
+      );
+      return;
+    }
+    if (prepareOnly != null) {
+      _snapshot = _snapshot.copyWith(
+        resumePreparation: ResumePreparation.sameSelection,
       );
       return;
     }
@@ -434,6 +465,7 @@ extension _DashboardHistorySync on TranslationDashboardController {
             runStartedAt: _activeTranslationRunStartedAt,
             recordRevision: ++_activeTranslationRecordRevision,
             selectedChapterPaths: _activeTranslationChapterPaths,
+            archiveDigest: _activeArchiveDigest,
           );
   }
 
@@ -443,6 +475,7 @@ extension _DashboardHistorySync on TranslationDashboardController {
     _activeTranslationRecordRevision = 0;
     _activeTranslationOutputDirectory = '';
     _activeTranslationChapterPaths = null;
+    _activeArchiveDigest = null;
     _lastProgressHistoryPersistAt = null;
   }
 

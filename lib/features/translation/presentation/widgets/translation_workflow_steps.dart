@@ -17,6 +17,8 @@ class TranslationWorkflowSteps extends StatelessWidget {
     this.needsStyleReview = false,
     this.generatingStyle = false,
     this.needsApiSetup = false,
+    this.paused = false,
+    this.resuming = false,
   });
 
   final AppStrings strings;
@@ -27,6 +29,8 @@ class TranslationWorkflowSteps extends StatelessWidget {
   final bool needsStyleReview;
   final bool generatingStyle;
   final bool needsApiSetup;
+  final bool paused;
+  final bool resuming;
 
   @override
   Widget build(BuildContext context) {
@@ -41,14 +45,19 @@ class TranslationWorkflowSteps extends StatelessWidget {
 
     final int step;
     final String label;
-    if (generatingStyle) {
+    if (paused && runActive && phase != TranslationJobPhase.inspection) {
+      step = 3;
+      label = strings.pausedRun;
+    } else if (generatingStyle) {
       step = 2;
       label = strings.isChinese
           ? '正在分析书籍风格（API）'
           : 'Analyzing book style via API…';
     } else if (translationComplete) {
       step = 4;
-      label = strings.stepExportDone;
+      label = status == TranslationJobStatus.completedWithWarnings
+          ? (strings.isChinese ? '译本已导出 · 待复核' : 'Exported · Review needed')
+          : strings.stepExportDone;
     } else if (runActive && phase == TranslationJobPhase.inspection) {
       step = 2;
       label = strings.stepInspecting;
@@ -68,7 +77,7 @@ class TranslationWorkflowSteps extends StatelessWidget {
       step = 3;
       label = needsApiSetup
           ? (strings.isChinese ? '请设置翻译 API' : 'Set up the translation API')
-          : job?.canResumeTranslation == true
+          : resuming || job?.canResumeTranslation == true
           ? (strings.isChinese ? '可继续翻译' : 'Ready to resume translation')
           : strings.stepReadyToTranslate;
     } else if (hasInspectedChapters) {

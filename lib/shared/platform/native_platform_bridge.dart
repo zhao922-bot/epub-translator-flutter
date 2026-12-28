@@ -322,6 +322,14 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     return null;
   }
 
+  static Future<bool> openSavedDownload(String location) async {
+    if (kIsWeb || !Platform.isAndroid) return false;
+    return await _androidChannel
+            .invokeMethod<bool>('openSavedDownload', {'location': location})
+            .timeout(const Duration(seconds: 10)) ??
+        false;
+  }
+
   static Future<void> shareFile({
     required String sourcePath,
     required String displayName,

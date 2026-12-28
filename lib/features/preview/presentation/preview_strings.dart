@@ -1,4 +1,5 @@
 import '../../../shared/localization/app_strings.dart';
+import '../../translation/domain/models/inspected_chapter.dart';
 
 extension PreviewStrings on AppStrings {
   String get previousChapter => isChinese ? '上一章' : 'Previous chapter';
@@ -19,6 +20,27 @@ extension PreviewStrings on AppStrings {
   String get previousWarning => isChinese ? '上一个警告' : 'Previous warning';
   String get nextWarning => isChinese ? '下一个警告' : 'Next warning';
   String get openWarningBlock => isChinese ? '查看警告文本块' : 'View flagged block';
+  String blockWarningReason(BlockWarningReason reason) => switch (reason) {
+    BlockWarningReason.fallback =>
+      isChinese
+          ? '这段未通过翻译检查，请对照原文核对导出内容。'
+          : 'Translation checks failed. Compare the exported passage with the original.',
+    BlockWarningReason.unreviewed =>
+      isChinese
+          ? '这段未完成语义复核，请检查有无遗漏或误译。'
+          : 'Semantic review was incomplete. Check for omissions or mistranslations.',
+    BlockWarningReason.consistency =>
+      isChinese
+          ? '一致性检查发现差异，请核对前后文。'
+          : 'Check consistency with the surrounding text.',
+    BlockWarningReason.suggestion =>
+      isChinese
+          ? '这段有修改建议，可在“查看全部建议”中逐条处理。'
+          : 'Proposed edits are available in Review all suggestions.',
+  };
+  String get flaggedForReview => isChinese
+      ? '这段已标记，请对照原文复核。'
+      : 'Compare this flagged passage with the original.';
   String warningPosition(int? current, int total, {required bool blocks}) {
     final label = blocks
         ? (isChinese ? '警告文本块' : 'Flagged block')
@@ -39,6 +61,9 @@ extension PreviewStrings on AppStrings {
   String get nextBlockPage => isChinese ? '下一页' : 'Next page';
   String get previewSourceUnavailable =>
       isChinese ? '此文本块的原文不可用。' : 'Source text is unavailable for this block.';
+  String get previewTranslationUnavailable => isChinese
+      ? '这段没有可预览的译文。'
+      : 'No translation is available for this passage.';
   String get previewBlockLoadFailed =>
       isChinese ? '无法读取此文本块。' : 'Could not read this block.';
 

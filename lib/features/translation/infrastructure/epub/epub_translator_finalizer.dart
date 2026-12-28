@@ -228,32 +228,45 @@ extension _EpubSessionFinalizer on _EpubTranslationSession {
     final degradedByChapter = EpubChapterTranslator._countBlocksByChapter(
       _degradedBlocks,
     );
-    final reviewKeys = {
-      ..._run.semanticUnreviewed,
-      ..._run.consistencyFindings.keys,
+    final suggestionKeys = {
       for (final item in _run.semanticCorrections)
         if (item case {'chapter': final String path, 'id': final String id})
           EpubRepacker.degradedKeyForBlock(chapterPath: path, blockId: id),
+    };
+    final reviewKeys = {
+      ..._run.semanticUnreviewed,
+      ..._run.consistencyFindings.keys,
+      ...suggestionKeys,
     };
     final reviewWarningsByChapter = EpubChapterTranslator._countBlocksByChapter(
       reviewKeys,
     );
     final warningKeys = {...reviewKeys, ..._degradedBlocks};
+    terminalJob = terminalJob.copyWith(warningBlockCount: warningKeys.length);
     for (var index = 0; index < updatedChapters.length; index++) {
       final chapter = updatedChapters[index];
+      final reasons = <String, Set<BlockWarningReason>>{};
+      if (reviewWarningsByChapter.containsKey(chapter.path) ||
+          degradedByChapter.containsKey(chapter.path)) {
+        for (final block in chapter.blocks) {
+          final key = EpubRepacker.degradedKeyForBlock(
+            chapterPath: chapter.path,
+            blockId: block.id,
+          );
+          if (!warningKeys.contains(key)) continue;
+          reasons[block.id] = {
+            if (_degradedBlocks.contains(key)) BlockWarningReason.fallback,
+            if (_run.semanticUnreviewed.contains(key))
+              BlockWarningReason.unreviewed,
+            if (_run.consistencyFindings.containsKey(key))
+              BlockWarningReason.consistency,
+            if (suggestionKeys.contains(key)) BlockWarningReason.suggestion,
+          };
+        }
+      }
       updatedChapters[index] = chapter.copyWith(
-        warningBlockIds: [
-          if (reviewWarningsByChapter.containsKey(chapter.path) ||
-              degradedByChapter.containsKey(chapter.path))
-            for (final block in chapter.blocks)
-              if (warningKeys.contains(
-                EpubRepacker.degradedKeyForBlock(
-                  chapterPath: chapter.path,
-                  blockId: block.id,
-                ),
-              ))
-                block.id,
-        ],
+        warningBlockIds: reasons.keys.toList(growable: false),
+        warningReasons: reasons,
         originalHtml:
             chapter.sourceIdentity != null && chapter.includeInTranslation
             ? ''

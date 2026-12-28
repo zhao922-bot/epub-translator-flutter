@@ -48,12 +48,14 @@ class TranslationJob {
     this.cacheScanScannedBlocks = 0,
     this.cacheScanTotalBlocks = 0,
     this.degradedBlockCount = 0,
+    this.warningBlockCount = 0,
     this.apiDegradedBlocks = 0,
     this.errorMessage,
     this.styleProfile = TranslationStyleProfile.empty,
     this.styleProfileConfirmed = false,
     this.styleProfileEnabled,
     this.selectedChapterPaths,
+    this.archiveDigest,
     this.apiUsage = const {},
     this.qualityReportPath,
     this.elapsedMilliseconds = 0,
@@ -95,6 +97,13 @@ class TranslationJob {
   final int cacheScanTotalBlocks;
   final int degradedBlockCount;
 
+  /// Unique blocks across fallback, consistency and semantic checks.
+  /// Older history entries only recorded the fallback count.
+  final int warningBlockCount;
+  int get blocksToReview => warningBlockCount > degradedBlockCount
+      ? warningBlockCount
+      : degradedBlockCount;
+
   /// Degraded blocks that entered [completedBlocks] without producing a
   /// translation (kept their source text after timeout/unparseable
   /// response/HTTP 413). Unlike [degradedBlockCount] (final-report total),
@@ -110,6 +119,9 @@ class TranslationJob {
 
   /// Exact translation scope. Null means legacy/unknown, never "all chapters".
   final List<String>? selectedChapterPaths;
+
+  /// The exact source bytes, when available. Older histories omit this field.
+  final String? archiveDigest;
 
   /// True when this job represents a finished translation with an EPUB output.
   bool get hasExportableEpub {
@@ -182,12 +194,14 @@ class TranslationJob {
       ),
       cacheScanTotalBlocks: _readNonNegativeInt(json['cacheScanTotalBlocks']),
       degradedBlockCount: _readNonNegativeInt(json['degradedBlockCount']),
+      warningBlockCount: _readNonNegativeInt(json['warningBlockCount']),
       apiDegradedBlocks: _readNonNegativeInt(json['apiDegradedBlocks']),
       errorMessage: _readNullableString(json['errorMessage']),
       styleProfile: _readStyleProfile(json['styleProfile']),
       styleProfileConfirmed: json['styleProfileConfirmed'] as bool? ?? false,
       styleProfileEnabled: json['styleProfileEnabled'] as bool?,
       selectedChapterPaths: _readChapterPaths(json['selectedChapterPaths']),
+      archiveDigest: _readNullableString(json['archiveDigest']),
     );
   }
 
@@ -219,12 +233,14 @@ class TranslationJob {
     int? cacheScanScannedBlocks,
     int? cacheScanTotalBlocks,
     int? degradedBlockCount,
+    int? warningBlockCount,
     int? apiDegradedBlocks,
     Object? errorMessage = _unset,
     TranslationStyleProfile? styleProfile,
     bool? styleProfileConfirmed,
     Object? styleProfileEnabled = _unset,
     Object? selectedChapterPaths = _unset,
+    Object? archiveDigest = _unset,
   }) {
     return TranslationJob(
       apiUsage: apiUsage ?? this.apiUsage,
@@ -264,6 +280,7 @@ class TranslationJob {
           cacheScanScannedBlocks ?? this.cacheScanScannedBlocks,
       cacheScanTotalBlocks: cacheScanTotalBlocks ?? this.cacheScanTotalBlocks,
       degradedBlockCount: degradedBlockCount ?? this.degradedBlockCount,
+      warningBlockCount: warningBlockCount ?? this.warningBlockCount,
       apiDegradedBlocks: apiDegradedBlocks ?? this.apiDegradedBlocks,
       errorMessage: identical(errorMessage, _unset)
           ? this.errorMessage
@@ -277,6 +294,9 @@ class TranslationJob {
       selectedChapterPaths: identical(selectedChapterPaths, _unset)
           ? this.selectedChapterPaths
           : selectedChapterPaths as List<String>?,
+      archiveDigest: identical(archiveDigest, _unset)
+          ? this.archiveDigest
+          : archiveDigest as String?,
     );
   }
 
@@ -309,6 +329,7 @@ class TranslationJob {
       'cacheScanScannedBlocks': cacheScanScannedBlocks,
       'cacheScanTotalBlocks': cacheScanTotalBlocks,
       'degradedBlockCount': degradedBlockCount,
+      if (warningBlockCount > 0) 'warningBlockCount': warningBlockCount,
       'apiDegradedBlocks': apiDegradedBlocks,
       'errorMessage': errorMessage,
       if (styleProfileConfirmed) 'styleProfile': styleProfile.toJson(),
@@ -317,6 +338,7 @@ class TranslationJob {
         'styleProfileEnabled': styleProfileEnabled,
       if (selectedChapterPaths != null)
         'selectedChapterPaths': selectedChapterPaths,
+      if (archiveDigest != null) 'archiveDigest': archiveDigest,
     };
   }
 }

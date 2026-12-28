@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'android_back_guard.dart';
 import '../../features/settings/application/settings_controller.dart';
 import '../../features/translation/application/translation_dashboard_controller.dart';
+import '../../features/translation/presentation/widgets/batch_import_dialog.dart';
 import '../localization/app_strings.dart';
 import '../models/nav_item.dart';
 
@@ -98,6 +102,8 @@ class _AppShellState extends ConsumerState<AppShell>
         (activePath == '/review' || activePath.startsWith('/review/'));
   }
 
+  bool _reviewingDrop = false;
+
   Future<void> _handleWindowDrop(MethodCall call) async {
     switch (call.method) {
       case 'dragEntered':
@@ -116,8 +122,8 @@ class _AppShellState extends ConsumerState<AppShell>
       default:
         return;
     }
-    // Since 1.4.1 the native side sends a map {path, fileCount}; the legacy
-    // bare-string payload is still accepted.
+    if (_reviewingDrop) return;
+    // Older Windows runners supply only the first path, sometimes as a bare string.
     final Object? args = call.arguments;
     final String? droppedPath;
     int fileCount = 1;
@@ -126,7 +132,38 @@ class _AppShellState extends ConsumerState<AppShell>
     } else if (args is Map) {
       final path = args['path'];
       final count = args['fileCount'];
-      droppedPath = path is String ? path : null;
+      final paths = args['paths'];
+      if (paths is List && paths.length > 1) {
+        final queue = ref.read(translationDashboardProvider.notifier).batch;
+        final strings = ref.read(appStringsProvider);
+        if (!queue.canEdit) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                strings.isChinese
+                    ? '队列正在运行或选书，请稍后再添加。'
+                    : 'Wait until the queue is idle to add files.',
+              ),
+            ),
+          );
+          return;
+        }
+        _reviewingDrop = true;
+        final files = await queue.reviewFiles(
+          paths.map((p) => p is String ? p : ''),
+        );
+        if (!mounted || _isReviewRouteActive() || !queue.canEdit) {
+          _reviewingDrop = false;
+          return;
+        }
+        unawaited(_confirmDrop(queue, files, strings));
+        return;
+      }
+      droppedPath = path is String
+          ? path
+          : (paths is List && paths.firstOrNull is String
+                ? paths.first as String
+                : null);
       fileCount = count is int ? count : 1;
     } else {
       return;
@@ -172,6 +209,43 @@ class _AppShellState extends ConsumerState<AppShell>
 
   /// Shows the corrupt-settings reset notice once and consumes the event so
   /// it can never pop twice (e.g. on rebuilds or hot reload).
+  Future<void> _confirmDrop(
+    BatchQueue queue,
+    List<BatchFile> files,
+    AppStrings strings,
+  ) async {
+    try {
+      final ok = await confirmBatchImport(
+        context,
+        files: files,
+        strings: strings,
+      );
+      if (!mounted || !ok || !queue.canEdit || _isReviewRouteActive()) return;
+      final count = queue.entries.length;
+      queue.add(
+        files
+            .where((e) => e.status == BatchFileStatus.ready)
+            .map((e) => e.input),
+      );
+      final added = queue.entries.length - count;
+      if (widget.currentLocation != '/') context.go('/');
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) ref.read(revealBatchProvider.notifier).state++;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            strings.isChinese
+                ? '已加入 $added 本书，确认后再启动队列。'
+                : 'Added $added to the queue. Review it before starting.',
+          ),
+        ),
+      );
+    } finally {
+      _reviewingDrop = false;
+    }
+  }
+
   void _showResetNotice(String? backupPath) {
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(
@@ -322,6 +396,10 @@ class _AppShellState extends ConsumerState<AppShell>
       child: shell,
     );
     return switch (theme.platform) {
+      TargetPlatform.android => AndroidBackGuard(
+        atHome: widget.currentLocation == '/',
+        child: dropRegion,
+      ),
       TargetPlatform.macOS => CallbackShortcuts(
         bindings: {
           for (final (key, destination) in _navigationShortcuts)

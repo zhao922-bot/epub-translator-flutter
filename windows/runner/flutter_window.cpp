@@ -66,13 +66,13 @@ bool FlutterWindow::OnCreate() {
 
   auto make_drop_target = [this](bool is_child) {
     return new WindowDropTarget(
-        [this](const std::wstring& first_path, UINT file_count) {
+        [this](const std::vector<std::wstring>& paths, UINT file_count) {
           if (parent_drag_active_ || child_drag_active_) {
             parent_drag_active_ = false;
             child_drag_active_ = false;
             SendDragState(false, 0);
           }
-          SendDroppedFilePath(first_path, file_count);
+          SendDroppedFilePaths(paths, file_count);
         },
         [this, is_child](bool entered, UINT file_count) {
           UpdateDragState(is_child, entered, file_count);
@@ -173,17 +173,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       HDROP drop_handle = reinterpret_cast<HDROP>(wparam);
       const UINT file_count = DragQueryFileW(drop_handle, 0xFFFFFFFF, nullptr, 0);
       if (file_count > 0) {
-        const UINT path_length = DragQueryFileW(drop_handle, 0, nullptr, 0);
-        std::vector<wchar_t> file_path(path_length + 1);
-        if (DragQueryFileW(drop_handle, 0, file_path.data(),
-                           static_cast<UINT>(file_path.size())) > 0) {
-          // Product semantics: the app imports exactly one book per drop —
-          // always the first file — and Dart uses fileCount to tell the
-          // user the rest were ignored instead of silently dropping them.
-          // This is deliberate (one translation run == one book), not a
-          // limitation to "fix" later by importing all files.
-          SendDroppedFilePath(std::wstring(file_path.data()), file_count);
-        }
+        SendDroppedFilePaths(ReadDroppedPaths(drop_handle, file_count), file_count);
       }
       DragFinish(drop_handle);
       return 0;
@@ -193,18 +183,22 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   return Win32Window::MessageHandler(hwnd, message, wparam, lparam);
 }
 
-void FlutterWindow::SendDroppedFilePath(const std::wstring& file_path,
-                                       UINT file_count) {
-  if (!window_drop_channel_) {
+void FlutterWindow::SendDroppedFilePaths(
+    const std::vector<std::wstring>& paths, UINT file_count) {
+  if (!window_drop_channel_ || paths.empty()) {
     return;
   }
 
-  // Map payload (not a bare string) so the Dart side can distinguish a
-  // multi-file drop from a single file. The legacy bare-string form is
-  // still accepted by Dart for forward/backward compatibility.
+  flutter::EncodableList encoded;
+  encoded.reserve(paths.size());
+  for (const auto& file_path : paths) {
+    encoded.emplace_back(WideStringToUtf8(file_path));
+  }
   flutter::EncodableMap args;
-  args[flutter::EncodableValue("path")] =
-      flutter::EncodableValue(WideStringToUtf8(file_path));
+  // Keep the old fields for compatibility with older Dart clients.
+  args[flutter::EncodableValue("path")] = encoded.front();
+  args[flutter::EncodableValue("paths")] =
+      flutter::EncodableValue(std::move(encoded));
   args[flutter::EncodableValue("fileCount")] =
       flutter::EncodableValue(static_cast<int32_t>(file_count));
   window_drop_channel_->InvokeMethod(

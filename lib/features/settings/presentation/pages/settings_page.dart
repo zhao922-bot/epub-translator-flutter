@@ -21,6 +21,19 @@ class SettingsPage extends ConsumerStatefulWidget {
 class _SettingsPageState extends ConsumerState<SettingsPage>
     with WidgetsBindingObserver {
   final _apiSection = GlobalKey<SettingsApiSectionState>();
+  final _translationSection = GlobalKey();
+  final _appearanceSection = GlobalKey();
+
+  void _jump(GlobalKey key) {
+    FocusScope.of(context).unfocus();
+    final target = key.currentContext;
+    if (target == null) return;
+    Scrollable.ensureVisible(
+      target,
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOut,
+    );
+  }
 
   @override
   void initState() {
@@ -54,15 +67,41 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
       child: Column(
         children: [
           const SettingsNotices(),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Wrap(
+              spacing: 6,
+              children: [
+                TextButton(
+                  onPressed: () => _jump(_apiSection),
+                  child: Text(strings.isChinese ? '接口与模型' : 'API and model'),
+                ),
+                TextButton(
+                  key: const ValueKey('jump-appearance'),
+                  onPressed: () => _jump(_appearanceSection),
+                  child: Text(
+                    strings.isChinese ? '语言与外观' : 'Language and appearance',
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => _jump(_translationSection),
+                  child: Text(
+                    strings.isChinese ? '翻译选项' : 'Translation options',
+                  ),
+                ),
+              ],
+            ),
+          ),
           SettingsApiSection(key: _apiSection),
           const SizedBox(height: 14),
           SettingsTranslationSection(
+            key: _translationSection,
             commitPendingApiFields: () =>
                 _apiSection.currentState?.commitPendingFields() ??
                 Future<bool>.value(true),
           ),
           const SizedBox(height: 28),
-          const SettingsAppearanceSection(),
+          SettingsAppearanceSection(key: _appearanceSection),
           const SizedBox(height: 14),
         ],
       ),

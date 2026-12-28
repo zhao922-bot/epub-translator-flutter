@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:epub_translator_flutter/features/jobs/presentation/pages/jobs_page.dart';
+import 'package:epub_translator_flutter/features/translation/presentation/pages/translation_dashboard_page.dart';
 import 'package:epub_translator_flutter/features/settings/application/settings_controller.dart';
 import 'package:epub_translator_flutter/features/settings/infrastructure/settings_store.dart';
 import 'package:epub_translator_flutter/features/translation/application/translation_dashboard_controller.dart';
@@ -30,7 +31,12 @@ class _Settings extends SettingsStore {
 }
 
 class _ObservedController extends TranslationDashboardController {
-  _ObservedController(String missing) : super(repository: _NoRequests()) {
+  _ObservedController(String missing, {Completer<String?>? save})
+    : super(
+        repository: _NoRequests(),
+        downloadWriter: ({required sourcePath, required displayName}) async =>
+            save == null ? 'Downloads/first (1).epub' : await save.future,
+      ) {
     state = TranslationDashboardState.initial().copyWith(
       config: TranslationConfig.defaults().copyWith(
         uiLanguage: UiLanguage.english,
@@ -59,6 +65,97 @@ class _ObservedController extends TranslationDashboardController {
 }
 
 void main() {
+  test(
+    'a late save does not mark a different translation as downloaded',
+    () async {
+      final temp = Directory.systemTemp.createTempSync('folio-save-race-');
+      addTearDown(() => temp.deleteSync(recursive: true));
+      final path = File('${temp.path}/one.epub')..writeAsStringSync('test');
+      final save = Completer<String?>();
+      final c = _ObservedController(path.path, save: save);
+      addTearDown(c.dispose);
+      final job = c.state.jobHistory.first;
+      c.state = c.state.copyWith(job: job);
+      final pending = c.saveTranslatedEpubToDownloads();
+      c.state = c.state.copyWith(job: job.copyWith(runStartedAt: 123));
+      save.complete('Downloads/one.epub');
+      await pending;
+      expect(c.state.savedDownload, isNull);
+      expect(c.state.isSaving, isFalse);
+    },
+  );
+
+  testWidgets(
+    'workbench reports missing output beside the result without scrolling',
+    (tester) async {
+      final c = _ObservedController('missing-dashboard-output.epub');
+      c.state = c.state.copyWith(job: c.state.jobHistory.first);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appStringsProvider.overrideWithValue(
+              const AppStrings(UiLanguage.english),
+            ),
+            settingsStoreProvider.overrideWithValue(_Settings()),
+            translationDashboardProvider.overrideWith((ref) => c),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(body: TranslationDashboardPage()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.runAsync(c.exportTranslatedEpub);
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(SnackBar),
+          matching: find.textContaining('missing-dashboard-output.epub'),
+        ),
+        findsOneWidget,
+      );
+      expect(c.state.job?.status, TranslationJobStatus.completed);
+    },
+  );
+
+  testWidgets('successful save names the actual copy and offers opening it', (
+    tester,
+  ) async {
+    final temp = Directory.systemTemp.createTempSync('folio-download-');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final path = File('${temp.path}/first.epub')..writeAsStringSync('test');
+    final c = _ObservedController(path.path);
+    c.state = c.state.copyWith(job: c.state.jobHistory.first);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appStringsProvider.overrideWithValue(
+            const AppStrings(UiLanguage.english),
+          ),
+          settingsStoreProvider.overrideWithValue(_Settings()),
+          translationDashboardProvider.overrideWith((ref) => c),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(body: TranslationDashboardPage()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.runAsync(c.saveTranslatedEpubToDownloads);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('first (1).epub').hitTestable(), findsWidgets);
+    expect(
+      find.text('first.epub'),
+      findsNothing,
+      reason: 'Show only the name assigned in Downloads.',
+    );
+    expect(find.byKey(const ValueKey('open-downloaded-epub')), findsOneWidget);
+    expect(find.text('Save another copy'), findsOneWidget);
+    c.state = c.state.copyWith(job: null);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('open-downloaded-epub')), findsNothing);
+  });
   testWidgets('Jobs page explains why an output can no longer be opened', (
     tester,
   ) async {

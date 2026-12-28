@@ -2,6 +2,7 @@ package com.yang.epubtranslator
 
 import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContentUris
 import android.content.ContentValues
@@ -282,11 +283,19 @@ class MainActivity : FlutterActivity() {
                 "pickEpubFile" -> pickEpubFile(result)
                 "setProtectedImportPaths" -> setProtectedImportPaths(call, result)
                 "saveToDownloads" -> saveToDownloads(call, result)
+                "openSavedDownload" -> result.success(openSavedDownload(call.argument<String>("location")))
                 "shareFile" -> shareFile(call, result)
                 "readSecret" -> readSecret(call, result)
                 "writeSecret" -> writeSecret(call, result)
                 "deleteSecret" -> deleteSecret(call, result)
                 "startTranslationService" -> startTranslationService(call, result)
+                "isTranslationServiceRunning" -> result.success(
+                    TranslationForegroundService.protects(call.argument<String>("runId"))
+                )
+                "moveTranslationToBackground" -> result.success(
+                    TranslationForegroundService.protects(call.argument<String>("runId")) &&
+                        !isFinishing && moveTaskToBack(true)
+                )
                 "updateTranslationNotification" -> updateTranslationNotification(call, result)
                 "stopTranslationService" -> stopTranslationService(result)
                 "consumePendingForegroundServiceTimeout" ->
@@ -844,6 +853,26 @@ class MainActivity : FlutterActivity() {
             }
         } catch (_: Exception) {
             // Best effort only; a failed cleanup must not block importing.
+        }
+    }
+
+    // Only the actual, successfully published MediaStore row may be opened.
+    // The label from Flutter is never treated as a path or parsed into a URI.
+    @Volatile private var latestDownload: Pair<String, Uri>? = null
+
+    private fun openSavedDownload(location: String?): Boolean {
+        val receipt = latestDownload ?: return false
+        if (location != receipt.first) return false
+        return try {
+            startActivity(Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(receipt.second, "application/epub+zip")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            })
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
         }
     }
 
@@ -1564,7 +1593,7 @@ class MainActivity : FlutterActivity() {
                     )?.use { cursor ->
                         if (cursor.moveToFirst()) cursor.getString(0) else null
                     }
-                }
+                }.also { latestDownload = it to uri }
             } catch (error: Exception) {
                 try {
                     contentResolver.delete(uri, null, null)

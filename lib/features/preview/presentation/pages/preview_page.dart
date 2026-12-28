@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../../../shared/localization/app_strings.dart';
 import '../../../../shared/widgets/page_scaffold.dart';
 import '../../../translation/application/translation_dashboard_controller.dart';
+import '../../../translation/domain/models/inspected_chapter.dart';
 import '../../application/preview_provider.dart';
 import '../../application/preview_reading_store.dart';
 import '../widgets/chapter_block_dialog.dart';
@@ -24,17 +25,92 @@ class _PreviewPageState extends ConsumerState<PreviewPage> {
   bool _warningRoute = false;
   bool _warningsOnly = false;
   bool _pendingWarning = false;
+  bool _openFlaggedBlock = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final warningRoute =
-        GoRouter.maybeOf(context) != null &&
-        GoRouterState.of(context).uri.queryParameters['warnings'] == '1';
-    if (warningRoute == _warningRoute) return;
+    final query = GoRouter.maybeOf(context) == null
+        ? const <String, String>{}
+        : GoRouterState.of(context).uri.queryParameters;
+    final warningRoute = query['warnings'] == '1';
+    final focusBlock = warningRoute && query['focus'] == 'block';
+    if (warningRoute == _warningRoute && focusBlock == _openFlaggedBlock) {
+      return;
+    }
+    _openFlaggedBlock = focusBlock;
     _warningRoute = warningRoute;
     _pendingWarning = warningRoute;
     _warningsOnly = warningRoute;
+  }
+
+  // Match real block IDs in reading order. Stale or missing IDs leave the
+  // reader at the warning chapter instead of pointing at unrelated text.
+  List<int> _warningIndices(InspectedChapter chapter) {
+    if (chapter.warningBlockIds.isEmpty) return const [];
+    final ids = chapter.warningBlockIds.toSet();
+    return [
+      for (var i = 0; i < chapter.blocks.length; i++)
+        if (ids.contains(chapter.blocks[i].id)) i,
+    ];
+  }
+
+  bool _showFlaggedBlocks(AppStrings strings, {int? start, String query = ''}) {
+    final book = ref.read(previewBookKeyProvider);
+    final chapters = ref.read(previewChaptersProvider);
+    final inspected = ref.read(translationDashboardProvider).inspectedChapters;
+    final groups = <({int index, int offset, List<int> flags})>[];
+    var total = 0;
+    for (var i = 0; i < chapters.length && i < inspected.length; i++) {
+      if (!chapters[i].hasWarnings || inspected[i].path != chapters[i].path) {
+        continue;
+      }
+      final flags = _warningIndices(inspected[i]);
+      if (flags.isEmpty) continue;
+      groups.add((index: i, offset: total, flags: flags));
+      total += flags.length;
+    }
+    if (groups.isEmpty) return false;
+    var active = start == null ? 0 : groups.indexWhere((g) => g.index == start);
+    if (active < 0) return false;
+    var backwards = false;
+    _select(groups[active].index);
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, updateDialog) {
+          void move(int delta) {
+            if (!mounted || book != ref.read(previewBookKeyProvider)) {
+              Navigator.of(dialogContext).pop();
+              return;
+            }
+            updateDialog(() {
+              active += delta;
+              backwards = delta < 0;
+            });
+            _select(groups[active].index);
+          }
+
+          final group = groups[active];
+          return ChapterBlockDialog(
+            key: ValueKey(group.index),
+            chapter: inspected[group.index],
+            strings: strings,
+            initialQuery: query,
+            warningIndices: group.flags,
+            focusWarning: true,
+            startAtLastWarning: backwards,
+            linkedWarnings: (
+              offset: group.offset,
+              total: total,
+              previousChapter: active > 0 ? () => move(-1) : null,
+              nextChapter: active + 1 < groups.length ? () => move(1) : null,
+            ),
+          );
+        },
+      ),
+    );
+    return true;
   }
 
   void _select(int index) {
@@ -102,7 +178,12 @@ class _PreviewPageState extends ConsumerState<PreviewPage> {
         if (!mounted || !_pendingWarning) return;
         final current = ref.read(previewChaptersProvider);
         final first = current.indexWhere((chapter) => chapter.hasWarnings);
-        if (first >= 0) _select(first);
+        if (first < 0) return;
+        if (!_openFlaggedBlock ||
+            ModalRoute.of(context)?.isCurrent == false ||
+            !_showFlaggedBlocks(strings)) {
+          _select(first);
+        }
       });
     }
     final book = ref.watch(previewBookKeyProvider);
@@ -201,17 +282,20 @@ class _PreviewPageState extends ConsumerState<PreviewPage> {
                               inspected.blocks.isNotEmpty
                           ? inspected
                           : null;
-                      final ids = blockChapter?.warningBlockIds.toSet();
-                      final flaggedBlocks = [
-                        if (selected.hasWarnings &&
-                            blockChapter != null &&
-                            ids != null &&
-                            ids.isNotEmpty)
-                          for (var i = 0; i < blockChapter.blocks.length; i++)
-                            if (ids.contains(blockChapter.blocks[i].id)) i,
-                      ];
+                      final flaggedBlocks =
+                          selected.hasWarnings && blockChapter != null
+                          ? _warningIndices(blockChapter)
+                          : const <int>[];
                       void browse(String query, {bool focusWarning = false}) {
                         if (blockChapter == null) return;
+                        if (focusWarning &&
+                            _showFlaggedBlocks(
+                              strings,
+                              start: safeIndex,
+                              query: query,
+                            )) {
+                          return;
+                        }
                         showDialog<void>(
                           context: context,
                           builder: (_) => ChapterBlockDialog(

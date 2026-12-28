@@ -302,6 +302,12 @@ class TranslationForegroundService : Service() {
 
         private var pendingUpdate: TranslationNotificationState? = null
 
+        // Called on the activity main thread, just like service lifecycle events.
+        internal fun protects(runId: String?): Boolean {
+            val service = instance ?: return false
+            return !runId.isNullOrEmpty() && service.hasStarted && service.state.runId == runId
+        }
+
         internal fun requestPause(runId: String, revision: Int, target: Boolean) {
             val service = instance ?: return
             if (service.hasStarted && service.state.acceptsPauseRequest(runId, revision, target)) {

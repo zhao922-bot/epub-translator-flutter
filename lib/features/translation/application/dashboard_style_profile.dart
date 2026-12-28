@@ -139,6 +139,7 @@ extension _DashboardStyleProfile on TranslationDashboardController {
                 completedBlocks: 0,
                 elapsedMilliseconds: 0,
                 degradedBlockCount: 0,
+                warningBlockCount: 0,
                 apiDegradedBlocks: 0,
                 reviewSuggestionCount: 0,
                 consistencyWarningCount: 0,

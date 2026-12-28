@@ -96,6 +96,15 @@ class ModelPricing {
         1e6,
   );
 
-  String amount(double value) =>
-      '$currency ${value > 0 && value < 0.0001 ? '<0.0001' : value.toStringAsFixed(value < 1 ? 4 : 2)}';
+  String _number(double value) => value > 0 && value < 0.0001
+      ? '<0.0001'
+      : value.toStringAsFixed(value < 1 ? 4 : 2);
+
+  String amount(double value) => '$currency ${_number(value)}';
+
+  String range(double low, double high) {
+    final lower = _number(low);
+    final upper = _number(high);
+    return lower == upper ? '$currency $lower' : '$currency $lower–$upper';
+  }
 }

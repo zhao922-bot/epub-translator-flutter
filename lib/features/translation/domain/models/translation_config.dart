@@ -31,6 +31,8 @@ class TranslationConfig {
     required this.customApiKey,
     required this.customModel,
     required this.uiLanguage,
+    this.followSystemLanguage = false,
+    this.followSystemTextScale = false,
     required this.themeMode,
     required this.targetLanguage,
     required this.bilingual,
@@ -73,6 +75,8 @@ class TranslationConfig {
   final String customApiKey;
   final String customModel;
   final UiLanguage uiLanguage;
+  final bool followSystemLanguage;
+  final bool followSystemTextScale;
   final AppThemeMode themeMode;
   final String targetLanguage;
   final bool bilingual;
@@ -196,6 +200,8 @@ class TranslationConfig {
       customApiKey: '',
       customModel: '',
       uiLanguage: UiLanguage.english,
+      followSystemLanguage: true,
+      followSystemTextScale: true,
       themeMode: AppThemeMode.dark,
       targetLanguage: 'Chinese',
       bilingual: false,
@@ -223,6 +229,8 @@ class TranslationConfig {
     String? customApiKey,
     String? customModel,
     UiLanguage? uiLanguage,
+    bool? followSystemLanguage,
+    bool? followSystemTextScale,
     AppThemeMode? themeMode,
     String? targetLanguage,
     bool? bilingual,
@@ -270,6 +278,12 @@ class TranslationConfig {
       customApiKey: customApiKey ?? this.customApiKey,
       customModel: customModel ?? this.customModel,
       uiLanguage: uiLanguage ?? this.uiLanguage,
+      followSystemLanguage:
+          followSystemLanguage ??
+          (uiLanguage == null && this.followSystemLanguage),
+      followSystemTextScale:
+          followSystemTextScale ??
+          (textScale == null && this.followSystemTextScale),
       themeMode: themeMode ?? this.themeMode,
       targetLanguage: targetLanguage ?? this.targetLanguage,
       bilingual: bilingual ?? this.bilingual,
@@ -317,6 +331,8 @@ class TranslationConfig {
       'customApiBaseUrl': customApiBaseUrl,
       'customModel': customModel,
       'uiLanguage': uiLanguage.name,
+      'followSystemLanguage': followSystemLanguage,
+      'followSystemTextScale': followSystemTextScale,
       'themeMode': themeMode.name,
       'targetLanguage': targetLanguage,
       'bilingual': bilingual,
@@ -521,6 +537,13 @@ class TranslationConfig {
           ? model
           : '',
       uiLanguage: resolvedLanguage,
+      // Older installs wrote explicit values without "follow" flags.
+      followSystemLanguage:
+          json['followSystemLanguage'] as bool? ??
+          !json.containsKey('uiLanguage'),
+      followSystemTextScale:
+          json['followSystemTextScale'] as bool? ??
+          !json.containsKey('textScale'),
       themeMode: resolvedThemeMode,
       targetLanguage: _readTrimmedString(
         json['targetLanguage'],
