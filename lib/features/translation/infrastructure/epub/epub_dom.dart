@@ -1,6 +1,7 @@
 import 'package:html/dom.dart' as dom;
 import 'package:xml/xml.dart' as xml;
 import 'epub_xml_names.dart';
+import 'xhtml_depth.dart';
 
 dom.Element? epubPrefixedXhtmlRoot(dom.Document document, String markup) {
   if (!markup.contains(':html')) return null;
@@ -98,6 +99,11 @@ final epubMarkupTokens = RegExp(
 );
 
 void validateEpubMarkupDepth(String markup, {int maxDepth = 128}) {
+  // Even the shortest opening token takes three UTF-16 units.
+  if (markup.length ~/ 3 <= maxDepth ||
+      hasSimpleXhtmlNesting(markup, maxDepth)) {
+    return;
+  }
   const voidTags = {
     'area',
     'base',

@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:epub_translator_flutter/features/jobs/presentation/widgets/editions_button.dart';
 import 'package:epub_translator_flutter/features/translation/domain/models/translation_config.dart';
 import 'package:epub_translator_flutter/features/translation/domain/models/translation_job.dart';
@@ -43,6 +45,22 @@ void main() {
     targetLanguage: 'Chinese',
   );
 
+  test(
+    'a large export remains compatible with the stored SHA-256 and detects edits',
+    () async {
+      final source = Uint8List(1024 * 1024 + 1)..last = 17;
+      final file = File(output)..writeAsBytesSync(source);
+      final stamp = file.lastModifiedSync();
+      expect(await record(), isTrue);
+      final stored = (await store.load([job])).single;
+      expect(stored.fingerprint, sha256.convert(source).toString());
+      expect(await stored.status(verify: true), EditionStatus.present);
+      source.last++;
+      file.writeAsBytesSync(source);
+      file.setLastModifiedSync(stamp);
+      expect(await stored.status(verify: true), EditionStatus.changed);
+    },
+  );
   test(
     'restarts preserve versions and detect replacements with equal size and mtime',
     () async {

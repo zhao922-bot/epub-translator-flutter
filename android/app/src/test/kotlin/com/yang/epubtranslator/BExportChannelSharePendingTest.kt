@@ -5,7 +5,7 @@ import org.junit.Test
 
 class BExportChannelSharePendingTest {
     @Test fun destroyClearsItsBoundChannel() {
-        val holder = ExportChannelHolder()
+        val holder = TranslationEngineOwner<Any>()
         val channel = Any()
         holder.bind(channel)
         assertSame(channel, holder.current)
@@ -14,7 +14,7 @@ class BExportChannelSharePendingTest {
     }
 
     @Test fun oldDestroyCannotClearNewBinding() {
-        val holder = ExportChannelHolder()
+        val holder = TranslationEngineOwner<Any>()
         val oldChannel = Any()
         val newChannel = Any()
         holder.bind(oldChannel)
@@ -25,13 +25,13 @@ class BExportChannelSharePendingTest {
     }
 
     @Test fun clearWithoutBindingIsNoOp() {
-        val holder = ExportChannelHolder()
+        val holder = TranslationEngineOwner<Any>()
         holder.clearIfBound(Any())
         assertNull(holder.current)
     }
 
     @Test fun clearingUsesIdentityRatherThanValueEquality() {
-        val holder = ExportChannelHolder()
+        val holder = TranslationEngineOwner<Any>()
         val oldChannel = listOf("equal-channel")
         val newChannel = listOf("equal-channel")
         assertEquals(oldChannel, newChannel)

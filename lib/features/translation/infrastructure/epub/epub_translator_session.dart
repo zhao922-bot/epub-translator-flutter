@@ -513,6 +513,7 @@ class _EpubTranslationSession {
         // paid work starts.
         await EpubChapterTranslator.throwIfOutputPathTooLongForWindows(
           outputFilePath,
+          longPathsEnabledReader: translator.longPathsEnabledReader,
         );
       }
       await EpubChapterTranslator.validateOutputDirectory(
@@ -583,9 +584,16 @@ class _EpubTranslationSession {
       final restoredMemory = await memoryCheckpoint.load();
       try {
         previousState = await _cacheStore.loadJobState(jobKey);
-        if (previousState != null && restoredMemory == null) {
+        if (previousState != null &&
+            (restoredMemory == null ||
+                !previousState.matchesRun(
+                  key: jobKey,
+                  fingerprint: inputFingerprint,
+                  files: selectedChapters.length,
+                  blocks: totalBlocks,
+                ))) {
           AppLogger.warn(
-            'Checkpoint has no compatible chunkSize/schema memory identity; discarding progress metadata.',
+            'Incompatible memory or progress checkpoint; verifying block caches independently.',
             tag: 'translate',
           );
           previousState = null;

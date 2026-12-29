@@ -4,11 +4,11 @@ import 'dart:math' as math;
 import 'package:crypto/crypto.dart';
 
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart';
+import 'package:meta/meta.dart';
 import 'package:path/path.dart' as path;
 import 'package:xml/xml.dart';
 
-import '../../../../shared/localization/app_strings.dart';
+import '../../../../shared/localization/app_messages.dart';
 import '../../../../shared/logging/app_logger.dart';
 import '../../domain/models/inspection_result.dart';
 import '../../domain/models/inspected_chapter.dart';

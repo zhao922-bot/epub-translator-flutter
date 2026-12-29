@@ -90,11 +90,13 @@ class CacheRestorationResult {
 class CacheRestorationScanner {
   const CacheRestorationScanner({
     required this.readTranslation,
+    this.filePrefetch = false,
     this.configuredApiKey,
     this.onReadError,
   });
 
   final CacheTranslationReader readTranslation;
+  final bool filePrefetch;
   final String? configuredApiKey;
   final void Function(CacheReadDiagnostic)? onReadError;
 
@@ -184,15 +186,20 @@ class CacheRestorationScanner {
             Future<_CacheReadResult> result,
           })
         >();
-    // Sliding prefetch window bounds both disk I/O and retained results.
-    // Consume in source order even when the reads finish out of order.
+    // Overlap small file reads with validation. Use source length as a hint
+    // to stop speculating on large blocks. Other reader implementations keep
+    // their original four-request contract. Results remain in source order.
+    final window = filePrefetch ? 12 : 4;
+    var pendingUnits = 0;
     void fillWindow() {
-      while (pending.length < 4) {
+      while (pending.length < window &&
+          (!filePrefetch || pendingUnits < 64 * 1024)) {
         throwIfCancelled();
         if (!iterator.moveNext()) break;
         final entry = iterator.current;
         // Resolver bugs must escape directly, outside the disk-read boundary.
         final cacheKey = cacheKeyFor(entry.chapter, entry.block);
+        pendingUnits += entry.block.sourceHtml.length;
         pending.add((
           chapterIndex: entry.chapterIndex,
           chapter: entry.chapter,
@@ -206,6 +213,7 @@ class CacheRestorationScanner {
     while (pending.isNotEmpty) {
       throwIfCancelled();
       final entry = pending.removeFirst();
+      pendingUnits -= entry.block.sourceHtml.length;
       final result = await entry.result;
       throwIfCancelled();
       final chapter = entry.chapter;
@@ -287,8 +295,20 @@ class CacheRestorationScanner {
 }
 
 /// A run-owned snapshot: later eviction of the shared cache cannot invalidate
-/// a hit counted during the initial scan. Only the current chapter is loaded.
+/// a hit counted during the initial scan. Keep a small working set in memory
+/// and spill the remainder to disk, one chapter at a time.
 class CacheRestorationSpool {
+  CacheRestorationSpool({this.memoryLimitBytes = 2 * 1024 * 1024})
+    : assert(memoryLimitBytes >= 0);
+
+  final int memoryLimitBytes;
+  final _memory = <String, ({int bytes, Map<String, String> values})>{};
+  int _retainedBytes = 0;
+
+  /// Estimated retained snapshot size, including a conservative allowance
+  /// for UTF-16 strings, map entries and per-chapter bookkeeping.
+  int get retainedBytes => _retainedBytes;
+
   // Static scopes capture sendable data only, not the run's callbacks.
   static Future<void> _save(
     String filePath,
@@ -306,8 +326,9 @@ class CacheRestorationSpool {
 
   Directory? _directory;
   Future<Directory>? _directoryFuture;
-  final Set<String> _chapters = {};
-  final Map<String, Future<void>> _writes = {};
+  final Set<String> _onDisk = {};
+  final Map<String, Future<void>> _operations = {};
+  bool _disposed = false;
 
   Future<File> _file(String chapter) async {
     if (_directory == null) {
@@ -329,41 +350,70 @@ class CacheRestorationSpool {
     );
   }
 
-  Future<void> save(String chapter, Map<String, String> translations) {
-    final previous = _writes[chapter] ?? Future<void>.value();
-    final operation = previous.then((_) async {
-      final file = await _file(chapter);
-      // JSON and UTF-8 codecs must both stay off the caller isolate.
-      await _save(file.path, translations);
-      _chapters.add(chapter);
-    });
+  Future<void> _enqueue(String chapter, Future<void> Function() action) {
+    if (_disposed) throw StateError('Cache snapshot has been disposed.');
+    final previous = _operations[chapter] ?? Future<void>.value();
+    final operation = previous.then((_) => action());
     final settled = operation.then<void>((_) {}, onError: (_, _) {});
-    _writes[chapter] = settled;
+    _operations[chapter] = settled;
     return operation.whenComplete(() {
-      if (identical(_writes[chapter], settled)) _writes.remove(chapter);
+      if (identical(_operations[chapter], settled)) _operations.remove(chapter);
     });
   }
 
-  Future<void> loadChapter(
-    CacheRestorationResult result,
-    String chapter,
-  ) async {
-    await _writes[chapter];
-    if (!_chapters.contains(chapter)) return;
-    final file = await _file(chapter);
-    final translations = await _load(file.path);
-    result.translationsByChapter[chapter] = translations;
-    _chapters.remove(chapter);
-    try {
-      await file.delete();
-    } on FileSystemException {
-      // The verified snapshot is already in memory; cleanup can be retried
-      // when the run-owned directory is disposed.
-    }
+  Future<void> save(String chapter, Map<String, String> translations) {
+    final snapshot = Map.of(translations);
+    return _enqueue(chapter, () async {
+      final oldSize = _memory[chapter]?.bytes ?? 0;
+      final available = memoryLimitBytes - _retainedBytes + oldSize;
+      var bytes = 256 + 2 * chapter.length;
+      for (final entry in snapshot.entries) {
+        bytes += 128 + 2 * (entry.key.length + entry.value.length);
+        if (bytes > available) break;
+      }
+      if (bytes <= available) {
+        _memory[chapter] = (bytes: bytes, values: snapshot);
+        _retainedBytes += bytes - oldSize;
+        // Any superseded file will be removed with the private directory.
+        _onDisk.remove(chapter);
+        return;
+      }
+      final file = await _file(chapter);
+      // A failed spill must leave the previous verified snapshot intact.
+      await _save(file.path, snapshot);
+      _onDisk.add(chapter);
+      _memory.remove(chapter);
+      _retainedBytes -= oldSize;
+    });
   }
+
+  Future<void> loadChapter(CacheRestorationResult result, String chapter) =>
+      _enqueue(chapter, () async {
+        final snapshot = _memory.remove(chapter);
+        if (snapshot != null) {
+          _retainedBytes -= snapshot.bytes;
+          result.translationsByChapter[chapter] = snapshot.values;
+          return;
+        }
+        if (!_onDisk.contains(chapter)) return;
+        final file = await _file(chapter);
+        final translations = await _load(file.path);
+        result.translationsByChapter[chapter] = translations;
+        _onDisk.remove(chapter);
+        try {
+          await file.delete();
+        } on FileSystemException {
+          // The verified snapshot is already in memory; cleanup can be retried
+          // when the run-owned directory is disposed.
+        }
+      });
 
   Future<void> dispose() async {
-    await Future.wait(_writes.values.toList());
+    _disposed = true;
+    await Future.wait(_operations.values.toList());
+    _memory.clear();
+    _onDisk.clear();
+    _retainedBytes = 0;
     final directory = _directory;
     if (directory != null) {
       try {

@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:epub_translator_flutter/features/translation/application/dashboard_job_history_helper.dart';
+import 'package:epub_translator_flutter/features/translation/engine/translation_history.dart';
 import 'package:epub_translator_flutter/features/translation/domain/models/translation_job.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/job_history_store.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -77,10 +77,8 @@ void main() {
       expect(await remove(book), isTrue);
       final peer = JobHistoryStore(historyFileProvider: () async => history);
       await peer.saveMerged(
-        merge: (jobs, _) => DashboardJobHistoryHelper.mergeHistorySnapshots([
-          book,
-          other,
-        ], jobs),
+        merge: (jobs, _) =>
+            TranslationHistory.mergeHistorySnapshots([book, other], jobs),
         clearedAtEpochMs: 0,
       );
       expect((await store.load()).single.id, other.id);
@@ -129,7 +127,7 @@ void main() {
       );
       await store.saveMerged(
         merge: (jobs, _) =>
-            DashboardJobHistoryHelper.mergeHistorySnapshots([book], jobs),
+            TranslationHistory.mergeHistorySnapshots([book], jobs),
         clearedAtEpochMs: 0,
       );
       final remaining = await store.load();

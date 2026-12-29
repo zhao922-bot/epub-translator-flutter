@@ -1,6 +1,6 @@
 import 'dart:math';
 
-import '../../../../shared/localization/app_strings.dart';
+import '../../../../shared/localization/app_messages.dart';
 import '../../infrastructure/epub/footnote_batch_planner.dart';
 import '../../infrastructure/epub/translation_batch_planner.dart';
 import 'inspected_chapter.dart';

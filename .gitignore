@@ -95,6 +95,7 @@ coverage/
 /translation_cache/
 
 # Build artifacts and test residue (never commit)
+/native/folio_cache/target/
 *.apk
 settings.json.lock
 *live_fullbook_stress_*.txt

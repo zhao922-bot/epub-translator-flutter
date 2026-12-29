@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../glossary_index.dart';
 import 'epub_html_extractor.dart';
 import 'epub_dom.dart';
 import 'xhtml_html_compatibility.dart';
@@ -342,6 +343,18 @@ class _NameGlossIndex {
 /// already used by the surrounding block.
 class ProperNameNormalizer {
   const ProperNameNormalizer();
+  static ({String text, ProperNameGlossary rules})? _lastGlossary;
+
+  /// Only the immutable rules are shared. First-occurrence history stays
+  /// with the book, never with the glossary or the isolate.
+  static ProperNameGlossary compileGlossary(String text) {
+    final last = _lastGlossary;
+    if (last != null && last.text == text) return last.rules;
+    final rules = ProperNameGlossary._(parseGlossary(text));
+    _lastGlossary = (text: text, rules: rules);
+    return rules;
+  }
+
   static String _text(String value) => const HtmlEscape().convert(value);
 
   /// Mutable per-book state shared across chapter renders so "first
@@ -389,7 +402,15 @@ class ProperNameNormalizer {
     List<ProperNameMap> mappings, {
     required String targetLanguage,
     ProperNameBookState? state,
-  }) {
+  }) => _normalize(html, mappings, targetLanguage, state, null);
+
+  static String _normalize(
+    String html,
+    List<ProperNameMap> mappings,
+    String targetLanguage,
+    ProperNameBookState? state,
+    GlossaryIndex? index,
+  ) {
     if (mappings.isEmpty || !_isCjkTarget(targetLanguage)) {
       return html;
     }
@@ -414,7 +435,24 @@ class ProperNameNormalizer {
 
     final String prefixed = _prefixAndSuffixLatinIdentifiers(html, mappings);
     String working = prefixed;
-    for (final ProperNameMap mapping in mappings) {
+    Iterable<int> eligible() {
+      if (index == null) return Iterable.generate(mappings.length);
+      // Bare names can cross empty anchors, while bracketed glosses can
+      // also span visible inline content or use numeric character references.
+      final masked = _maskHtmlMarkup(working);
+      final visible = _NameGlossIndex(working, masked).visible;
+      return index.candidates(
+        '$masked\n$visible'.replaceAll('\uE003', '').toLowerCase(),
+      );
+    }
+
+    var candidates = eligible().iterator;
+    var next = 0;
+    while (candidates.moveNext()) {
+      final i = candidates.current;
+      if (i < next) continue;
+      final mapping = mappings[i];
+      final before = working;
       working = _canonicalizeForwardHalfWidthGloss(working, mapping);
       working = _canonicalizeReverseGlosses(working, mapping);
       working = _normalizeNameInHtml(
@@ -424,6 +462,12 @@ class ProperNameNormalizer {
         targetLanguage: targetLanguage,
         state: state,
       );
+      // A target may introduce another source name. Recheck the changed
+      // text, without revisiting rules that have already taken their turn.
+      if (index != null && before != working && i + 1 < mappings.length) {
+        next = i + 1;
+        candidates = eligible().iterator;
+      }
     }
     // Remove the placeholder sentinels left around latin identifiers so they
     // stay untouched (URLs, footnotes anchors, work-title glosses, ...).
@@ -1209,6 +1253,44 @@ class ProperNameNormalizer {
   }
 
   static String _protect(String value) => value;
+}
+
+/// One compiled set of Latin source names for export and review. A literal
+/// word is necessary but never sufficient for a name match.
+final class ProperNameGlossary {
+  ProperNameGlossary._(this._mappings);
+  final List<ProperNameMap> _mappings;
+  bool get isEmpty => _mappings.isEmpty;
+
+  late final _index = GlossaryIndex(
+    _mappings.map(
+      (e) => GlossaryIndex.longestPart(e.source.toLowerCase().split(' ')),
+    ),
+  );
+  late final Map<String, String> targets = Map.unmodifiable({
+    for (final entry in _mappings) entry.source: entry.target,
+  });
+
+  Iterable<String> matchingSources(String text) sync* {
+    if (isEmpty) return;
+    final included = <String>{};
+    for (final i in _index.candidates(text.toLowerCase())) {
+      final key = _mappings[i].source;
+      if (included.add(key)) yield key;
+    }
+  }
+
+  String normalizeHtml(
+    String html, {
+    required String targetLanguage,
+    ProperNameBookState? state,
+  }) => ProperNameNormalizer._normalize(
+    html,
+    _mappings,
+    targetLanguage,
+    state,
+    _index,
+  );
 }
 
 /// Book-wide first-occurrence tracking for [ProperNameNormalizer].

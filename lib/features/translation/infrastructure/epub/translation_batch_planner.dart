@@ -7,6 +7,7 @@ import '../../../../shared/logging/app_logger.dart';
 import '../../../../shared/text/unicode_prefix.dart';
 import '../../domain/models/inspected_chapter.dart';
 import '../../domain/models/translation_style_profile.dart';
+import '../glossary_index.dart';
 
 part 'translation_request_context.dart';
 

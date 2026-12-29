@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart';
+import 'package:meta/meta.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:path/path.dart' as path;
 import 'package:xml/xml.dart' as xml;
@@ -11,7 +11,7 @@ import 'package:xml/xml.dart' as xml;
 import '../../domain/models/inspected_chapter.dart';
 import '../../domain/models/translation_config.dart';
 import '../../domain/repositories/translation_repository.dart';
-import '../../../../shared/localization/app_strings.dart';
+import '../../../../shared/localization/app_messages.dart';
 import '../epub_isolate_worker.dart';
 import 'epub_html_extractor.dart';
 import 'epub_dom.dart';
@@ -373,9 +373,7 @@ body.epub-translator-cjk .epub-translator-translation {
     Map<String, String>? navigationLabels,
   }) {
     validateEpubMarkupDepth(chapter.originalHtml);
-    final List<ProperNameMap> nameMappings = ProperNameNormalizer.parseGlossary(
-      lockedGlossary,
-    );
+    final nameMappings = ProperNameNormalizer.compileGlossary(lockedGlossary);
     final dom.Document document = XhtmlHtmlCompatibility.parseDocument(
       chapter.originalHtml,
     );
@@ -468,13 +466,12 @@ body.epub-translator-cjk .epub-translator-translation {
               target,
               normalizedTranslation,
             );
-      if (nameMappings.isNotEmpty) {
+      if (!nameMappings.isEmpty) {
         // The normalizer only ever sees the translation: in bilingual mode
         // the source paragraphs must stay byte-identical, and the
         // first-occurrence book state advances on translation hits alone.
-        translationPart = ProperNameNormalizer.normalizeHtml(
+        translationPart = nameMappings.normalizeHtml(
           translationPart,
-          nameMappings,
           targetLanguage: targetLanguage,
           state: properNameState,
         );

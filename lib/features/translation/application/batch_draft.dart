@@ -21,6 +21,13 @@ extension BatchDraftActions on BatchQueue {
   bool get draftError => _draftError;
   Future<void> get draftFlushed => _draftFlushed;
 
+  /// Android may prune old imports when a picker opens. Keep the files of
+  /// an unreviewed draft even if the user is working on another queue.
+  Future<Set<String>> referencedInputs() async {
+    await draftReady;
+    return {for (final entry in _entries) entry.input, ...?_savedDraft?.inputs};
+  }
+
   Future<void> _loadDraft() async {
     final store = _dashboard.batchDraftStore;
     if (store == null) return;

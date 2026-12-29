@@ -4,13 +4,13 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart';
+import 'package:meta/meta.dart';
 import 'package:path/path.dart' as path;
 
+import '../../../shared/io/app_data_directory.dart';
 import '../../../shared/io/atomic_file_writer.dart';
 import '../../../shared/io/strip_bom.dart';
 import '../../../shared/logging/app_logger.dart';
-import '../../../shared/platform/platform_utils.dart';
 import '../domain/models/translation_job.dart';
 
 /// Thrown by [JobHistoryStore.save] when the file's clear tombstone is newer
@@ -714,10 +714,7 @@ class JobHistoryStore {
     if (provider != null) {
       return provider();
     }
-    final Directory appDirectory = Directory(
-      await PlatformUtils.appDocumentsDirectory(),
-    );
-    return File(path.join(appDirectory.path, 'job-history.json'));
+    return File(path.join(desktopAppDataDirectory(), 'job-history.json'));
   }
 }
 

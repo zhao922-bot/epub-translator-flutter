@@ -24,13 +24,39 @@ jobs:
         run: flutter pub get
 
       - name: Format check
-        run: dart format --output=none --set-exit-if-changed lib test
+        run: dart format --output=none --set-exit-if-changed lib test tool/build_native.dart tool/verify_native_cache.dart
+
+      - name: Test native cache keys and Dart fallback
+        shell: pwsh
+        run: |
+          cargo test --locked --manifest-path native/folio_cache/Cargo.toml
+          if ($LASTEXITCODE) { throw 'Rust tests failed' }
+          dart tool/build_native.dart windows
+          if ($LASTEXITCODE) { throw 'Native build failed' }
+          $check = 'build/folio_native/check.exe'
+          dart compile exe --packages=.dart_tool/package_config.json tool/verify_native_cache.dart -o $check
+          if ($LASTEXITCODE) { throw 'Cache key check compilation failed' }
+          & $check --dart-only
+          if ($LASTEXITCODE) { throw 'Cache key fallback failed' }
+          Copy-Item $check build/folio_native/windows/check.exe
+          & ./build/folio_native/windows/check.exe
+          if ($LASTEXITCODE) { throw 'Native cache key check failed' }
 
       - name: Analyze
         run: flutter analyze --no-pub
 
       - name: Test
         run: flutter test --no-pub --concurrency=2
+
+      - name: Verify recovery without Flutter or an external API
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $check = Join-Path $env:RUNNER_TEMP 'verify-translation-engine.exe'
+          dart compile exe --packages=.dart_tool/package_config.json tool/verify_translation_engine.dart -o $check
+          if ($LASTEXITCODE -ne 0) { throw 'Standalone engine compilation failed' }
+          & $check
+          if ($LASTEXITCODE -ne 0) { throw 'Engine recovery check failed' }
 
       - name: Setup Java for EPUBCheck
         uses: actions/setup-java@v4
@@ -86,6 +112,7 @@ jobs:
           sdkmanager \
             'platforms;android-36' \
             'build-tools;36.1.0' \
+            'ndk;28.2.13676358' \
             'platform-tools'
 
       # A clean checkout omits gradlew and gradle-wrapper.jar.
@@ -111,6 +138,11 @@ jobs:
 
       - name: Pub get
         run: flutter pub get
+
+      - name: Build Android cache libraries
+        run: |
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          dart tool/build_native.dart android
 
       - name: Run Android Kotlin unit tests
         working-directory: android

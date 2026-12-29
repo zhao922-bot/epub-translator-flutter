@@ -7,7 +7,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 
-import '../../../../shared/localization/app_strings.dart';
+import '../../../../shared/localization/app_messages.dart';
 
 import '../../domain/models/chat_api_endpoint.dart';
 import '../../domain/models/translation_config.dart';

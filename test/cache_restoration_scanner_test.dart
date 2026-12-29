@@ -8,6 +8,48 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test(
+    'file prefetch grows for small entries and backs off for large HTML',
+    () async {
+      for (final width in [20, 100000]) {
+        final release = Completer<void>();
+        var reads = 0;
+        final chapter = _chapterWithTwoBlocks().copyWith(
+          blocks: [
+            for (var i = 0; i < 50; i++)
+              ExtractedBlock(
+                id: '$i',
+                tagName: 'p',
+                sourceHtml: '<p>${'x' * width}</p>',
+                sourceText: 'x',
+              ),
+          ],
+        );
+        final scan =
+            CacheRestorationScanner(
+              filePrefetch: true,
+              readTranslation: (key) async {
+                reads++;
+                await release.future;
+                return '<p>$key</p>';
+              },
+            ).scan(
+              chapters: [chapter],
+              cacheKeyFor: (_, block) => block.id,
+              throwIfCancelled: () {},
+            );
+        expect(reads, width < 100 ? 12 : 1);
+        release.complete();
+        final result = await scan;
+        expect(result.cachedBlocks, 50);
+        expect(
+          result.translationsByChapter[chapter.path]!.keys,
+          chapter.blocks.map((b) => b.id),
+        );
+      }
+    },
+  );
+
+  test(
     'resolver failures escape before disk reads, including format errors',
     () async {
       for (final error in [

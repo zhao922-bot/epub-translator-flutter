@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/translation_cache_store.dart';
 import 'package:epub_translator_flutter/shared/io/atomic_file_writer.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -31,6 +32,34 @@ void main() {
     tearDown(() async {
       await store.waitForMaintenanceForTest();
       await root.delete(recursive: true);
+    });
+
+    test('UTF-8 writes preserve v1 bytes after a bucket disappears', () async {
+      const key = 'abunicode';
+      final file = File(path.join(root.path, 'blocks', 'ab', '$key.html'));
+      store.suspendAutoMaintenanceForTest = true;
+      await store.putBlockTranslation(key, 'old');
+      await file.parent.delete(recursive: true);
+      const html = '\uFEFF<p>渡口🛶\r\n&amp; é</p>';
+      await store.putBlockTranslation(key, html);
+      final digest = sha256.convert(utf8.encode(html));
+      final expected = utf8.encode(
+        'epub-translation-cache-v1:sha256:$digest\n$html',
+      );
+      expect(await file.readAsBytes(), expected);
+      expect(store.estimatedCacheBytesForTest, expected.length);
+      expect(await store.getBlockTranslation(key), html);
+    });
+
+    test('binary and text atomic writes share the same path gate', () async {
+      final file = File(path.join(root.path, 'mixed'));
+      await Future.wait([
+        writeBytesAtomically(file, utf8.encode('original' * 8192)),
+        writeFileAtomically(file, 'next'),
+        writeBytesAtomically(file, utf8.encode('最后🌸')),
+      ]);
+      expect(await file.readAsString(), '最后🌸');
+      expect(await root.list().length, 1);
     });
 
     test(
@@ -588,6 +617,26 @@ void main() {
       },
     );
 
+    test(
+      'large cache files retain their SHA-256 across worker restarts',
+      () async {
+        final file = File(path.join(root.path, 'blocks', 'aa', 'large.html'));
+        await file.parent.create(recursive: true);
+        final bytes = utf8.encode('图文书' * 120000);
+        await file.writeAsBytes(bytes);
+        final first = TranslationCacheStore(cacheRoot: root);
+        await first.pruneCacheDirectoryForTest(root);
+        final index = File(path.join(root.path, 'cache_index.json'));
+        final entry = jsonDecode(
+          await index.readAsString(),
+        )['entries']['blocks/aa/large.html'];
+        expect(entry['d'], sha256.convert(bytes).toString());
+        final reopened = TranslationCacheStore(cacheRoot: root);
+        await reopened.pruneCacheDirectoryForTest(root);
+        expect(reopened.lastScanStatsForTest!.indexReusedCount, 1);
+        expect(reopened.lastScanStatsForTest!.hashedCount, 0);
+      },
+    );
     test(
       'rebuilds an invalid digest and reuses the rest of the index',
       () async {

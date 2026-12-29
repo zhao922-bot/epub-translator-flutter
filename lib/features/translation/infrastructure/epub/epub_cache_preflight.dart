@@ -350,6 +350,7 @@ class _EpubCacheContext {
   }) =>
       CacheRestorationScanner(
         readTranslation: owner._cacheStore.getBlockTranslation,
+        filePrefetch: owner._cacheStore.runtimeType == TranslationCacheStore,
         configuredApiKey: config.apiKey,
       ).scan(
         chapters: chapters,

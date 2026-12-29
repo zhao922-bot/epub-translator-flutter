@@ -2,11 +2,13 @@ import 'dart:io';
 
 import 'package:path/path.dart' as path;
 
-import '../../../shared/localization/app_strings.dart';
+import '../../../shared/localization/app_messages.dart';
+import '../domain/models/translation_config.dart';
 import '../domain/models/translation_job.dart';
+import 'translation_selection.dart';
 
 /// Job lookup, interruption display, and cross-instance history merging.
-abstract final class DashboardJobHistoryHelper {
+abstract final class TranslationHistory {
   static TranslationJob? findKnownJob(
     String jobId, {
     required TranslationJob? currentJob,
@@ -44,12 +46,16 @@ abstract final class DashboardJobHistoryHelper {
 
   static TranslationJob restoreInterruptedJob(
     TranslationJob job, {
-    required AppStrings strings,
-    required bool isTranslationPhase,
+    required UiLanguage language,
   }) {
-    return job.copyWith(
+    if (job.status != TranslationJobStatus.queued &&
+        job.status != TranslationJobStatus.running) {
+      return job;
+    }
+    final strings = AppStrings(language);
+    return job.withVerifiedProgress().copyWith(
       status: TranslationJobStatus.cancelled,
-      currentChapter: isTranslationPhase
+      currentChapter: job.isTranslationRun
           ? strings.jobStatusTranslationInterrupted
           : strings.jobStatusInspectionInterrupted,
       currentBlock: null,

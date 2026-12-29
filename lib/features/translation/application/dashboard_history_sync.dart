@@ -69,17 +69,9 @@ extension _DashboardHistorySync on TranslationDashboardController {
     // The phase (not the display string) decides whether the failed job was
     // a translation run: currentChapter is localized now and must not be
     // matched on.
-    final bool wasTranslationFailure = _isTranslationRunPhase(job.phase);
+    final bool wasTranslationFailure = job.isTranslationRun;
     _pendingResumeProgressHint = wasTranslationFailure && job.totalBlocks > 0
-        ? _ResumeProgressHint(
-            inputPath: job.inputPath,
-            // Same phase-aware figure as startTranslation above: a job
-            // cancelled during cacheRestoration reports real progress via
-            // cachedBlocks, not the stale completedBlocks checkpoint.
-            completedBlocks: _confirmedProgressBlocks(job),
-            totalBlocks: job.totalBlocks,
-            budgetPausedJob: job.isBudgetPaused ? job : null,
-          )
+        ? job
         : null;
     _sessionPathRevision += 1;
     _inputPathRevision += 1;
@@ -154,11 +146,9 @@ extension _DashboardHistorySync on TranslationDashboardController {
     final selection = job.selectedChapterPaths;
     if (selection == null ||
         selection.isEmpty ||
-        selection.any(
-          (selected) => !_snapshot.inspectedChapters.any(
-            (chapter) => chapter.path == selected,
-          ),
-        )) {
+        !TranslationSelection(
+          _snapshot.inspectedChapters,
+        ).matchesSavedPaths(selection)) {
       _pendingResumeProgressHint = null;
       _snapshot = _snapshot.copyWith(
         resumePreparation: selection == null
@@ -455,30 +445,6 @@ extension _DashboardHistorySync on TranslationDashboardController {
     _isSavingSessionPaths = false;
   }
 
-  TranslationJob _translationHistoryJob(TranslationJob job) {
-    final String? historyJobId = _activeTranslationHistoryJobId;
-    return historyJobId == null
-        ? job
-        : job.copyWith(
-            id: historyJobId,
-            outputDirectory: _activeTranslationOutputDirectory,
-            runStartedAt: _activeTranslationRunStartedAt,
-            recordRevision: ++_activeTranslationRecordRevision,
-            selectedChapterPaths: _activeTranslationChapterPaths,
-            archiveDigest: _activeArchiveDigest,
-          );
-  }
-
-  void _clearActiveTranslationHistory() {
-    _activeTranslationHistoryJobId = null;
-    _activeTranslationRunStartedAt = 0;
-    _activeTranslationRecordRevision = 0;
-    _activeTranslationOutputDirectory = '';
-    _activeTranslationChapterPaths = null;
-    _activeArchiveDigest = null;
-    _lastProgressHistoryPersistAt = null;
-  }
-
   void _persistProgressHistoryIfDue() {
     final DateTime now = DateTime.now();
     final DateTime? lastPersist = _lastProgressHistoryPersistAt;
@@ -491,14 +457,14 @@ extension _DashboardHistorySync on TranslationDashboardController {
   }
 
   TranslationJob? _findKnownJob(String jobId) =>
-      DashboardJobHistoryHelper.findKnownJob(
+      TranslationHistory.findKnownJob(
         jobId,
         currentJob: _snapshot.job,
         jobHistory: _snapshot.jobHistory,
       );
 
   String _outputDirectoryForRetry(TranslationJob job) =>
-      DashboardJobHistoryHelper.outputDirectoryForRetry(
+      TranslationHistory.outputDirectoryForRetry(
         job,
         fallbackDirectory: _snapshot.outputDirectory,
       );
@@ -534,24 +500,17 @@ extension _DashboardHistorySync on TranslationDashboardController {
   }
 
   TranslationJob _restoreInterruptedJob(TranslationJob job) {
-    if (job.status != TranslationJobStatus.queued &&
-        job.status != TranslationJobStatus.running) {
-      return job;
-    }
-    final restored = DashboardJobHistoryHelper.restoreInterruptedJob(
+    final restored = TranslationHistory.restoreInterruptedJob(
       job,
-      strings: _s,
-      isTranslationPhase: _isTranslationRunPhase(job.phase),
+      language: _s.language,
     );
+    if (identical(restored, job)) return job;
     _inferredInterruptions[restored] = job;
     return restored;
   }
 
   List<TranslationJob> _mergeJobHistory(List<TranslationJob> jobs) {
-    return DashboardJobHistoryHelper.mergeHistorySnapshots(
-      _snapshot.jobHistory,
-      jobs,
-    );
+    return TranslationHistory.mergeHistorySnapshots(_snapshot.jobHistory, jobs);
   }
 
   void _persistJobHistory() {
@@ -612,7 +571,7 @@ extension _DashboardHistorySync on TranslationDashboardController {
                 ),
               )
               .toList(growable: false);
-          return DashboardJobHistoryHelper.mergeHistorySnapshots(
+          return TranslationHistory.mergeHistorySnapshots(
             memoryJobs,
             preserved,
           );
@@ -625,10 +584,7 @@ extension _DashboardHistorySync on TranslationDashboardController {
         for (final TranslationJob job in fileJobs) {
           _noteObservedRunStartedAtUs(job);
         }
-        return DashboardJobHistoryHelper.mergeHistorySnapshots(
-          memoryJobs,
-          fileJobs,
-        );
+        return TranslationHistory.mergeHistorySnapshots(memoryJobs, fileJobs);
       },
     );
     if (result.fileClearedAt > _lastSeenHistoryClearedAt) {

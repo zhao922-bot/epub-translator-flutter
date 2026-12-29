@@ -1,21 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:meta/meta.dart';
 import 'package:path/path.dart' as path;
 
-import '../../../shared/platform/platform_utils.dart';
+import '../../../shared/io/app_data_directory.dart';
 import '../../../shared/io/atomic_file_writer.dart';
 import '../domain/models/job_resume_state.dart';
 import 'cache_scan_worker.dart';
 import 'epub/epub_xml_characters.dart';
-
-final translationCacheStoreProvider = Provider<TranslationCacheStore>(
-  (ref) => TranslationCacheStore(),
-);
 
 class TranslationCacheStore {
   TranslationCacheStore({
@@ -24,7 +20,7 @@ class TranslationCacheStore {
     this.pruneInterval = const Duration(minutes: 5),
     DateTime Function()? now,
     @visibleForTesting this.onMaintenanceScan,
-    @visibleForTesting this.resolveCacheRoot,
+    this.resolveCacheRoot,
   }) : _rootOverride = cacheRoot,
        _capacity = maxCacheBytes,
        _now = now ?? DateTime.now;
@@ -35,7 +31,8 @@ class TranslationCacheStore {
   final DateTime Function() _now;
   @visibleForTesting
   final Future<void> Function()? onMaintenanceScan;
-  @visibleForTesting
+
+  /// Resolved lazily on the host isolate, before starting read workers.
   final Future<Directory> Function()? resolveCacheRoot;
   Future<Directory>? _rootFuture;
 
@@ -298,12 +295,15 @@ class TranslationCacheStore {
     String translatedHtml,
   ) async {
     final File file = await _blockCacheFile(cacheKey);
-    await file.parent.create(recursive: true);
-    await _sweepStaleTempFiles(file.parent);
+    final bucket = file.parent;
+    if (!_sweptTempDirs.contains(bucket.path)) {
+      await bucket.create(recursive: true);
+      await _sweepStaleTempFiles(bucket);
+    }
     // Write to a temp file and rename: a kill mid-write must never leave a
     // truncated half-written cache entry behind, otherwise resume would
     // silently treat torn HTML as a valid cached translation.
-    // `writeFileAtomically` gives each concurrent write a unique temp path,
+    // `writeBytesAtomically` gives each concurrent write a unique temp path,
     // so parallel writes to the same key cannot interleave into torn HTML.
     await _withFileGate(file, () async {
       if (!_sizes.containsKey(file.path)) {
@@ -314,14 +314,25 @@ class TranslationCacheStore {
           stat.modified,
         );
       }
-      final String envelope =
-          '$_envelopePrefix'
-          '${sha256.convert(utf8.encode(translatedHtml))}\n$translatedHtml';
-      await writeFileAtomically(file, envelope);
+      // Encode the payload once. Disk data, byte accounting and the digest
+      // used during quota maintenance must refer to the exact same bytes.
+      final payload = utf8.encode(translatedHtml);
+      final header = '$_envelopePrefix${sha256.convert(payload)}\n'.codeUnits;
+      final envelope = Uint8List(header.length + payload.length)
+        ..setAll(0, header)
+        ..setAll(header.length, payload);
+      try {
+        await writeBytesAtomically(file, envelope);
+      } on FileSystemException catch (error) {
+        // A cache cleaner can remove an already initialized directory.
+        if (!_isMissingPath(error) || await bucket.exists()) rethrow;
+        await bucket.create(recursive: true);
+        await writeBytesAtomically(file, envelope);
+      }
       final FileStat written = await file.stat();
       _writeGeneration++;
-      _recordSize(file.path, utf8.encode(envelope).length, written.modified);
-      _contentDigests[file.path] = sha256.convert(utf8.encode(envelope));
+      _recordSize(file.path, envelope.length, written.modified);
+      _contentDigests[file.path] = sha256.convert(envelope);
       _noteWriteOrder(file.path);
     });
     _pruneIfNeeded();
@@ -1280,10 +1291,7 @@ class TranslationCacheStore {
   }
 
   Future<Directory> _resolveCacheRoot() async {
-    final Directory appDirectory = Directory(
-      await PlatformUtils.appDocumentsDirectory(),
-    );
-    return Directory(path.join(appDirectory.path, 'translation_cache'));
+    return Directory(path.join(desktopAppDataDirectory(), 'translation_cache'));
   }
 }
 

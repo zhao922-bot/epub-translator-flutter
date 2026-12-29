@@ -7,6 +7,11 @@ if (-not $version) { throw 'Missing version and build number in pubspec.yaml' }
 $name = $version.Matches[0].Groups[1].Value
 $code = $version.Matches[0].Groups[2].Value
 
+$native = 'build\windows\x64\runner\Release\folio_cache.dll'
+if (!(Test-Path -LiteralPath $native -PathType Leaf)) { throw 'Missing cache accelerator' }
+if ((Get-FileHash $native).Hash -ne (Get-FileHash 'build\folio_native\windows\folio_cache.dll').Hash) {
+    throw 'Stale cache accelerator in the Windows bundle'
+}
 .\tool\package_windows.ps1 -SkipBuild
 
 $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'

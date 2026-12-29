@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as path;
 
 import '../../../shared/io/atomic_file_writer.dart';
+import '../../../shared/io/file_fingerprint.dart';
 
 /// Persisted metadata for a single cached block entry in `cache_index.json`.
 class CacheIndexEntry {
@@ -359,12 +360,14 @@ Future<({String digestHex, int size, int modifiedUs})?> _hashFileWithStability(
   try {
     FileStat before = initialStat;
     for (int attempt = 0; attempt < 2; attempt++) {
-      final Digest digest = await sha256.bind(file.openRead()).first;
+      final digest = FileFingerprint.canAccelerate(before.size)
+          ? await FileFingerprint.digestFile(file)
+          : (await sha256.bind(file.openRead()).first).toString();
       final FileStat after = await file.stat();
       if (after.type != FileSystemEntityType.file) return null;
       if (after.modified == before.modified && after.size == before.size) {
         return (
-          digestHex: digest.toString(),
+          digestHex: digest,
           size: after.size,
           modifiedUs: after.modified.microsecondsSinceEpoch,
         );

@@ -189,13 +189,12 @@ class TranslationConsistencyChecker {
         ),
       );
     }
-    final lockedTerms = {
-      for (final term in ProperNameNormalizer.parseGlossary(
-        config.lockedGlossary,
-      ))
-        term.source: term.target,
+    final locked = ProperNameNormalizer.compileGlossary(config.lockedGlossary);
+    final terms = <String, String>{
+      ...knownTerms,
+      for (final key in locked.matchingSources(source))
+        key: locked.targets[key]!,
     };
-    final terms = <String, String>{...knownTerms, ...lockedTerms};
     for (final term in terms.entries) {
       final sourcePattern = RegExp(
         '(?<![A-Za-z])${RegExp.escape(term.key)}(?![A-Za-z])',
@@ -205,7 +204,7 @@ class TranslationConsistencyChecker {
           term.value.isNotEmpty &&
           sourcePattern.hasMatch(source) &&
           !target.contains(term.value) &&
-          (lockedTerms.containsKey(term.key) ||
+          (locked.targets.containsKey(term.key) ||
               !_allowsInsertedContext(target, term.value))) {
         add(
           'glossary',

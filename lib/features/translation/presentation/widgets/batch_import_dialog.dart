@@ -22,7 +22,7 @@ Future<bool> confirmBatchImport(
   final unavailable = files.length - ready - duplicate;
   final description = zh
       ? '共 ${files.length} 项 · 可加入 $ready · 重复 $duplicate · 不可用 $unavailable'
-      : '${files.length} files · $ready ready · $duplicate ${duplicate == 1 ? 'duplicate' : 'duplicates'} · $unavailable unavailable';
+      : '${files.length} ${files.length == 1 ? 'file' : 'files'} · $ready ready · $duplicate ${duplicate == 1 ? 'duplicate' : 'duplicates'} · $unavailable unavailable';
   return await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(

@@ -43,22 +43,23 @@ class AndroidServiceBridge {
   @visibleForTesting
   static bool debugUseAndroidChannel = false;
 
-  static bool get _isAndroid =>
+  static bool get isSupported =>
       !kIsWeb && (Platform.isAndroid || (kDebugMode && debugUseAndroidChannel));
 
   static String? _notificationRunId;
+  static bool _interrupted = false;
   static bool _paused = false;
   static int _pauseRevision = 0;
   static (String, int)? _pendingPauseRequest;
 
   static Future<bool> _forCurrentService(String method) async {
     final runId = _notificationRunId;
-    if (!_isAndroid || runId == null) return false;
+    if (!isSupported || _interrupted || runId == null) return false;
     try {
       final ok = await _channel
           .invokeMethod<bool>(method, {'runId': runId})
           .timeout(const Duration(seconds: 2));
-      return ok == true && _notificationRunId == runId;
+      return ok == true && !_interrupted && _notificationRunId == runId;
     } catch (_) {
       return false;
     }
@@ -73,7 +74,7 @@ class AndroidServiceBridge {
   /// Opens the system app-info/settings screen so the user can re-grant a
   /// permanently denied permission.
   static Future<void> openAppSettings() async {
-    if (!_isAndroid) {
+    if (!isSupported) {
       return;
     }
     try {
@@ -83,7 +84,7 @@ class AndroidServiceBridge {
     }
   }
 
-  /// Starts the foreground service that keeps translation alive under Doze.
+  /// Starts the foreground service for a user-initiated translation.
   /// [pauseLabel] and [resumeLabel] default to Android's localized resources.
   /// [stopLabel] and [timeoutText] are shown on the notification's Stop
   /// action and on the final message if Android 15+ stops the service for
@@ -102,16 +103,17 @@ class AndroidServiceBridge {
     String? pauseLabel,
     String? resumeLabel,
   }) async {
-    if (!_isAndroid) {
+    if (!isSupported) {
       return const ForegroundServiceStartResult.success();
     }
     if (_notificationRunId != runId) {
       _notificationRunId = runId;
+      _interrupted = false;
       _paused = false;
       _pauseRevision = 0;
       _pendingPauseRequest = null;
     }
-    return runStartRequest(
+    final result = await runStartRequest(
       () => _channel.invokeMethod<void>('startTranslationService', {
         'title': title,
         'text': text,
@@ -122,6 +124,11 @@ class AndroidServiceBridge {
         'runId': runId,
       }),
     );
+    if (!result.started && _notificationRunId == runId) {
+      _notificationRunId = null;
+      _pendingPauseRequest = null;
+    }
+    return result;
   }
 
   /// Executes the same error-handling path on and off Android.
@@ -161,7 +168,7 @@ class AndroidServiceBridge {
     required String runId,
     bool paused = false,
   }) async {
-    if (!_isAndroid || runId != _notificationRunId) {
+    if (!isSupported || _interrupted || runId != _notificationRunId) {
       return;
     }
     // A tap remains valid across progress updates, but not across a full
@@ -183,15 +190,26 @@ class AndroidServiceBridge {
     }
   }
 
-  /// Stops the foreground service; safe to call when it was never started.
-  static Future<void> stopTranslationService() async {
-    if (!_isAndroid) {
-      return;
-    }
+  /// Release the run only after its final writes. On a detached Android
+  /// host the native side can destroy the engine as soon as this arrives.
+  static Future<void> stopTranslationService({
+    Future<void>? pendingWrites,
+  }) async {
+    final runId = _notificationRunId;
+    if (!isSupported || runId == null) return;
     _notificationRunId = null;
     _pendingPauseRequest = null;
+    if (pendingWrites != null) {
+      try {
+        await pendingWrites.timeout(const Duration(seconds: 10));
+      } catch (_) {
+        // Storage errors are reported by the store. Never strand a service.
+      }
+    }
     try {
-      await _channel.invokeMethod<void>('stopTranslationService');
+      await _channel.invokeMethod<void>('stopTranslationService', {
+        'runId': runId,
+      });
     } catch (_) {
       // Nothing to clean up on the Dart side.
     }
@@ -205,7 +223,7 @@ class AndroidServiceBridge {
   /// when such a notice was pending. Clearing on read keeps it from
   /// showing twice.
   static Future<bool> consumePendingForegroundServiceTimeout() async {
-    if (!_isAndroid) {
+    if (!isSupported) {
       return false;
     }
     try {
@@ -224,7 +242,7 @@ class AndroidServiceBridge {
   /// should cancel the run through the normal cancel path. Safe to call
   /// when no run is active — the handler just won't be invoked then.
   static void setNotificationCancelHandler(Future<void> Function()? handler) {
-    if (!_isAndroid) {
+    if (!isSupported) {
       return;
     }
     _cancelHandler = handler;
@@ -236,7 +254,7 @@ class AndroidServiceBridge {
   static void setNotificationPauseHandler(
     Future<void> Function(bool paused)? handler,
   ) {
-    if (!_isAndroid) {
+    if (!isSupported) {
       return;
     }
     _pauseHandler = handler;
@@ -270,37 +288,53 @@ class AndroidServiceBridge {
   /// lost its foreground protection and may be killed at any moment, so
   /// continuing to burn API tokens is unsafe.
   static void setForegroundServiceTimeoutHandler(
-    Future<void> Function()? handler,
-  ) {
-    if (!_isAndroid) {
+    Future<void> Function()? handler, {
+    Future<void> Function()? onLost,
+  }) {
+    if (!isSupported) {
       return;
     }
     _timeoutHandler = handler;
+    _lostHandler = onLost;
     _syncMethodCallHandler();
   }
 
   static Future<void> Function()? _cancelHandler;
   static Future<void> Function(bool paused)? _pauseHandler;
   static Future<void> Function()? _timeoutHandler;
+  static Future<void> Function()? _lostHandler;
 
   /// Keeps a single dispatching method-call handler installed exactly while
   /// at least one native-to-Dart callback is registered.
   static void _syncMethodCallHandler() {
     if (_cancelHandler == null &&
         _pauseHandler == null &&
-        _timeoutHandler == null) {
+        _timeoutHandler == null &&
+        _lostHandler == null) {
       _channel.setMethodCallHandler(null);
       return;
     }
     _channel.setMethodCallHandler((MethodCall call) async {
+      // The Android receiver checks the notification token, but a newer run
+      // can start while the message is in transit. Require a matching token.
+      final args = call.arguments;
+      if (_interrupted ||
+          _notificationRunId == null ||
+          args is! Map ||
+          args['runId'] != _notificationRunId) {
+        return;
+      }
       switch (call.method) {
         case 'cancelTranslationFromNotification':
           await _cancelHandler?.call();
         case 'setTranslationPausedFromNotification':
           await _handlePauseRequest(call.arguments);
         case 'foregroundServiceTimeout':
-          _notificationRunId = null;
-          await _timeoutHandler?.call();
+          _interrupted = true;
+          await (_timeoutHandler ?? _cancelHandler)?.call();
+        case 'foregroundServiceLost':
+          _interrupted = true;
+          await (_lostHandler ?? _cancelHandler)?.call();
       }
     });
   }

@@ -1,11 +1,9 @@
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 
-import 'cancellable_fingerprint.dart';
-
 import '../../domain/models/inspected_chapter.dart';
+import 'cancellable_fingerprint.dart';
 
 class EpubSourceChangedException implements Exception {
   const EpubSourceChangedException();
@@ -45,13 +43,10 @@ Future<void> validateInspectedSource(
 }) async {
   final identity = sourceIdentityForChapters(chapters);
   if (identity == null) return;
-  final bytes = File(inputPath ?? identity.inputPath).openRead();
-  final digest = cancelToken == null && throwIfCancelled == null
-      ? await sha256.bind(bytes).first
-      : await cancellableFingerprint(
-          bytes,
-          cancelToken: cancelToken ?? CancelToken(),
-          throwIfCancelled: throwIfCancelled,
-        );
-  checkEpubSourceHash(digest.toString(), identity.sha256);
+  final digest = await fingerprintFile(
+    File(inputPath ?? identity.inputPath),
+    cancelToken: cancelToken,
+    throwIfCancelled: throwIfCancelled,
+  );
+  checkEpubSourceHash(digest, identity.sha256);
 }

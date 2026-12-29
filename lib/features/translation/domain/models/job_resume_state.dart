@@ -29,6 +29,23 @@ class JobResumeState {
   final String currentChapter;
   final String updatedAtIso8601;
 
+  /// Only a compatible, internally consistent checkpoint can supply a hint.
+  /// The block cache is still verified independently before anything is reused.
+  bool matchesRun({
+    required String key,
+    required String fingerprint,
+    required int files,
+    required int blocks,
+  }) =>
+      jobKey == key &&
+      inputFingerprint == fingerprint &&
+      totalFiles == files &&
+      totalBlocks == blocks &&
+      completedFiles <= files &&
+      completedBlocks <= blocks &&
+      cachedBlocks <= completedBlocks &&
+      resumedBlocks <= cachedBlocks;
+
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
       'version': 1,
@@ -77,16 +94,14 @@ class JobResumeState {
   }
 
   static int _readNonNegativeInt(Object? value) {
-    final int? parsed = switch (value) {
-      int value => value,
-      num value => value.round(),
-      String value =>
-        int.tryParse(value.trim()) ?? double.tryParse(value.trim())?.round(),
+    final num? parsed = switch (value) {
+      num value => value,
+      String value => num.tryParse(value.trim()),
       _ => null,
     };
-    if (parsed == null || parsed < 0) {
+    if (parsed == null || !parsed.isFinite || parsed < 0) {
       return 0;
     }
-    return parsed;
+    return parsed.round();
   }
 }

@@ -266,6 +266,94 @@ Iterable<Map> _contextMaps(Object? value) =>
 String _styleRuleKey(String text) =>
     _termKey(text).replaceFirst(RegExp(r'[.!。]+$'), '');
 
+final _literalSeparators = RegExp('[- ]+');
+
+class _LockedTerm {
+  _LockedTerm(this.source, this.target, this.group) : key = _termKey(source);
+  final String source;
+  final String target;
+  final String key;
+  final Object group;
+  late final RegExp matcher = _termMatcher(key, inflect: true);
+
+  String get requiredLiteral {
+    // Which characters survive every form in _inflectedEnding? Regular
+    // forms may lose a final y/e. An irregular can change the whole word.
+    final end = _asciiEnding.firstMatch(key);
+    final stable = end == null
+        ? key
+        : key.substring(
+            0,
+            _irregularForms.containsKey(end[0]!) ? end.start : key.length - 1,
+          );
+    return GlossaryIndex.longestPart(stable.split(_literalSeparators));
+  }
+}
+
+class _RequestLocks {
+  _RequestLocks(this.text, Iterable<Map> memory) {
+    final parsed = parseLockedGlossary(text);
+    notes = parsed.notes;
+    void add(String source, String target, {required bool user}) {
+      final group = Object();
+      for (final variant in _lockedVariants(source)) {
+        final entry = _LockedTerm(variant, target, group);
+        final key = entry.key.replaceAll(_termSpaceOrHyphen, ' ');
+        if (user || !_byKey.containsKey(key)) _byKey[key] = entry;
+      }
+    }
+
+    // User-supplied rules completely replace locks in older checkpoints.
+    if (text.trim().isEmpty) {
+      for (final entry in memory) {
+        if (entry['locked'] != true && entry['locked'] != 'true') continue;
+        final source = _contextString(entry['source']);
+        final target = _contextString(entry['target']);
+        if (source.isNotEmpty && target.isNotEmpty) {
+          add(source, target, user: false);
+        }
+      }
+    }
+    for (final entry in parsed.entries) {
+      add(entry.source, entry.target, user: true);
+    }
+  }
+
+  final String text;
+  final _byKey = <String, _LockedTerm>{};
+  late final List<String> notes;
+  late final _entries = _byKey.values.toList(growable: false);
+  late final _index = GlossaryIndex(
+    _entries.map((entry) => entry.requiredLiteral),
+  );
+  bool containsKey(String key) => _byKey.containsKey(key);
+
+  Iterable<_LockedTerm> matches(String text) sync* {
+    if (_byKey.isEmpty) return;
+    for (final i in _index.candidates(text)) {
+      final entry = _entries[i];
+      if (entry.matcher.hasMatch(text)) yield entry;
+    }
+  }
+
+  // Only user text is immutable. Memory-only locks must be read afresh.
+  static _RequestLocks? _last;
+  static _RequestLocks forRequest(String text, List<Map> memory) {
+    final last = _last;
+    if (last != null &&
+        last.text == text &&
+        (!last._emptyInput || memory.isEmpty)) {
+      return last;
+    }
+    if (memory.isNotEmpty && text.trim().isEmpty) {
+      return _RequestLocks(text, memory);
+    }
+    return _last = _RequestLocks(text, const []);
+  }
+
+  late final bool _emptyInput = text.trim().isEmpty;
+}
+
 ({
   List<Map<String, String>> locked,
   List<Map<String, String>> automatic,
@@ -281,50 +369,16 @@ _selectGlossary(
     for (final chapter in _contextMaps(memory?['recentChapters']))
       ..._contextMaps(chapter['glossary']),
   ];
-  final locks = <String, ({String source, String target, Object group})>{};
-  void lock(String source, String target, {required bool userProvided}) {
-    final group = Object();
-    for (final variant in _lockedVariants(source)) {
-      final key = _termKey(variant).replaceAll(_termSpaceOrHyphen, ' ');
-      final entry = (source: variant, target: target, group: group);
-      if (userProvided) {
-        locks[key] = entry;
-      } else {
-        locks.putIfAbsent(key, () => entry);
-      }
-    }
-  }
-
-  // Checkpoints may contain locks derived by older glossary parsers. The
-  // current user input owns the whole set when supplied, including its term
-  // boundaries and separator precedence.
-  if (userText.trim().isEmpty) {
-    for (final entry in memoryEntries) {
-      if (entry['locked'] != true && entry['locked'] != 'true') continue;
-      final source = _contextString(entry['source']);
-      final target = _contextString(entry['target']);
-      if (source.isNotEmpty && target.isNotEmpty) {
-        lock(source, target, userProvided: false);
-      }
-    }
-  }
-  final parsed = parseLockedGlossary(userText);
-  final notes = Set<String>.of(parsed.notes);
-  for (final entry in parsed.entries) {
-    lock(entry.source, entry.target, userProvided: true);
-  }
-
+  final locks = _RequestLocks.forRequest(userText, memoryEntries);
   final locked = <Object, ({List<String> sources, String target})>{};
   final selectedMatchers = <RegExp>[];
-  for (final entry in locks.values) {
-    final matcher = _termMatcher(entry.source, inflect: true);
-    if (!matcher.hasMatch(searchText)) continue;
+  for (final entry in locks.matches(searchText)) {
     final group = locked.putIfAbsent(
       entry.group,
       () => (sources: [], target: entry.target),
     );
     group.sources.add(entry.source);
-    selectedMatchers.add(matcher);
+    selectedMatchers.add(entry.matcher);
   }
   final automatic = <String, Map<String, String>>{};
   for (final entry in memoryEntries) {
@@ -337,7 +391,11 @@ _selectGlossary(
     if (automatic.containsKey(dedupKey) || locks.containsKey(dedupKey)) {
       continue;
     }
-    if (!_termMatcher(source).hasMatch(searchText)) continue;
+    final literal = GlossaryIndex.longestPart(key.split(_literalSeparators));
+    if (!searchText.contains(literal) ||
+        !_termMatcher(key).hasMatch(searchText)) {
+      continue;
+    }
     // A memory term for an inflected form may contradict a user lock. The
     // same matcher must cover the entire memory term; longer phrases may
     // have independent translations.
@@ -360,7 +418,7 @@ _selectGlossary(
         }),
     ]),
     automatic: List.unmodifiable(automatic.values),
-    notes: List.unmodifiable(notes),
+    notes: locks.notes,
   );
 }
 
@@ -426,8 +484,7 @@ final _termSpaceOrHyphen = RegExp(
   unicode: true,
 );
 
-RegExp _termMatcher(String source, {bool inflect = false}) {
-  final key = _termKey(source);
+RegExp _termMatcher(String key, {bool inflect = false}) {
   if (key.isEmpty) return RegExp(r'(?!)');
   String edge(int scalar, {required bool before}) {
     final char = String.fromCharCode(scalar);
@@ -457,6 +514,17 @@ RegExp _termMatcher(String source, {bool inflect = false}) {
   );
 }
 
+const _irregularForms = {
+  'child': 'children',
+  'person': 'people',
+  'man': 'men',
+  'woman': 'women',
+  'mouse': 'mice',
+  'foot': 'feet',
+  'goose': 'geese',
+  'tooth': 'teeth',
+};
+
 String _inflectedEnding(String base) {
   final stem = base.substring(0, base.length - 1);
   final tail = base[base.length - 1];
@@ -468,16 +536,7 @@ String _inflectedEnding(String base) {
   if (RegExp(r'[^aeiou][aeiou][bdgmnprt]$').hasMatch(base)) {
     forms.addAll(['$base${tail}ed', '$base${tail}ing']);
   }
-  final irregular = const {
-    'child': 'children',
-    'person': 'people',
-    'man': 'men',
-    'woman': 'women',
-    'mouse': 'mice',
-    'foot': 'feet',
-    'goose': 'geese',
-    'tooth': 'teeth',
-  }[base];
+  final irregular = _irregularForms[base];
   if (irregular != null) forms.add(irregular);
   return '(?:${forms.join('|')})';
 }

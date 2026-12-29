@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart';
+import 'package:meta/meta.dart';
 import 'package:html/dom.dart';
 
 import 'quality/quality_document_residual.dart';

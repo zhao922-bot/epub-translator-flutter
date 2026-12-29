@@ -51,7 +51,7 @@
                 android:resource="@xml/file_paths" />
         </provider>
         <receiver
-            android:name=".TranslationPauseReceiver"
+            android:name=".TranslationControlReceiver"
             android:exported="false" />
         <!-- Keeps long translations alive when the app goes to the
              background. Started/stopped from Dart via startTranslationService
@@ -60,6 +60,7 @@
         <service
             android:name=".TranslationForegroundService"
             android:exported="false"
+            android:stopWithTask="false"
             android:foregroundServiceType="dataSync" />
     </application>
     <!-- Required to query activities that can process text, see:

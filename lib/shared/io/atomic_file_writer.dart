@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:path/path.dart' as path;
 
@@ -48,14 +49,22 @@ String tempPathForAtomicWrite(File file) {
 ///
 /// Any leftover temporary file from an interrupted write is deleted on a
 /// best-effort basis before throwing.
-Future<void> writeFileAtomically(File file, String contents) {
+Future<void> writeFileAtomically(File file, String contents) =>
+    _writeAtomically(file, (tmp) => tmp.writeAsString(contents, flush: true));
+
+/// Shares the same per-path gate and durable rename as text writes. The
+/// caller owns [bytes] and must leave them unchanged until this completes.
+Future<void> writeBytesAtomically(File file, Uint8List bytes) =>
+    _writeAtomically(file, (tmp) => tmp.writeAsBytes(bytes, flush: true));
+
+Future<void> _writeAtomically(File file, Future<File> Function(File) write) {
   final String key = _atomicWriteKey(file);
   final Future<void> previous = _atomicWriteGates[key] ?? Future<void>.value();
   final Completer<void> gate = Completer<void>();
   _atomicWriteGates[key] = gate.future;
   return previous.then((_) async {
     try {
-      await _writeFileAtomicallyNow(file, contents);
+      await _writeFileAtomicallyNow(file, write);
     } finally {
       gate.complete();
       // Only remove our own gate: a newer write may have chained behind us
@@ -79,10 +88,13 @@ String _atomicWriteKey(File file) {
   return Platform.isWindows ? absolute.toLowerCase() : absolute;
 }
 
-Future<void> _writeFileAtomicallyNow(File file, String contents) async {
+Future<void> _writeFileAtomicallyNow(
+  File file,
+  Future<File> Function(File) write,
+) async {
   final File tmp = File(tempPathForAtomicWrite(file));
   try {
-    await tmp.writeAsString(contents, flush: true);
+    await write(tmp);
     await _renameOverTargetWithRetry(tmp, file.path);
   } catch (_) {
     try {

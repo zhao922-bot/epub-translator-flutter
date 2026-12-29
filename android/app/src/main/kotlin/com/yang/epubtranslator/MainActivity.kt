@@ -45,25 +45,6 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * The service needs a process-wide channel without retaining an Activity.
- * Use an atomic identity check when clearing: an old Activity's teardown
- * must never remove a newer engine's binding. Any keeps this lifecycle
- * primitive testable on the JVM without an Android messenger.
- */
-internal class ExportChannelHolder {
-    private val channel = AtomicReference<Any?>(null)
-    val current: Any? get() = channel.get()
-
-    fun bind(channel: Any) {
-        this.channel.set(channel)
-    }
-
-    fun clearIfBound(channel: Any) {
-        this.channel.compareAndSet(channel, null)
-    }
-}
-
-/**
  * Writing bytes does not publish a MediaStore entry: IS_PENDING must also
  * be cleared on an existing row. Retry a zero-row update once, but never
  * report an invisible/missing download as saved. Provider exceptions are
@@ -137,16 +118,8 @@ class MainActivity : FlutterActivity() {
      */
     private var pickStartElapsed: Long = 0
 
-    /**
-     * A stop action that arrived before configureFlutterEngine ran (cold
-     * start straight from the notification). Forwarded once the channel
-     * exists.
-     */
-    private var pendingStopIntent: Intent? = null
-
-    /** Remember our exact binding so teardown cannot clear a replacement
-     * Activity's channel, or retain this engine's messenger after destroy. */
-    private var boundExportChannel: MethodChannel? = null
+    private var engineHost: TranslationEngineHost? = null
+    private var reusingEngine = false
 
     /**
      * Absolute paths of import targets that have been claimed (via
@@ -232,7 +205,7 @@ class MainActivity : FlutterActivity() {
      * file (bug: the 7-day sweep used to delete it out from under the
      * retry).
      */
-    private val protectedImportPaths = ProtectedImportPaths()
+    private lateinit var protectedImportPaths: ProtectedImportPaths
 
     /**
      * The import copy currently reading on [importExecutor], if any, with
@@ -269,46 +242,47 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    // Reattach to the existing Dart isolate. Do not launch a second run or
+    // restore a screen snapshot over live Riverpod state.
+    override fun provideFlutterEngine(context: Context): FlutterEngine? {
+        val engine = TranslationEngineHost.current?.engine
+        reusingEngine = engine != null
+        return engine
+    }
+
+    override fun shouldRestoreAndSaveState(): Boolean =
+        !reusingEngine && super.shouldRestoreAndSaveState()
+
+    override fun shouldDestroyEngineWithHost(): Boolean = false
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        val channel = MethodChannel(
-            flutterEngine.dartExecutor.binaryMessenger,
-            "epub_translator_flutter/android_export"
-        )
-        boundExportChannel = channel
-        exportChannelHolder.bind(channel)
-        channel.setMethodCallHandler { call, result ->
-            when (call.method) {
-                "appDocumentsDirectory" -> result.success(filesDir.absolutePath)
-                "pickEpubFile" -> pickEpubFile(result)
-                "setProtectedImportPaths" -> setProtectedImportPaths(call, result)
-                "saveToDownloads" -> saveToDownloads(call, result)
-                "openSavedDownload" -> result.success(openSavedDownload(call.argument<String>("location")))
-                "shareFile" -> shareFile(call, result)
-                "readSecret" -> readSecret(call, result)
-                "writeSecret" -> writeSecret(call, result)
-                "deleteSecret" -> deleteSecret(call, result)
-                "startTranslationService" -> startTranslationService(call, result)
-                "isTranslationServiceRunning" -> result.success(
-                    TranslationForegroundService.protects(call.argument<String>("runId"))
-                )
-                "moveTranslationToBackground" -> result.success(
-                    TranslationForegroundService.protects(call.argument<String>("runId")) &&
-                        !isFinishing && moveTaskToBack(true)
-                )
-                "updateTranslationNotification" -> updateTranslationNotification(call, result)
-                "stopTranslationService" -> stopTranslationService(result)
-                "consumePendingForegroundServiceTimeout" ->
-                    consumePendingForegroundServiceTimeout(result)
-                "openAppSettings" -> openAppSettings(result)
-                else -> result.notImplemented()
-            }
-        }
-        // A stop action that arrived via cold start before the channel
-        // existed is forwarded now.
-        pendingStopIntent?.let {
-            pendingStopIntent = null
-            forwardStopToDart()
+        val host = TranslationEngineHost.attach(this, flutterEngine)
+        engineHost = host
+        protectedImportPaths = host.protectedImports
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        engineHost?.detach(this)
+        engineHost = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    internal fun handleUiCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "pickEpubFile" -> pickEpubFile(result)
+            "saveToDownloads" -> saveToDownloads(call, result)
+            "openSavedDownload" -> result.success(openSavedDownload(call.argument<String>("location")))
+            "shareFile" -> shareFile(call, result)
+            "readSecret" -> readSecret(call, result)
+            "writeSecret" -> writeSecret(call, result)
+            "deleteSecret" -> deleteSecret(call, result)
+            "moveTranslationToBackground" -> result.success(
+                TranslationForegroundService.protects(call.argument<String>("runId")) &&
+                    !isFinishing && moveTaskToBack(true)
+            )
+            "openAppSettings" -> openAppSettings(result)
+            else -> result.notImplemented()
         }
     }
 
@@ -317,48 +291,6 @@ class MainActivity : FlutterActivity() {
             pickerRequests.restoreAbandoned(it)
         }
         super.onCreate(savedInstanceState)
-        // Zombie-service sweep: the translation runs in the Dart isolate,
-        // which is (re)created together with this activity, so a service
-        // still running at this point belongs to a dead Dart incarnation
-        // (e.g. the app was swiped away mid-translation and the process
-        // survived). Stop it before its frozen notification can lie about
-        // progress; a no-op when the service isn't running.
-        TranslationForegroundService.stopIfRunning(this)
-        // configureFlutterEngine runs inside super.onCreate(), so the
-        // channel already exists here on a warm start; on a cold start
-        // straight from the notification action it may not, hence the
-        // pendingStopIntent deferral above.
-        if (intent?.action == TranslationForegroundService.ACTION_STOP_TRANSLATION) {
-            intent?.action = null
-            if (exportChannel != null) {
-                forwardStopToDart()
-            } else {
-                pendingStopIntent = intent
-            }
-        }
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        if (intent.action == TranslationForegroundService.ACTION_STOP_TRANSLATION) {
-            intent.action = null
-            forwardStopToDart()
-        }
-    }
-
-    /**
-     * Forwards the notification Stop action to Dart, which cancels the
-     * translation run through the same path as the in-app cancel button
-     * (and then stops the service in its normal cleanup). Best effort: if
-     * no run is active, Dart just logs and ignores it.
-     */
-    private fun forwardStopToDart() {
-        try {
-            exportChannel?.invokeMethod("cancelTranslationFromNotification", null)
-        } catch (error: Exception) {
-            Log.w(TAG, "Failed to forward stop action to Dart: ${error.message}")
-        }
     }
 
     /**
@@ -754,17 +686,6 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    /**
-     * Records the import files referenced by Dart's job history so
-     * cleanupStaleImports() never deletes them. Dart syncs the current
-     * history's input paths before each pick; a book imported 8 days ago
-     * and retried today must still find its source file.
-     */
-    private fun setProtectedImportPaths(call: MethodCall, result: MethodChannel.Result) {
-        val paths = call.argument<List<String>>("paths").orEmpty()
-        protectedImportPaths.replace(paths)
-        result.success(null)
-    }
 
     /**
      * Sweeps imports/ so it can't grow without bound: every import copies a
@@ -986,11 +907,6 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
-        // Remove the static route before engine teardown: a service timeout
-        // between destroy and recreation must not target a dead messenger.
-        // Identity-based clearing leaves a newer Activity's binding intact.
-        boundExportChannel?.let { exportChannelHolder.clearIfBound(it) }
-        boundExportChannel = null
         // If the activity is destroyed while a picker/permission dialog is
         // open ("Don't keep activities", extreme memory pressure), the
         // recreated activity has no reference to the pending Dart call and
@@ -1045,17 +961,7 @@ class MainActivity : FlutterActivity() {
             }
         }
         importExecutor.shutdownNow()
-        // The translation itself runs in the Dart isolate, and the engine
-        // is destroyed with this activity (shouldDestroyEngineWithHost
-        // defaults to true; rotation and friends are handled via
-        // configChanges and never reach here). So whenever onDestroy runs,
-        // the translation is already dead — but the foreground service is
-        // an independent component and would survive as a zombie with a
-        // frozen, non-dismissible notification whose Stop button does
-        // nothing. Stop it here; a later cold start recreates everything
-        // cleanly (and sweeps any leftover via stopIfRunning in onCreate).
-        // stopService on a non-running service is a harmless no-op.
-        stopService(Intent(this, TranslationForegroundService::class.java))
+        // The engine host releases idle engines after Flutter detaches the view.
         super.onDestroy()
     }
 
@@ -1983,13 +1889,16 @@ class MainActivity : FlutterActivity() {
     }
 
     /**
-     * Starts the translation foreground service so long translations
-     * survive the app going to the background (Doze / process trimming).
+     * Requests foreground execution for a translation started by the user.
      * On Android 13+ the notification permission is requested first, but
      * the service starts regardless: the translation itself must never be
      * blocked on that permission.
      */
-    private fun startTranslationService(call: MethodCall, result: MethodChannel.Result) {
+    internal fun startTranslationService(
+        call: MethodCall,
+        result: MethodChannel.Result,
+        onStarted: () -> Unit,
+    ) {
         val title = call.argument<String>("title")?.takeIf { it.isNotBlank() }
             ?: getString(R.string.app_name)
         val text = call.argument<String>("text").orEmpty()
@@ -2002,9 +1911,8 @@ class MainActivity : FlutterActivity() {
             PackageManager.PERMISSION_GRANTED &&
             !hasAskedPostNotifications()
         ) {
-            // Ask at most once ever: the foreground service does not need
-            // this permission (its notification is exempt), so re-prompting
-            // on every translation start would be pure annoyance.
+            // Denial hides notification controls, but does not prohibit
+            // foreground execution. Avoid prompting again on every run.
             markAskedPostNotifications()
             try {
                 ActivityCompat.requestPermissions(
@@ -2040,6 +1948,7 @@ class MainActivity : FlutterActivity() {
             } else {
                 startService(intent)
             }
+            onStarted()
             result.success(null)
         } catch (error: Exception) {
             // Android 12+ throws when a foreground service is started while
@@ -2059,59 +1968,6 @@ class MainActivity : FlutterActivity() {
                 null
             )
         }
-    }
-
-    /** Forwards a progress update to the foreground service's notification.
-     * Safe to call when the service isn't running: the values are stashed
-     * and applied on the next start. */
-    private fun updateTranslationNotification(call: MethodCall, result: MethodChannel.Result) {
-        val progress = (call.argument<Int>("progress") ?: 0).coerceIn(0, 100)
-        val text = call.argument<String>("text").orEmpty()
-        val runId = call.argument<String>("runId").orEmpty()
-        TranslationForegroundService.updateNotification(
-            TranslationNotificationState(
-                runId = runId,
-                progress = progress,
-                text = text,
-                paused = call.argument<Boolean>("paused") ?: false,
-                pauseRevision = call.argument<Int>("pauseRevision") ?: 0,
-            )
-        )
-        result.success(null)
-    }
-
-    private fun stopTranslationService(result: MethodChannel.Result) {
-        try {
-            stopService(Intent(this, TranslationForegroundService::class.java))
-            result.success(null)
-        } catch (error: Exception) {
-            result.error(
-                "STOP_SERVICE_FAILED",
-                "Unable to stop translation service: ${error.message}",
-                null
-            )
-        }
-    }
-
-    /**
-     * Reads and clears the persisted foreground-service timeout notice (see
-     * TranslationForegroundService.onTimeout). Returns true when a timeout
-     * happened while notifications were disabled: Dart never got to show
-     * the system notification, so the next app start surfaces the timeout
-     * in-app instead. Clearing on read keeps the notice from showing twice.
-     */
-    private fun consumePendingForegroundServiceTimeout(result: MethodChannel.Result) {
-        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val pending = prefs.getBoolean(
-            TranslationForegroundService.KEY_TIMEOUT_PENDING,
-            false
-        )
-        if (pending) {
-            prefs.edit()
-                .remove(TranslationForegroundService.KEY_TIMEOUT_PENDING)
-                .apply()
-        }
-        result.success(pending)
     }
 
     /**
@@ -2315,41 +2171,5 @@ class MainActivity : FlutterActivity() {
         /** Headroom added to the reported source size in the pre-copy
          * free-space check. */
         private const val IMPORT_SPACE_MARGIN_BYTES = 10L * 1024 * 1024
-
-        /**
-         * Set by configureFlutterEngine; kept static so
-         * TranslationForegroundService can reach back into Dart (e.g. the
-         * Android 15+ onTimeout callback) without an activity reference.
-         */
-        private val exportChannelHolder = ExportChannelHolder()
-        private val exportChannel: MethodChannel?
-            get() = exportChannelHolder.current as? MethodChannel
-
-        /** Called on the main thread by the private notification receiver. */
-        internal fun requestTranslationPause(runId: String, revision: Int, paused: Boolean) {
-            try {
-                exportChannel?.invokeMethod(
-                    "setTranslationPausedFromNotification",
-                    mapOf("runId" to runId, "pauseRevision" to revision, "paused" to paused),
-                )
-            } catch (error: Exception) {
-                Log.w(TAG, "Failed to forward translation pause request: ${error.message}")
-            }
-        }
-
-        /**
-         * Notifies Dart that the foreground service lost its foreground
-         * slot (Android 15+ background time budget exhausted). Dart stops
-         * the run through the normal cancel path instead of burning API
-         * tokens in a process the system may kill at any moment.
-         * Best effort: no-op when the engine is gone.
-         */
-        fun notifyForegroundServiceTimeout() {
-            try {
-                exportChannel?.invokeMethod("foregroundServiceTimeout", null)
-            } catch (error: Exception) {
-                Log.w(TAG, "Failed to forward service timeout to Dart: ${error.message}")
-            }
-        }
     }
 }

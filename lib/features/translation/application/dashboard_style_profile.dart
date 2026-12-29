@@ -42,8 +42,9 @@ extension _DashboardStyleProfile on TranslationDashboardController {
     );
 
     try {
-      final TranslationStyleProfile profile = await repository
+      final TranslationStyleProfile profile = await _engine
           .generateStyleProfile(
+            initialJob: _snapshot.job,
             config: _snapshot.config,
             chapters: _snapshot.inspectedChapters,
             isCancelled: () => _cancelRequested,

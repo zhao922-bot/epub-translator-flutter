@@ -88,6 +88,13 @@ if(PLUGIN_BUNDLED_LIBRARIES)
     COMPONENT Runtime)
 endif()
 
+# Optional in a Flutter-only checkout. CI verifies the staged x64 library.
+if(CMAKE_VS_PLATFORM_NAME STREQUAL "x64")
+  install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../build/folio_native/windows/folio_cache.dll"
+    DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+    COMPONENT Runtime OPTIONAL)
+endif()
+
 # Copy the native assets provided by the build.dart from all packages.
 set(NATIVE_ASSETS_DIR "${PROJECT_BUILD_DIR}native_assets/windows/")
 install(DIRECTORY "${NATIVE_ASSETS_DIR}"

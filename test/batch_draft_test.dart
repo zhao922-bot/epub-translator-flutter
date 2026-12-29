@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:epub_translator_flutter/features/translation/application/translation_dashboard_controller.dart';
 import 'package:epub_translator_flutter/features/translation/domain/models/translation_config.dart';
@@ -90,6 +91,29 @@ void main() {
     },
   );
   test(
+    'a cold picker protects saved and live imports without restoring the draft',
+    () async {
+      final original = (await start()).batch..add([first, second]);
+      await original.keepDraft(true);
+      final ready = Completer<File>();
+      final fresh = TranslationDashboardController(
+        repository: repo,
+        batchDraftStore: BatchDraftStore(fileProvider: () => ready.future),
+      );
+      addTearDown(fresh.dispose);
+      final queue = fresh.batch..add(['third.epub']);
+      final pending = queue.referencedInputs();
+      ready.complete(draft);
+      expect(await pending, {first, second, 'third.epub'});
+      expect(queue.entries.single.input, 'third.epub');
+      expect(queue.running, isFalse);
+      expect(repo.selections, isEmpty);
+      expect(repo.styleRequests, 0);
+      await queue.keepDraft(false);
+      expect(await queue.referencedInputs(), {'third.epub'});
+    },
+  );
+  test(
     'review compares model, output, file availability and budgets before explicit restore',
     () async {
       final queue = (await start()).batch;
@@ -128,40 +152,68 @@ void main() {
       expect(repo.selections, isEmpty);
     },
   );
-  testWidgets(
-    'a reviewed draft remains idle, displays its limit and does not replace the open book',
-    (tester) async {
-      late TranslationDashboardController c;
-      await tester.runAsync(() async {
-        final q = (await start()).batch;
-        q.add([first, second]);
-        q.setLimit(7000);
-        await q.keepDraft(true);
-        c = await start(current: config.copyWith(model: 'other'));
-      });
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            appStringsProvider.overrideWithValue(
-              const AppStrings(UiLanguage.english),
-            ),
-            translationDashboardProvider.overrideWith((ref) => c),
-          ],
-          child: MaterialApp(
-            home: Scaffold(
-              body: SingleChildScrollView(
-                child: BatchQueuePanel(onReviewStyle: () {}),
-              ),
+  Future<TranslationDashboardController> openDraftReview(
+    WidgetTester tester,
+    List<String> books,
+  ) async {
+    late TranslationDashboardController c;
+    await tester.runAsync(() async {
+      final q = (await start()).batch;
+      q.add(books);
+      q.setLimit(7000);
+      await q.keepDraft(true);
+      c = await start(current: config.copyWith(model: 'other'));
+    });
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appStringsProvider.overrideWithValue(
+            const AppStrings(UiLanguage.english),
+          ),
+          translationDashboardProvider.overrideWith((ref) => c),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: BatchQueuePanel(onReviewStyle: () {}),
             ),
           ),
         ),
-      );
-      await tester.pumpAndSettle();
-      await tester.runAsync(() async {
-        await tester.tap(find.byKey(const ValueKey('review-batch-draft')));
-        await Future<void>.delayed(const Duration(milliseconds: 40));
-      });
-      await tester.pumpAndSettle();
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      await tester.tap(find.byKey(const ValueKey('review-batch-draft')));
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+    });
+    await tester.pumpAndSettle();
+    return c;
+  }
+
+  testWidgets('a single saved book can be reviewed and dismissed on a phone', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(360, 740));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final c = await openDraftReview(tester, [first]);
+    expect(
+      find.text('1 file · 1 ready · 0 duplicates · 0 unavailable'),
+      findsOneWidget,
+    );
+    expect(find.text('Add 1 to queue'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('cancel-batch-import')));
+    await tester.pumpAndSettle();
+    expect(c.batch.hasDraft, isTrue);
+    expect(c.batch.entries, isEmpty);
+    expect(c.batch.running, isFalse);
+    expect(repo.selections, isEmpty);
+    expect(repo.styleRequests, 0);
+  });
+
+  testWidgets(
+    'a reviewed draft remains idle, displays its limit and does not replace the open book',
+    (tester) async {
+      final c = await openDraftReview(tester, [first, second]);
       expect(
         find.textContaining('Model or API endpoint changed'),
         findsOneWidget,

@@ -11,8 +11,8 @@ import '../epub/epub_inspector.dart';
 import '../epub/epub_repacker.dart';
 import '../epub_isolate_worker.dart';
 import '../translation_cache_store.dart';
-import '../../../../shared/localization/app_strings.dart';
-import '../../../../shared/platform/native_platform_bridge.dart';
+import '../../../../shared/localization/app_messages.dart';
+import '../../../../shared/io/windows_long_path_exception.dart';
 
 /// Facade that wires [EpubInspector], [EpubChapterTranslator], and [EpubRepacker].
 ///
@@ -24,11 +24,13 @@ class EpubTranslationRepository implements TranslationRepository {
     EpubInspector? inspector,
     EpubChapterTranslator? translator,
     EpubRepacker? repacker,
+    Future<bool?> Function()? longPathsEnabledReader,
   }) : this._(
          cacheStore: cacheStore ?? TranslationCacheStore(),
          inspector: inspector ?? EpubInspector(),
          repacker: repacker ?? EpubRepacker(),
          translator: translator,
+         longPathsEnabledReader: longPathsEnabledReader,
        );
 
   EpubTranslationRepository._({
@@ -36,9 +38,14 @@ class EpubTranslationRepository implements TranslationRepository {
     required this._inspector,
     required this._repacker,
     EpubChapterTranslator? translator,
+    Future<bool?> Function()? longPathsEnabledReader,
   }) : _translator =
            translator ??
-           EpubChapterTranslator(cacheStore: _cacheStore, repacker: _repacker);
+           EpubChapterTranslator(
+             cacheStore: _cacheStore,
+             repacker: _repacker,
+             longPathsEnabledReader: longPathsEnabledReader,
+           );
 
   final TranslationCacheStore _cacheStore;
   final EpubInspector _inspector;

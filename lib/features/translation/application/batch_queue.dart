@@ -242,6 +242,12 @@ class BatchQueue extends ChangeNotifier {
     }
     if (!_disposed && running) {
       _publish(pauseRequested ? BatchNotice.paused : BatchNotice.none);
+      // Outside the translation gate (inspection or between books), the
+      // queue itself must acknowledge the notification's new pause state.
+      final job = _state.job;
+      if (!_state.canPause && job != null) {
+        _dashboard._updateTranslationForegroundService(job, force: true);
+      }
     }
   }
 
@@ -348,10 +354,13 @@ class BatchQueue extends ChangeNotifier {
       _directory = null;
       _running = false;
       _release();
-      if (!_disposed && !_state.isRunActive) {
-        _dashboard._stopTranslationForegroundService();
+      try {
+        _publish(_stop ? BatchNotice.cancelled : _notice);
+      } finally {
+        if (!_disposed && !_state.isRunActive) {
+          _dashboard._stopTranslationForegroundService();
+        }
       }
-      _publish(_stop ? BatchNotice.cancelled : _notice);
     }
   }
 
@@ -375,6 +384,9 @@ class BatchQueue extends ChangeNotifier {
       if (!_canReuse(entry)) {
         entry._stage = BatchStage.inspecting;
         _dashboard.setInputPath(entry.input);
+        // Start from the user-initiated queue while the Activity is still
+        // available. The same service protects inspection and later books.
+        _dashboard._startTranslationForegroundService();
         _publish();
         await _dashboard.startInspection(generateStyle: false);
         if (_disposed) return;

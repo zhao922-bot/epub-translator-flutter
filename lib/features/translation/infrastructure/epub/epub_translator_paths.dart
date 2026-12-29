@@ -128,8 +128,8 @@ class _EpubTranslatorPaths {
   /// when the policy cannot be determined (null): blocking on a guess would
   /// be worse than the registry read failing silently.
   ///
-  /// [longPathsEnabledReader] is a test seam for the (slow, PowerShell-based)
-  /// registry read.
+  /// [longPathsEnabledReader] is supplied by the host. Without a policy
+  /// reader the OS limit is unknown. The filename check always applies.
   static Future<void> throwIfOutputPathTooLongForWindows(
     String outputFilePath, {
     Future<bool?> Function()? longPathsEnabledReader,
@@ -144,9 +144,7 @@ class _EpubTranslatorPaths {
     if (!outputPathExceedsWindowsMaxPath(outputFilePath)) {
       return;
     }
-    final bool? enabled =
-        await (longPathsEnabledReader ??
-            NativePlatformBridge.windowsLongPathsEnabled)();
+    final bool? enabled = await longPathsEnabledReader?.call();
     if (enabled == false) {
       throw WindowsLongPathException(outputFilePath);
     }
@@ -205,12 +203,12 @@ class _EpubTranslatorPaths {
   }) async {
     // Read as a stream: context changes elsewhere in the book must invalidate
     // block translations even when the file size and timestamp are unchanged.
-    final Digest contentHash = await cancellableFingerprint(
-      File(inputPath).openRead(),
+    final contentHash = await fingerprintFile(
+      File(inputPath),
       cancelToken: cancelToken,
       throwIfCancelled: throwIfCancelled,
     );
-    checkEpubSourceHash(contentHash.toString(), expectedSourceFingerprint);
+    checkEpubSourceHash(contentHash, expectedSourceFingerprint);
     final String normalizedPath = _normalizeInputPathForCache(inputPath);
     return sha256
         .convert(
@@ -219,7 +217,7 @@ class _EpubTranslatorPaths {
               EpubChapterTranslator._cacheSchemaVersion,
               EpubChapterTranslator.qualityCacheSchemaVersion,
               normalizedPath,
-              contentHash.toString(),
+              contentHash,
             ].join('|'),
           ),
         )
@@ -276,6 +274,46 @@ class _EpubTranslatorPaths {
         .toString();
   }
 
+  // The config stays sendable across isolates. Native state belongs only to
+  // this isolate and is released when the config is no longer reachable.
+  static final _prefixes = Expando<CacheKeyPrefix>();
+
+  static CacheKeyPrefix _blockPrefix(
+    TranslationApiClient apiClient,
+    TranslationConfig config,
+  ) {
+    return CacheKeyPrefix(
+      <Object>[
+        EpubChapterTranslator._cacheSchemaVersion,
+        EpubChapterTranslator.qualityCacheSchemaVersion,
+        apiClient.normalizedBaseUrl(config.apiBaseUrl),
+        config.model.trim(),
+        config.targetLanguage.trim(),
+        config.lockedGlossary.trim(),
+        config.chunkSize,
+        config.residualQualityCheck,
+        if (config.tokenSavingMode) 'token-saving-v1',
+        if (config.capabilities.reasoningCacheIdentity
+            case final String reasoning)
+          reasoning,
+        if (config.effectiveReasoningEffort != null ||
+            config.maxOutputTokens != 8192 ||
+            config.semanticQualityCheck) ...[
+          config.effectiveReasoningEffort ?? 'provider-default',
+          config.maxOutputTokens,
+          config.semanticQualityCheck,
+        ],
+        if (config.semanticQualityCheck) ...[
+          'semantic-suggestions-v2',
+          config.autoApplyVerifiedCorrections,
+          config.semanticReviewScope.name,
+        ],
+        config.styleProfileEnabled,
+        '', // Keep the delimiter before the style profile in the prefix.
+      ].join('|'),
+    );
+  }
+
   static String blockCacheKey(
     TranslationApiClient apiClient,
     TranslationConfig config,
@@ -285,70 +323,42 @@ class _EpubTranslatorPaths {
     String contextIdentity = '',
     TranslationStyleProfile? confirmedStyleProfile,
   }) {
-    return sha256
-        .convert(
-          utf8.encode(
-            <Object>[
-              EpubChapterTranslator._cacheSchemaVersion,
-              EpubChapterTranslator.qualityCacheSchemaVersion,
-              apiClient.normalizedBaseUrl(config.apiBaseUrl),
-              config.model.trim(),
-              config.targetLanguage.trim(),
-              config.lockedGlossary.trim(),
-              config.chunkSize,
-              config.residualQualityCheck,
-              if (config.tokenSavingMode) 'token-saving-v1',
-              if (config.capabilities.reasoningCacheIdentity
-                  case final String reasoning)
-                reasoning,
-              if (config.effectiveReasoningEffort != null ||
-                  config.maxOutputTokens != 8192 ||
-                  config.semanticQualityCheck) ...[
-                config.effectiveReasoningEffort ?? 'provider-default',
-                config.maxOutputTokens,
-                config.semanticQualityCheck,
-              ],
-              if (config.semanticQualityCheck) ...[
-                'semantic-suggestions-v2',
-                config.autoApplyVerifiedCorrections,
-                config.semanticReviewScope.name,
-              ],
-              config.styleProfileEnabled,
-              _styleProfileCacheValue(confirmedStyleProfile),
-              inputFingerprint,
-              chapterPath,
-              if (contextIdentity.isNotEmpty)
-                'selection-context-v1:$contextIdentity',
-              // Block ids are positional within a chapter (e.g. "p-3"), so
-              // two blocks with identical source HTML at different positions
-              // get different keys. Neighbor context feeds the prompt for
-              // each position, so sharing a key across positions would reuse
-              // a translation that was shaped by the wrong context. Old
-              // entries keyed without the id hash differently and are simply
-              // never hit again.
-              block.id,
-              block.sourceHtml,
-              // Earlier alias-marked footnotes were translated as prose.
-              // Invalidate only those cache entries, retaining ordinary text.
-              if (RegExp(
-                r'\b(?!epub:)[\w-]+:type\s*=',
-              ).hasMatch(block.sourceHtml))
-                'epub-type-alias-protection-v1',
-              // Old cell caches may contain model-owned layout or links.
-              // Invalidate just these blocks, retaining ordinary paid text.
-              if (block.tagName == 'td' || block.tagName == 'th')
-                'table-cell-structure-v2',
-              if (block.tagName == 'caption') 'table-caption-structure-v2',
-              if (RegExp(
-                r'<(?:pre|code|var|kbd|samp|svg|math|script|style)(?=[\s/>])',
-                caseSensitive: false,
-              ).hasMatch(block.sourceHtml))
-                'non-prose-text-v2',
-              if (block.isAuthorSignature) 'author-signature-v1',
-            ].join('|'),
-          ),
-        )
-        .toString();
+    // A custom client may implement its own URL normalization.
+    final prefix = apiClient.runtimeType == TranslationApiClient
+        ? (_prefixes[config] ??= _blockPrefix(apiClient, config))
+        : _blockPrefix(apiClient, config);
+    return prefix.digest(
+      <Object>[
+        _styleProfileCacheValue(confirmedStyleProfile),
+        inputFingerprint,
+        chapterPath,
+        if (contextIdentity.isNotEmpty) 'selection-context-v1:$contextIdentity',
+        // Block ids are positional within a chapter (e.g. "p-3"), so
+        // two blocks with identical source HTML at different positions
+        // get different keys. Neighbor context feeds the prompt for
+        // each position, so sharing a key across positions would reuse
+        // a translation that was shaped by the wrong context. Old
+        // entries keyed without the id hash differently and are simply
+        // never hit again.
+        block.id,
+        block.sourceHtml,
+        // Earlier alias-marked footnotes were translated as prose.
+        // Invalidate only those cache entries, retaining ordinary text.
+        if (RegExp(r'\b(?!epub:)[\w-]+:type\s*=').hasMatch(block.sourceHtml))
+          'epub-type-alias-protection-v1',
+        // Old cell caches may contain model-owned layout or links.
+        // Invalidate just these blocks, retaining ordinary paid text.
+        if (block.tagName == 'td' || block.tagName == 'th')
+          'table-cell-structure-v2',
+        if (block.tagName == 'caption') 'table-caption-structure-v2',
+        if (RegExp(
+          r'<(?:pre|code|var|kbd|samp|svg|math|script|style)(?=[\s/>])',
+          caseSensitive: false,
+        ).hasMatch(block.sourceHtml))
+          'non-prose-text-v2',
+        if (block.isAuthorSignature) 'author-signature-v1',
+      ].join('|'),
+    );
   }
 
   static String _styleProfileCacheValue(

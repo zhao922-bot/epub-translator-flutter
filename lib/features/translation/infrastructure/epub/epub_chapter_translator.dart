@@ -6,14 +6,15 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart';
+import 'package:meta/meta.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:path/path.dart' as path;
 
-import '../../../../shared/localization/app_strings.dart';
+import '../../../../shared/localization/app_messages.dart';
 import '../../../../shared/io/atomic_file_writer.dart';
+import '../../../../shared/io/cache_key_prefix.dart';
 import '../../../../shared/logging/app_logger.dart';
-import '../../../../shared/platform/native_platform_bridge.dart';
+import '../../../../shared/io/windows_long_path_exception.dart';
 import '../../../../shared/security/sensitive_text.dart';
 import '../../../../shared/text/unicode_prefix.dart';
 import '../../domain/models/inspected_chapter.dart';
@@ -91,6 +92,7 @@ class EpubChapterTranslator {
     TranslationApiClient? apiClient,
     TranslationBatchPlanner? batchPlanner,
     FootnoteBatchPlanner? footnoteBatchPlanner,
+    this.longPathsEnabledReader,
   }) : _cacheStore = cacheStore ?? TranslationCacheStore(),
        _repacker = repacker ?? EpubRepacker(),
        _apiClient = apiClient ?? const TranslationApiClient(),
@@ -162,6 +164,7 @@ class EpubChapterTranslator {
 
   final TranslationCacheStore _cacheStore;
   final EpubRepacker _repacker;
+  final Future<bool?> Function()? longPathsEnabledReader;
   final TranslationApiClient _apiClient;
   _AdaptiveBodyBudget? _adaptiveBodyBudget;
   _AdaptiveBodyBudget _bodyBudget(TranslationConfig config) {
@@ -229,6 +232,7 @@ class EpubChapterTranslator {
       apiClient: _apiClient,
       batchPlanner: _batchPlanner,
       footnoteBatchPlanner: _footnoteBatchPlanner,
+      longPathsEnabledReader: longPathsEnabledReader,
     );
     invocation._run = run;
     return invocation;

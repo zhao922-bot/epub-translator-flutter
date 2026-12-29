@@ -2,6 +2,38 @@ import 'package:epub_translator_flutter/features/translation/domain/models/job_r
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('a checkpoint is only a hint for its original book and scope', () {
+    const saved = {
+      'jobKey': 'key',
+      'inputFingerprint': 'book',
+      'completedFiles': 1,
+      'totalFiles': 2,
+      'completedBlocks': 7,
+      'totalBlocks': 10,
+      'cachedBlocks': 5,
+      'resumedBlocks': 3,
+    };
+    bool matches(Map<String, Object> changes) => JobResumeState.fromJson({
+      ...saved,
+      ...changes,
+    }).matchesRun(key: 'key', fingerprint: 'book', files: 2, blocks: 10);
+    expect(matches({}), isTrue);
+    for (final changed in [
+      {'jobKey': 'wrong'},
+      {'inputFingerprint': 'different'},
+      {'totalFiles': 3},
+      {'completedFiles': 3},
+      {'totalBlocks': 11},
+      {'completedBlocks': 11},
+      {'cachedBlocks': 8},
+      {'resumedBlocks': 6},
+      {'totalBlocks': 'NaN'},
+      {'totalFiles': 'Infinity'},
+    ]) {
+      expect(matches(changed), isFalse, reason: changed.toString());
+    }
+  });
+
   test('loads numeric counters from compatible json values safely', () {
     final JobResumeState state = JobResumeState.fromJson(<String, dynamic>{
       'jobKey': 'job-key',

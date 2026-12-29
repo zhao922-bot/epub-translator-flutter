@@ -15,9 +15,13 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as path;
 
+import '../io/app_data_directory.dart';
 import '../io/atomic_file_writer.dart';
+import '../io/windows_long_path_exception.dart';
 import '../logging/app_logger.dart';
 import 'windows_elevation_check.dart';
+
+export '../io/windows_long_path_exception.dart';
 
 /// Windows-only observations about file selection that the UI may want to
 /// surface as log lines. The bridge cannot localize these itself (importing
@@ -191,11 +195,8 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     return null;
   }
 
-  /// Tells the Android native side which import files are referenced by job
-  /// history so its 7-day stale-import sweep never deletes them (retrying a
-  /// weeks-old history entry must find its source file). No-op off Android.
-  /// Callers pass the current history's input paths; the native side keeps
-  /// only the distinct non-blank entries (see [protectedImportPathsFromJobs]).
+  /// Protect imports referenced by the open book, history, queue or saved
+  /// draft from Android's stale-import sweep when picking another book.
   static Future<void> setProtectedImportPaths(List<String> paths) async {
     if (kIsWeb || !Platform.isAndroid) {
       return;
@@ -210,57 +211,15 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
   /// drops blanks and de-duplicates, preserving first-seen order. Pure so
   /// it can be unit tested off Android.
   @visibleForTesting
-  static List<String> protectedImportPathsFromJobs(Iterable<String> paths) {
-    final List<String> distinct = <String>[];
-    for (final String path in paths) {
-      if (path.isNotEmpty && !distinct.contains(path)) {
-        distinct.add(path);
-      }
-    }
-    return distinct;
-  }
+  static List<String> protectedImportPathsFromJobs(Iterable<String> paths) =>
+      paths.where((p) => p.isNotEmpty).toSet().toList(growable: false);
 
   static Future<String?> appDocumentsDirectory() async {
     if (!kIsWeb && Platform.isAndroid) {
       return _androidChannel.invokeMethod<String>('appDocumentsDirectory');
     }
 
-    // Keep the legacy data directory when the display brand changes: settings,
-    // encrypted credentials, job history and translation caches live here.
-    final String? appData = Platform.environment['APPDATA'];
-    if (appData != null && appData.isNotEmpty) {
-      return path.join(appData, 'EPUB Translator');
-    }
-
-    final String? home = Platform.environment['USERPROFILE'];
-    if (home != null && home.isNotEmpty) {
-      return path.join(home, 'EPUB Translator');
-    }
-
-    if (!kIsWeb && Platform.isMacOS) {
-      final String? macHome = Platform.environment['HOME'];
-      if (macHome != null && macHome.isNotEmpty) {
-        return path.join(
-          macHome,
-          'Library',
-          'Application Support',
-          'EPUB Translator',
-        );
-      }
-    }
-
-    if (!kIsWeb && Platform.isLinux) {
-      final String? xdgDataHome = Platform.environment['XDG_DATA_HOME'];
-      if (xdgDataHome != null && xdgDataHome.isNotEmpty) {
-        return path.join(xdgDataHome, 'EPUB Translator');
-      }
-      final String? linuxHome = Platform.environment['HOME'];
-      if (linuxHome != null && linuxHome.isNotEmpty) {
-        return path.join(linuxHome, '.local', 'share', 'EPUB Translator');
-      }
-    }
-
-    return Directory.current.path;
+    return desktopAppDataDirectory();
   }
 
   static Future<String?> pickDirectory({
@@ -1292,19 +1251,6 @@ $protected = [System.Security.Cryptography.ProtectedData]::Protect($bytes, $null
     }
     return stdoutText;
   }
-}
-
-/// Thrown when a Windows file dialog fails because a path exceeds MAX_PATH.
-/// Carries the raw PowerShell stderr for logging; callers map this type to
-/// a localized AppStrings message (the bridge cannot localize itself
-/// without creating an import cycle).
-class WindowsLongPathException implements Exception {
-  WindowsLongPathException(this.detail);
-
-  final String detail;
-
-  @override
-  String toString() => 'WindowsLongPathException: $detail';
 }
 
 /// A desktop secret helper (`secret-tool` / `security`) exited non-zero.

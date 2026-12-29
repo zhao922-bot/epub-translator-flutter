@@ -30,7 +30,8 @@
 
 ## 长任务和手机阅读
 
-- 在工作台或 Android 前台通知中可以暂停、继续翻译。暂停后不再发出新请求，已发出的请求仍会结算。翻译中或暂停时，在 Android 工作台按系统返回键可以留在当前页面或停止并保存进度。前台服务可用时还可转到后台，系统仍可能中断任务。
+- 在工作台或 Android 通知栏可以暂停、继续或停止翻译。暂停后不再发出新请求，已发出的请求仍可能计费。翻译中或暂停时，在 Android 工作台按系统返回键可以留在当前页面或停止并保存进度。前台服务可用时还可转到后台。
+- 前台服务运行期间，即使 Android 销毁界面，正在翻译的任务仍可继续调用接口并产生费用。重新打开应用会回到同一任务，暂停的任务仍会保持暂停。若想结束翻译，请点“停止”，不要仅从最近任务中划走应用。关闭通知后，可在应用内操作。
 - 最近一次翻译意外中断后，重开工作台可点“检查本地缓存”。先核对上次记录与本次预估可复用的块数，再决定是否继续。检查本身不调用模型。模型、风格、原文或选择范围变化都可能影响复用，最终以运行时校验结果为准。
 - 在工作台点“选择章节”即可勾选范围。手机上确认后返回工作台，取消或返回会放弃本次勾选。下次本地检查同一本书时会尝试恢复上次选章，原书或目录变更时会提示重新确认。
 - 窄屏预览默认显示正文。点章节标题展开目录，横滑切换章节，底部逐段阅读。阅读设置支持原文、译文、双语、字号和行距。未翻译的段落仍可阅读原文。
@@ -39,7 +40,7 @@
 ## 批量队列、多模型、术语库与译本管理
 
 - **批量翻译队列**支持排序、跳过、全部暂停、继续与取消。队列内的书共用输出目录，队列 Token 上限与单书预算分别设置。Windows 可多选或拖入多本书。拖入时先列出可加入、重复、无法读取和格式不符的文件，确认后才加入队列。
-- **Windows 队列草稿**默认关闭。在“批量翻译”中开启“在本机保留未完成队列”后，会保存待处理文件路径、输出目录、模型标识和预算记录。重开后在空队列里点“检查上次的队列草稿”，核对文件、当前模型、目录和预算再确认恢复。恢复不会自动启动翻译，记录的用量可能未计入中断前最后的请求。
+- **Windows 和 Android 队列草稿**默认关闭。在“批量翻译”中开启“在本机保留未完成队列”后，会保存待处理文件路径、输出目录、模型标识和预算记录。重开后在空队列里点“检查上次的队列草稿”，核对文件、当前模型、目录和预算再确认恢复。恢复不会自动启动翻译，记录的用量可能未计入中断前最后的请求。
 - **多模型配置**：在“设置 → 接口”点击“模型配置”，将当前服务商、接口地址、模型、密钥与推理/流式/输出上限保存为命名配置。切换前需确认目标地址与模型，密钥保留在本机安全存储中。
 - **跨书术语库**：在锁定术语输入框下方打开“管理跨书术语库”，支持保存、搜索、编辑和删除命名术语库。应用前预览新增、未变与冲突条目，并支持合并（保留当前/使用术语库）或完全替换。
 - **译本管理**：在任务历史中点击“译本管理”，按原书分组查看已导出译本、导出模式与复核统计。打开前会校验文件存在性与 SHA-256；该功能只维护本地索引，不自动复制备份文件。
@@ -81,7 +82,9 @@
 | EPUB 导出 | 尽量保留目录、章节顺序、图片、链接、脚注、代码、公式与原排版 |
 | 用量记录 | 展示请求次数、接口返回的输入/输出 token、耗时和缓存命中情况 |
 
-Android 翻译期间使用前台服务显示进度。系统省电、后台时限和强制停止仍可能中断任务，恢复后可继续处理未完成部分。
+Windows 对至少 1 MiB 的普通 EPUB 文件优先使用系统库计算 SHA-256。系统库不可用时自动用 Dart 重新计算，已有缓存仍使用相同的指纹格式。
+
+Android 的省电策略、后台时限或强制停止仍可能中断任务。进程终止后不会自动重启翻译。请重新打开应用，检查本地缓存或已保存的队列，再手动续译。
 
 ## 如何理解“完成但有警告”
 
@@ -145,6 +148,23 @@ flutter build apk --release
 
 签名文件与密码不要提交到 Git。发布构建缺少签名配置时会报错，不会自动使用调试签名。
 
+### 可选的 Rust 加速
+
+源码构建可以只用 Flutter。要启用加速，在 `flutter pub get` 之后、`flutter build` 或打包之前执行对应命令。需要稳定版 Rust 和 Cargo。Windows x64 使用 MSVC，Android 使用与 Flutter 3.44 相同的 NDK 28.2.13676358。Android 构建脚本先在 `ANDROID_HOME` 或 `ANDROID_SDK_ROOT` 下查找该版本，也可以通过 `ANDROID_NDK_HOME` 指定安装目录。
+
+```powershell
+# Windows x64
+dart tool/build_native.dart windows
+
+# Android，首次构建先添加三个目标
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+dart tool/build_native.dart android
+```
+
+原生库放在 `build/folio_native` 下，修改 Rust 源码或执行 `flutter clean` 后需要重新构建。GitHub 发布流程会构建并核对 Windows DLL 和 Android 的三个 ABI。独立的 Windows 翻译程序需要将 `folio_cache.dll` 放到可执行文件旁。
+
+本地加速沿用原有 SHA-256 格式。模型与术语等固定设置达到 512 字节时，程序可复用这部分的哈希状态。Android 还会对至少 1 MiB 的文件分块计算指纹。Windows 大文件继续使用系统 CNG。每个 Dart 隔离区首次加载原生库时会与 Dart 校对结果。未安装原生库、自检不通过或输入超出支持范围时，会使用 Dart。术语匹配、译文检查和模型调用仍由 Dart 处理。
+
 ### 本地 EPUB 维护工具
 
 在已执行 `flutter pub get` 的源码目录中运行：
@@ -166,14 +186,32 @@ powershell -ExecutionPolicy Bypass -File tool\generate_app_icons.ps1
 
 Android 自适应图标由系统套用圆形或圆角蒙版；图案留有安全边距。图标资源的生成只调整尺寸和编码，不重新设计图案。
 
+### 独立翻译引擎
+
+[Dart 入口](lib/translation_engine.dart) 提供 EPUB 检查、风格分析、翻译、导出和本地缓存预检。用 `TranslationEngine.watch()` 订阅任务，重新订阅时会先收到当前快照。界面关闭订阅后，任务仍由引擎管理。只有任务的所有者在结束使用时调用 `close()`。
+
+Flutter 负责提供应用目录、Windows 长路径策略和 Android 后台服务。独立调用时可以向 `TranslationCacheStore` 和 `JobHistoryStore` 传入自己的缓存目录和历史文件。任务历史保留恢复线索，实际复用前仍需核对书籍、选章和每块译文。共享缓存继续使用原有文件格式。单次运行的已验证章节快照按估算大小使用约 2 MiB 内存预算，超出部分暂存到磁盘。
+
 ### 开发验证
 
 ```powershell
 flutter analyze --no-pub
 flutter test --no-pub --concurrency=2
+dart tool/verify_translation_engine.dart
 ```
 
-GitHub CI 执行静态分析、完整测试，并使用 EPUBCheck 5.4.0 验证导出样本。需要真实服务的测试默认跳过；历史实书测试、性能与回归结果见 [更新日志](CHANGELOG.md)。
+运行 `flutter pub get` 后即可执行上述检查。`dart tool/verify_translation_engine.dart` 生成一本测试书，使用本机模拟接口，验证子进程中断后只翻译缺失段落，并检查再次导出无需模型请求。它不会读取用户的 API 密钥。GitHub CI 还会把这项检查编译成独立可执行程序，并用 EPUBCheck 5.4.0 验证导出样本。真实服务测试默认跳过。历史测试结果见 [更新日志](CHANGELOG.md)。
+
+在 Windows 上还可以验证 Rust 加速和 Dart 回退是否生成一致的缓存键与文件指纹。以下命令同时检查两种运行方式，不需要真实书籍或密钥。
+
+```powershell
+cargo test --locked --manifest-path native/folio_cache/Cargo.toml
+dart tool/build_native.dart windows
+dart compile exe --packages=.dart_tool/package_config.json tool/verify_native_cache.dart -o build/folio_native/check.exe
+& ./build/folio_native/check.exe --dart-only
+Copy-Item build/folio_native/check.exe build/folio_native/windows/check.exe
+& ./build/folio_native/windows/check.exe
+```
 
 为兼容旧版数据，Dart 包名、Android applicationId、密钥服务标识及桌面数据目录保留原值。更名时请勿将这些持久化标识与显示名称一并替换。
 

@@ -43,6 +43,7 @@ dependencies:
   logger: ^2.6.0
   open_filex: ^4.7.0
   flutter_secure_storage: ^10.0.0
+  meta: ^1.18.0
   ffi: ^2.2.0
   win32: ^6.4.0
 
@@ -64,6 +65,7 @@ flutter:
 
   assets:
     - assets/icons/app_icon.png
+    - native/folio_cache/THIRD_PARTY_NOTICES.txt
 
   # To add assets to your application, add an assets section, like this:
   # assets:

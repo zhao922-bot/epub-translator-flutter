@@ -1,3 +1,4 @@
+import '../glossary_index.dart';
 import 'quality_residual_models.dart';
 
 /// Core text-level residual and locked-glossary detection routines.
@@ -5,18 +6,25 @@ class QualityResidualDetector {
   const QualityResidualDetector._();
 
   static const int lockedTermRulesCacheLimit = 8;
-  static final Map<String, List<RegExp>> lockedTermRulesCache = {};
+  static final _lockedTerms =
+      <String, ({List<RegExp> rules, GlossaryIndex index})>{};
 
   static String stripLockedTerms(String text, String glossary) {
     if (glossary.trim().isEmpty) return text;
-    for (final rule in lockedTermRules(glossary)) {
-      text = text.replaceAll(rule, ' ');
+    final terms = _compile(glossary);
+    // Earlier replacements can expose word boundaries, but inserting a
+    // space can never create a new contiguous non-space literal.
+    for (final i in terms.index.candidates(text)) {
+      text = text.replaceAll(terms.rules[i], ' ');
     }
     return text;
   }
 
-  static List<RegExp> lockedTermRules(String glossary) {
-    final cached = lockedTermRulesCache[glossary];
+  static List<RegExp> lockedTermRules(String glossary) =>
+      _compile(glossary).rules;
+
+  static ({List<RegExp> rules, GlossaryIndex index}) _compile(String glossary) {
+    final cached = _lockedTerms[glossary];
     if (cached != null) return cached;
     final terms = <String>{};
     for (final line in glossary.split('\n')) {
@@ -41,11 +49,13 @@ class QualityResidualDetector {
     ]);
     // Insertion-ordered, bounded cache: discard the oldest glossary when
     // settings change rather than rebuilding these rules for every node.
-    if (lockedTermRulesCache.length >= lockedTermRulesCacheLimit) {
-      lockedTermRulesCache.remove(lockedTermRulesCache.keys.first);
+    if (_lockedTerms.length >= lockedTermRulesCacheLimit) {
+      _lockedTerms.remove(_lockedTerms.keys.first);
     }
-    lockedTermRulesCache[glossary] = rules;
-    return rules;
+    final index = GlossaryIndex(
+      ordered.map((term) => GlossaryIndex.longestPart(term.split(' '))),
+    );
+    return _lockedTerms[glossary] = (rules: rules, index: index);
   }
 
   static String stripLockedTermsForTest(String text, String glossary) =>

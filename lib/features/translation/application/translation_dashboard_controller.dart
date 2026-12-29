@@ -26,10 +26,11 @@ import '../domain/models/translation_job.dart';
 import '../domain/models/translation_run_estimate.dart';
 import '../domain/models/translation_run_result.dart';
 import '../domain/models/translation_style_profile.dart';
-import '../domain/models/translation_token_usage.dart';
 import '../domain/repositories/translation_repository.dart';
 import '../domain/batch_budget.dart';
-import '../domain/translation_pause.dart';
+import '../engine/translation_engine.dart';
+import '../engine/translation_history.dart';
+import '../engine/translation_selection.dart';
 import '../infrastructure/edition_store.dart';
 import '../infrastructure/chapter_selection_store.dart';
 import '../infrastructure/batch_draft_store.dart';
@@ -38,11 +39,10 @@ import '../infrastructure/epub/translation_api_client.dart'
     show TranslationBudgetPausedException;
 import '../infrastructure/job_history_store.dart';
 import '../infrastructure/session_path_store.dart';
-import '../infrastructure/translation_cache_store.dart';
+import 'translation_cache_provider.dart';
 import '../infrastructure/repositories/epub_translation_repository.dart';
 import 'dashboard_error_messages.dart';
 import 'dashboard_estimate_memoizer.dart';
-import 'dashboard_job_history_helper.dart';
 import 'dashboard_progress_coalescer.dart';
 
 export '../infrastructure/chapter_selection_store.dart' show ChapterDraftStatus;
@@ -59,11 +59,19 @@ part 'dashboard_history_sync.dart';
 final translationRepositoryProvider = Provider<TranslationRepository>(
   (ref) => EpubTranslationRepository(
     cacheStore: ref.watch(translationCacheStoreProvider),
+    longPathsEnabledReader: NativePlatformBridge.windowsLongPathsEnabled,
   ),
 );
 
 final jobHistoryStoreProvider = Provider<JobHistoryStore>(
-  (ref) => JobHistoryStore(),
+  (ref) => JobHistoryStore(
+    historyFileProvider: () async => File(
+      path.join(
+        await PlatformUtils.appDocumentsDirectory(),
+        'job-history.json',
+      ),
+    ),
+  ),
 );
 
 final sessionPathStoreProvider = Provider<SessionPathStore>(
@@ -89,7 +97,9 @@ final translationDashboardProvider =
             historyStore: ref.watch(jobHistoryStoreProvider),
             pathStore: ref.watch(sessionPathStoreProvider),
             selectionStore: ref.watch(chapterSelectionStoreProvider),
-            batchDraftStore: PlatformUtils.isWindows ? BatchDraftStore() : null,
+            batchDraftStore: PlatformUtils.isWindows || PlatformUtils.isAndroid
+                ? BatchDraftStore()
+                : null,
             settingsReady: () => settingsController.ready,
           )..syncSettings(ref.read(settingsProvider));
       ref.listen<TranslationConfig>(settingsProvider, (
@@ -104,21 +114,10 @@ final translationDashboardProvider =
 const Object _unset = Object();
 const int _maxLogLines = 400;
 
-bool _isTranslationRunPhase(TranslationJobPhase phase) {
-  return phase == TranslationJobPhase.translation ||
-      phase == TranslationJobPhase.cacheRestoration;
-}
-
-int _confirmedProgressBlocks(TranslationJob job) {
-  return job.phase == TranslationJobPhase.cacheRestoration
-      ? job.cachedBlocks
-      : job.completedBlocks;
-}
-
 class TranslationDashboardController
     extends StateNotifier<TranslationDashboardState> {
   TranslationDashboardController({
-    required this.repository,
+    required TranslationRepository repository,
     this.historyStore,
     this.editionStore,
     this.pathStore,
@@ -130,13 +129,14 @@ class TranslationDashboardController
     this.directoryPickerOverride,
     this.windowsPathObserverOverride,
     this.downloadWriter = PlatformUtils.saveToDownloads,
-  }) : super(TranslationDashboardState.initial()) {
+  }) : _engine = TranslationEngine(repository),
+       super(TranslationDashboardState.initial()) {
     _initialJobHistoryLoad = _loadJobHistory();
     _loadSessionPaths();
     _checkPendingForegroundServiceTimeout();
   }
 
-  final TranslationRepository repository;
+  final TranslationEngine _engine;
   final Future<String?> Function({
     required String sourcePath,
     required String displayName,
@@ -149,11 +149,13 @@ class TranslationDashboardController
 
   Future<void> _protectImports() async {
     await _initialJobHistoryLoad;
+    if (!mounted || !PlatformUtils.isAndroid) return;
+    final queued = await batch.referencedInputs();
     if (!mounted) return;
     await PlatformUtils.setProtectedImportPaths(
       {
         for (final job in state.jobHistory) job.inputPath,
-        for (final entry in batch.entries) entry.input,
+        ...queued,
         if (state.inputPath.isNotEmpty) state.inputPath,
       }.toList(),
     );
@@ -181,7 +183,6 @@ class TranslationDashboardController
   // off Windows, where [PlatformUtils.isWindows] is false.
   final Future<void> Function(String path)? windowsPathObserverOverride;
   bool _cancelRequested = false;
-  TranslationPause? _pause;
   int _coalescedRunGeneration = 0;
   String _coalescedRunInputPath = '';
   late final DashboardProgressCoalescer _progressCoalescer =
@@ -266,7 +267,6 @@ class TranslationDashboardController
   // Monotonic suffix so two jobs created within the same millisecond still get
   // distinct ids.
   int _jobIdSequence = 0;
-  Stopwatch? _translationStopwatch;
   Future<void> _pendingHistorySave = Future<void>.value();
   ({String inputPath, String outputDirectory})? _pendingSessionPaths;
   bool _isSavingSessionPaths = false;
@@ -340,37 +340,23 @@ class TranslationDashboardController
   static List<TranslationJob> mergeHistorySnapshotsForTest(
     List<TranslationJob> memoryJobs,
     List<TranslationJob> fileJobs,
-  ) => DashboardJobHistoryHelper.mergeHistorySnapshots(memoryJobs, fileJobs);
-  _ResumeProgressHint? _pendingResumeProgressHint;
-  String? _activeTranslationHistoryJobId;
-  int _activeTranslationRunStartedAt = 0;
-  int _activeTranslationRecordRevision = 0;
-  String _activeTranslationOutputDirectory = '';
-  List<String>? _activeTranslationChapterPaths;
-  String? _activeArchiveDigest;
+  ) => TranslationHistory.mergeHistorySnapshots(memoryJobs, fileJobs);
+  TranslationJob? _pendingResumeProgressHint;
   DateTime? _lastProgressHistoryPersistAt;
 
   @override
   void dispose() {
     batch.dispose();
-    final activeJob = state.job;
-    final shouldCancel = state.isRunActive || state.isGeneratingStyleProfile;
     _cancelRequested = true;
-    _pause?.cancel();
     _progressCoalescer.clear();
-    if (shouldCancel && activeJob != null) {
-      unawaited(
-        Future<void>.sync(() => repository.cancelJob(activeJob.id)).catchError((
-          Object error,
-        ) {
-          AppLogger.warn(
-            'Cancel during disposal failed (${error.runtimeType}).',
-            tag: 'dashboard',
-          );
-        }),
-      );
-    }
-    _translationStopwatch?.stop();
+    unawaited(
+      _engine.close().catchError((Object error) {
+        AppLogger.warn(
+          'Cancel during disposal failed (${error.runtimeType}).',
+          tag: 'dashboard',
+        );
+      }),
+    );
     _stopTranslationForegroundService();
     super.dispose();
   }
@@ -446,9 +432,6 @@ class TranslationDashboardController
     _progressCoalescer.clear();
     // Release the old context before publishing the new input; a stale
     // result must not later clear history or timing owned by a newer run.
-    _clearActiveTranslationHistory();
-    _translationStopwatch?.stop();
-    _translationStopwatch = null;
     _stopTranslationForegroundService(allowBatchKeepAlive: true);
     // A new input abandons any in-flight style generation and its profile:
     // drop the edit markers too, or the next merge would overlay fields from
@@ -757,9 +740,6 @@ class TranslationDashboardController
     final reinspection = manualInspection && state.inspectedChapters.isNotEmpty;
     final int inspectionGeneration = ++_translationRunGeneration;
     _progressCoalescer.clear();
-    _clearActiveTranslationHistory();
-    _translationStopwatch?.stop();
-    _translationStopwatch = null;
     _stopTranslationForegroundService(allowBatchKeepAlive: true);
     _cancelRequested = false;
     _runApiKey = state.config.apiKey;
@@ -801,7 +781,8 @@ class TranslationDashboardController
     );
 
     try {
-      final InspectionResult result = await repository.startJob(
+      final InspectionResult result = await _engine.inspect(
+        initialJob: state.job,
         inputPath: inputPath,
         outputDirectory: outputDirectory,
         config: state.config,
@@ -892,11 +873,9 @@ class TranslationDashboardController
           state.config.styleProfileEnabled &&
           preservedStyleProfile == null &&
           (chapterSelection == null ||
-              chapterSelection.every(
-                (selected) => inspectedChapters.any(
-                  (chapter) => chapter.path == selected,
-                ),
-              ))) {
+              TranslationSelection(
+                inspectedChapters,
+              ).matchesSavedPaths(chapterSelection))) {
         await generateStyleProfile();
         // NOTE: no _cancelRequested recheck here on purpose. Cancelling
         // during style-profile generation is handled inside
@@ -951,22 +930,6 @@ class TranslationDashboardController
     }
   }
 
-  /// While the repository is still verifying the local block cache, its
-  /// progress reports carry the previous run's checkpoint as `progress`.
-  /// Drive the progress bar from the verified block count instead so it
-  /// never shows a stale checkpoint that jumps back down once the scan
-  /// finishes. `completedBlocks` keeps the checkpoint on purpose (see
-  /// `_confirmedProgressBlocks`); only the bar is re-based.
-  TranslationJob _verifiedCacheProgress(TranslationJob job) {
-    if (job.phase != TranslationJobPhase.cacheRestoration) {
-      return job;
-    }
-    final double verified = job.totalBlocks <= 0
-        ? 0.0
-        : (job.cachedBlocks / job.totalBlocks).clamp(0.0, 1.0).toDouble();
-    return job.copyWith(progress: verified);
-  }
-
   // P2-02: rejected picks can advance _inputPathRevision without changing
   // the accepted input, so compare the path value rather than that revision.
   bool _isStaleTranslationRun(int runGeneration, String runInputPath) {
@@ -996,14 +959,9 @@ class TranslationDashboardController
       return false;
     }
 
-    final List<InspectedChapter> selectedChapters = state.inspectedChapters
-        .where((InspectedChapter chapter) => chapter.includeInTranslation)
-        .toList();
-    final int selectedBlocks = selectedChapters.fold<int>(
-      0,
-      (int sum, InspectedChapter chapter) => sum + chapter.blocks.length,
-    );
-    if (selectedChapters.isEmpty) {
+    final selection = TranslationSelection(state.inspectedChapters);
+    final selectedBlocks = selection.blocks;
+    if (selection.paths.isEmpty) {
       state = state.copyWith(
         logs: <String>[...state.logs, _s.logNoChaptersChecked],
       );
@@ -1021,64 +979,11 @@ class TranslationDashboardController
     _cancelRequested = false;
     _runApiKey = state.config.apiKey;
     final runConfig = state.config;
-    _translationStopwatch = Stopwatch()..start();
     // P1-#3: capture the generation for this run's progress callbacks (the
     // callback below drops anything from an older generation).
     final int runGeneration = ++_translationRunGeneration;
     _progressCoalescer.clear();
     final String runInputPath = state.inputPath;
-    final TranslationJob? currentJob = state.job;
-    final bool currentJobIsResumable =
-        currentJob != null &&
-        (currentJob.isBudgetPaused ||
-            currentJob.status == TranslationJobStatus.failed ||
-            currentJob.status == TranslationJobStatus.cancelled ||
-            currentJob.status == TranslationJobStatus.completedWithWarnings) &&
-        currentJob.phase != TranslationJobPhase.inspection &&
-        currentJob.totalBlocks > 0;
-    final _ResumeProgressHint? currentJobHint = currentJobIsResumable
-        ? _ResumeProgressHint(
-            inputPath: currentJob.inputPath,
-            // A job cancelled during cacheRestoration carries its verified
-            // progress in cachedBlocks (completedBlocks is the stale,
-            // unverified checkpoint); _confirmedProgressBlocks picks the
-            // truthful figure per phase.
-            completedBlocks: _confirmedProgressBlocks(currentJob),
-            totalBlocks: currentJob.totalBlocks,
-          )
-        : null;
-    final _ResumeProgressHint? candidateResumeHint =
-        _pendingResumeProgressHint ?? currentJobHint;
-    final _ResumeProgressHint? resumeHint =
-        candidateResumeHint?.totalBlocks == selectedBlocks &&
-            candidateResumeHint?.inputPath == state.inputPath
-        ? candidateResumeHint
-        : null;
-    _pendingResumeProgressHint = null;
-    final int checkpointBlocks = (resumeHint?.completedBlocks ?? 0).clamp(
-      0,
-      selectedBlocks,
-    );
-    final selectedPaths = List<String>.unmodifiable(
-      selectedChapters.map((chapter) => chapter.path),
-    );
-    final priorJob = resumeHint?.budgetPausedJob ?? currentJob;
-    final previousUsage =
-        priorJob?.inputPath == state.inputPath &&
-            listEquals(priorJob?.selectedChapterPaths, selectedPaths)
-        ? priorJob!.apiUsage
-        : const <String, Object>{};
-    final accounted = TranslationTokenUsage(previousUsage).accountedTokens;
-    final previousBudgetUsage = TranslationTokenUsage(previousUsage);
-    final queuedUsage = <String, Object>{
-      if (accounted > 0) ...{
-        'chargedTokensEstimate': accounted,
-        'priorChargedTokensEstimate': accounted,
-        'cumulativeUsage': previousBudgetUsage.cumulative.values,
-      },
-      if (previousUsage.isNotEmpty || state.config.maxBookTokens > 0)
-        'maxBookTokens': state.config.maxBookTokens,
-    };
     // The checkpoint is unverified until the cache scan runs: the progress
     // bar and block counters start at zero while `resumeCheckpointBlocks`
     // keeps the pending figure (the UI labels it as "to verify").
@@ -1090,85 +995,20 @@ class TranslationDashboardController
       (latest, job) => job.runStartedAt > latest ? job.runStartedAt : latest,
     );
     final int now = DateTime.now().microsecondsSinceEpoch;
-    _activeTranslationRunStartedAt = now > previousRun ? now : previousRun + 1;
-    _activeTranslationRecordRevision = 0;
-    _activeTranslationOutputDirectory = state.outputDirectory;
-    _activeArchiveDigest =
-        state.inspectedChapters.firstOrNull?.sourceIdentity?.sha256;
-    final String nextJobId =
-        resumeHint?.budgetPausedJob?.id ??
-        (currentJob != null &&
-                (currentJob.status == TranslationJobStatus.inspected ||
-                    currentJob.isBudgetPaused)
-            ? currentJob.id
-            : _newJobId());
-    final TranslationJob queuedJob =
-        currentJob?.copyWith(
-          id: nextJobId,
-          outputPath: state.outputDirectory,
-          qualityReportPath: null,
-          elapsedMilliseconds: 0,
-          apiDegradedBlocks: 0,
-          reviewSuggestionCount: 0,
-          consistencyWarningCount: 0,
-          unreviewedBlockCount: 0,
-          outputDirectory: _activeTranslationOutputDirectory,
-          runStartedAt: _activeTranslationRunStartedAt,
-          recordRevision: _activeTranslationRecordRevision,
-          selectedChapterPaths: selectedPaths,
-          archiveDigest: _activeArchiveDigest,
-          status: TranslationJobStatus.queued,
-          phase: TranslationJobPhase.cacheRestoration,
-          apiUsage: queuedUsage,
-          progress: 0,
-          currentChapter: _s.jobStatusRestoringCache,
-          currentBlock: null,
-          completedFiles: 0,
-          totalFiles: selectedChapters.length,
-          completedBlocks: 0,
-          totalBlocks: selectedBlocks,
-          cachedBlocks: 0,
-          resumedBlocks: 0,
-          resumeCheckpointBlocks: checkpointBlocks,
-          cacheScanScannedBlocks: 0,
-          cacheScanTotalBlocks: selectedBlocks,
-          degradedBlockCount: 0,
-          warningBlockCount: 0,
-          errorMessage: null,
-          styleProfile: state.styleProfile,
-          styleProfileConfirmed: state.styleProfileConfirmed,
-          styleProfileEnabled: state.config.styleProfileEnabled,
-        ) ??
-        TranslationJob(
-          id: nextJobId,
-          inputPath: state.inputPath,
-          outputPath: state.outputDirectory,
-          outputDirectory: _activeTranslationOutputDirectory,
-          runStartedAt: _activeTranslationRunStartedAt,
-          recordRevision: _activeTranslationRecordRevision,
-          status: TranslationJobStatus.queued,
-          phase: TranslationJobPhase.cacheRestoration,
-          apiUsage: queuedUsage,
-          selectedChapterPaths: selectedPaths,
-          archiveDigest: _activeArchiveDigest,
-          progress: 0,
-          currentChapter: _s.jobStatusRestoringCache,
-          completedFiles: 0,
-          totalFiles: selectedChapters.length,
-          completedBlocks: 0,
-          totalBlocks: selectedBlocks,
-          resumeCheckpointBlocks: checkpointBlocks,
-          cacheScanScannedBlocks: 0,
-          cacheScanTotalBlocks: selectedBlocks,
-          styleProfile: state.styleProfile,
-          styleProfileConfirmed: state.styleProfileConfirmed,
-          styleProfileEnabled: state.config.styleProfileEnabled,
-        );
-    _activeTranslationHistoryJobId = queuedJob.id;
-    _activeTranslationChapterPaths = selectedPaths;
+    final queuedJob = selection.queuedJob(
+      inputPath: runInputPath,
+      outputDirectory: state.outputDirectory,
+      config: runConfig,
+      newId: _newJobId,
+      runStartedAt: now > previousRun ? now : previousRun + 1,
+      current: state.job,
+      previous: _pendingResumeProgressHint,
+      style: state.styleProfile,
+      styleConfirmed: state.styleProfileConfirmed,
+    );
+    _pendingResumeProgressHint = null;
     _lastProgressHistoryPersistAt = null;
     final TranslationRunEstimate? estimate = _buildEstimate(job: queuedJob);
-    final pause = _pause = TranslationPause();
     state = state.copyWith(
       canPause: selectedBlocks > 0,
       isPaused: false,
@@ -1178,7 +1018,7 @@ class TranslationDashboardController
       actionableError: null,
       logs: <String>[
         ...state.logs,
-        _s.logQueuedTranslation(selectedChapters.length, selectedBlocks),
+        _s.logQueuedTranslation(selection.paths.length, selectedBlocks),
         // Only logged when the retry path asked for it: this state update
         // happens after every early-return gate, so the line always precedes
         // any run output and only appears when the run really started.
@@ -1199,117 +1039,113 @@ class TranslationDashboardController
     _coalescedRunInputPath = runInputPath;
     _startTranslationForegroundService();
     try {
-      final TranslationRunResult result = await pause.run(
-        () => repository.translateChapters(
-          inputPath: state.inputPath,
-          outputDirectory: state.outputDirectory,
-          config: retryReviews
-              ? runConfig.copyWith(
-                  semanticQualityCheck: true,
-                  retryIncompleteReviews: true,
-                )
-              : runConfig,
-          chapters: state.inspectedChapters,
-          confirmedStyleProfile:
-              state.config.styleProfileEnabled && state.styleProfileConfirmed
-              ? state.styleProfile
-              : null,
-          onProgress: (TranslationJob job, String logLine) {
-            if (!mounted || _cancelRequested) {
-              return;
-            }
-            // P1-#3: the previous run's wind-down (terminal emits, checkpoint
-            // saves) can still be awaiting while this run is active. Its late
-            // emits carry the old job and must not overwrite the new run's
-            // state — only the current generation may apply progress.
-            // P2-02: accepted input changes and new inspections also make
-            // this run stale; verify the captured input path as well.
-            if (_isStaleTranslationRun(runGeneration, runInputPath)) {
-              return;
-            }
-            final TranslationJob progressJob = _translationHistoryJob(
-              _verifiedCacheProgress(job.copyWith(errorMessage: null)),
+      final TranslationRunResult result = await _engine.translate(
+        initialJob: queuedJob,
+        inputPath: runInputPath,
+        outputDirectory: queuedJob.outputDirectory,
+        config: retryReviews
+            ? runConfig.copyWith(
+                semanticQualityCheck: true,
+                retryIncompleteReviews: true,
+              )
+            : runConfig,
+        chapters: state.inspectedChapters,
+        confirmedStyleProfile:
+            state.config.styleProfileEnabled && state.styleProfileConfirmed
+            ? state.styleProfile
+            : null,
+        onProgress: (TranslationJob job, String logLine) {
+          if (!mounted || _cancelRequested) {
+            return;
+          }
+          // P1-#3: the previous run's wind-down (terminal emits, checkpoint
+          // saves) can still be awaiting while this run is active. Its late
+          // emits carry the old job and must not overwrite the new run's
+          // state — only the current generation may apply progress.
+          // P2-02: accepted input changes and new inspections also make
+          // this run stale; verify the captured input path as well.
+          if (_isStaleTranslationRun(runGeneration, runInputPath)) {
+            return;
+          }
+          final progressJob = job.copyWith(errorMessage: null);
+          final List<String> newLogs = <String>[
+            if (logLine.isNotEmpty) _safeLogText(logLine),
+          ];
+          final bool cacheScanComplete =
+              progressJob.phase == TranslationJobPhase.cacheRestoration &&
+              progressJob.cacheScanTotalBlocks > 0 &&
+              progressJob.cacheScanScannedBlocks >=
+                  progressJob.cacheScanTotalBlocks;
+          if (!cacheRestorationLogged && cacheScanComplete) {
+            cacheRestorationLogged = true;
+            newLogs.add(
+              progressJob.cachedBlocks >= progressJob.totalBlocks
+                  ? _s.logAllBlocksRestoredNoApi(progressJob.totalBlocks)
+                  : _s.logCacheRestoredNoApi(progressJob.cachedBlocks),
             );
-            final List<String> newLogs = <String>[
-              if (logLine.isNotEmpty) _safeLogText(logLine),
-            ];
-            final bool cacheScanComplete =
-                progressJob.phase == TranslationJobPhase.cacheRestoration &&
-                progressJob.cacheScanTotalBlocks > 0 &&
-                progressJob.cacheScanScannedBlocks >=
-                    progressJob.cacheScanTotalBlocks;
-            if (!cacheRestorationLogged && cacheScanComplete) {
-              cacheRestorationLogged = true;
-              newLogs.add(
-                progressJob.cachedBlocks >= progressJob.totalBlocks
-                    ? _s.logAllBlocksRestoredNoApi(progressJob.totalBlocks)
-                    : _s.logCacheRestoredNoApi(progressJob.cachedBlocks),
-              );
-            }
-            final TranslationJob? current = state.job;
-            final bool blockMilestoneReached =
-                progressJob.totalBlocks > 0 &&
-                progressJob.completedBlocks >= progressJob.totalBlocks;
-            final bool forceImmediate =
-                current == null ||
-                progressJob.phase != current.phase ||
-                progressJob.status != current.status ||
-                progressJob.status != TranslationJobStatus.running ||
-                progressJob.completedFiles != current.completedFiles ||
-                cacheScanComplete ||
-                blockMilestoneReached ||
-                progressJob.progress >= 1.0;
-            _progressCoalescer.enqueue(
-              job: progressJob,
-              logLines: newLogs,
-              isTranslationRun: true,
-              forceImmediate: forceImmediate,
-            );
-          },
-          isCancelled: () => _cancelRequested,
-          // The worker spooled this chapter's sources to disk and dropped its
-          // own copies; drop the UI-side copies too instead of retaining the
-          // whole book in memory. `body` stays: it is only a <=6K preview
-          // excerpt and the preview has no recovery path for finished
-          // chapters (unlike the worker, which restores from spool/archive).
-          onChapterSourcesReleased: (String chapterPath) {
-            if (!mounted ||
-                _isStaleTranslationRun(runGeneration, runInputPath)) {
-              return;
-            }
-            final List<InspectedChapter> chapters = state.inspectedChapters;
-            final int index = chapters.indexWhere(
-              (InspectedChapter chapter) => chapter.path == chapterPath,
-            );
-            if (index < 0) return;
-            final InspectedChapter chapter = chapters[index];
-            if (chapter.originalHtml.isEmpty &&
-                chapter.blocks.every(
-                  (ExtractedBlock block) => block.sourceHtml.isEmpty,
-                )) {
-              return;
-            }
-            final List<InspectedChapter> next = <InspectedChapter>[...chapters];
-            next[index] = chapter.copyWith(
-              originalHtml: '',
-              blocks: <ExtractedBlock>[
-                for (final ExtractedBlock block in chapter.blocks)
-                  block.copyWith(sourceHtml: '', sourceText: ''),
-              ],
-            );
-            state = state.copyWith(inspectedChapters: next);
-            // P2-#7: the static estimate was frozen from the full sources at
-            // run start. Releasing sources must not shrink the run totals
-            // (staticPart recomputes from block.sourceText) nor thrash the
-            // identical-keyed cache into a full rescan every chapter: just
-            // re-key the cache to the new list, keeping the frozen part.
-            _estimateMemoizer.markChapterSourcesReleased(
-              previousChapters: chapters,
-              updatedChapters: next,
-              chapterWasIncluded: chapter.includeInTranslation,
-            );
-          },
-        ),
+          }
+          final TranslationJob? current = state.job;
+          final bool blockMilestoneReached =
+              progressJob.totalBlocks > 0 &&
+              progressJob.completedBlocks >= progressJob.totalBlocks;
+          final bool forceImmediate =
+              current == null ||
+              progressJob.phase != current.phase ||
+              progressJob.status != current.status ||
+              progressJob.status != TranslationJobStatus.running ||
+              progressJob.completedFiles != current.completedFiles ||
+              cacheScanComplete ||
+              blockMilestoneReached ||
+              progressJob.progress >= 1.0;
+          _progressCoalescer.enqueue(
+            job: progressJob,
+            logLines: newLogs,
+            isTranslationRun: true,
+            forceImmediate: forceImmediate,
+          );
+        },
+        isCancelled: () => _cancelRequested,
+        // The worker spooled this chapter's sources to disk and dropped its
+        // own copies; drop the UI-side copies too instead of retaining the
+        // whole book in memory. `body` stays: it is only a <=6K preview
+        // excerpt and the preview has no recovery path for finished
+        // chapters (unlike the worker, which restores from spool/archive).
+        onChapterSourcesReleased: (String chapterPath) {
+          if (!mounted || _isStaleTranslationRun(runGeneration, runInputPath)) {
+            return;
+          }
+          final List<InspectedChapter> chapters = state.inspectedChapters;
+          final int index = chapters.indexWhere(
+            (InspectedChapter chapter) => chapter.path == chapterPath,
+          );
+          if (index < 0) return;
+          final InspectedChapter chapter = chapters[index];
+          if (chapter.originalHtml.isEmpty &&
+              chapter.blocks.every(
+                (ExtractedBlock block) => block.sourceHtml.isEmpty,
+              )) {
+            return;
+          }
+          final List<InspectedChapter> next = <InspectedChapter>[...chapters];
+          next[index] = chapter.copyWith(
+            originalHtml: '',
+            blocks: <ExtractedBlock>[
+              for (final ExtractedBlock block in chapter.blocks)
+                block.copyWith(sourceHtml: '', sourceText: ''),
+            ],
+          );
+          state = state.copyWith(inspectedChapters: next);
+          // P2-#7: the static estimate was frozen from the full sources at
+          // run start. Releasing sources must not shrink the run totals
+          // (staticPart recomputes from block.sourceText) nor thrash the
+          // identical-keyed cache into a full rescan every chapter: just
+          // re-key the cache to the new list, keeping the frozen part.
+          _estimateMemoizer.markChapterSourcesReleased(
+            previousChapters: chapters,
+            updatedChapters: next,
+            chapterWasIncluded: chapter.includeInTranslation,
+          );
+        },
       );
       if (!mounted) return true;
       // B-P1-3: a newer run may have started while this run was suspended
@@ -1330,23 +1166,7 @@ class TranslationDashboardController
                   'Translation did not produce a usable result.',
             )
           : null;
-      final TranslationJob terminalJob = _translationHistoryJob(
-        result.job.copyWith(
-          apiUsage: result.apiUsage.isNotEmpty
-              ? result.apiUsage
-              : result.job.apiUsage,
-          outputPath: pausedResult ? '' : result.job.outputPath,
-          qualityReportPath: pausedResult ? null : result.qualityReportPath,
-          // Exported results already report translation in the repository.
-          // An explicit cacheRestoration result has not entered that phase
-          // (e.g. a cache-only terminal path); do not invent a transition or
-          // turn its unverified checkpoint into confirmed translation work.
-          phase: result.job.phase == TranslationJobPhase.cacheRestoration
-              ? TranslationJobPhase.cacheRestoration
-              : TranslationJobPhase.translation,
-          errorMessage: safeResultError,
-        ),
-      );
+      final terminalJob = result.job.copyWith(errorMessage: safeResultError);
       state = state.copyWith(
         job: terminalJob,
         jobHistory: _jobHistoryWith(terminalJob),
@@ -1389,8 +1209,6 @@ class TranslationDashboardController
       // branch that would ignore it. The frozen totals describe both lists
       // (same selection, sources released on both sides).
       _estimateMemoizer.adoptUpdatedChapters(result.chapters);
-      _clearActiveTranslationHistory();
-      _translationStopwatch?.stop();
       if (terminalJob.hasExportableEpub && editionStore != null) {
         try {
           final saved = await editionStore!.recordTranslation(
@@ -1433,31 +1251,32 @@ class TranslationDashboardController
       // checkpoint in this phase, whereas cachedBlocks is confirmed on disk.
       final bool failedDuringCacheRestoration =
           state.job?.phase == TranslationJobPhase.cacheRestoration;
-      final TranslationJob failedJob = _translationHistoryJob(
-        state.job?.copyWith(
-              status: TranslationJobStatus.failed,
-              phase: failedDuringCacheRestoration
-                  ? TranslationJobPhase.cacheRestoration
-                  : TranslationJobPhase.translation,
-              currentChapter: _s.jobStatusTranslationFailed,
-              currentBlock: null,
-              errorMessage: safeError,
-            ) ??
-            TranslationJob(
-              id: _newJobId(),
-              inputPath: state.inputPath,
-              outputPath: state.outputDirectory,
-              status: TranslationJobStatus.failed,
-              phase: TranslationJobPhase.translation,
-              progress: 0,
-              currentChapter: _s.jobStatusTranslationFailed,
-              errorMessage: safeError,
-            ),
-      );
+      final current = state.job;
+      final failedJob =
+          current?.copyWith(
+            recordRevision: current.revisionAfterInterruption,
+            status: TranslationJobStatus.failed,
+            phase: failedDuringCacheRestoration
+                ? TranslationJobPhase.cacheRestoration
+                : TranslationJobPhase.translation,
+            currentChapter: _s.jobStatusTranslationFailed,
+            currentBlock: null,
+            errorMessage: safeError,
+          ) ??
+          TranslationJob(
+            id: _newJobId(),
+            inputPath: state.inputPath,
+            outputPath: state.outputDirectory,
+            status: TranslationJobStatus.failed,
+            phase: TranslationJobPhase.translation,
+            progress: 0,
+            currentChapter: _s.jobStatusTranslationFailed,
+            errorMessage: safeError,
+          );
       // Only claim verified saved work. During translation completedBlocks
       // includes cache hits/new output; during restoration it is merely the
       // old checkpoint and must not be advertised as successfully saved.
-      final int savedBlocks = _confirmedProgressBlocks(failedJob);
+      final int savedBlocks = failedJob.verifiedBlocks;
       state = state.copyWith(
         job: failedJob,
         jobHistory: _jobHistoryWith(failedJob),
@@ -1473,14 +1292,11 @@ class TranslationDashboardController
           fallbackKind: ActionableErrorKind.retryTranslation,
         ),
       );
-      _clearActiveTranslationHistory();
-      _translationStopwatch?.stop();
     } finally {
       // C-M7: completion, failure and cancellation (including the early
       // `return true` in the catch path above) all stop the service here —
       // but only while this run is still the current generation. A stale
       // run's finally must not stop the newer run's foreground service.
-      if (identical(_pause, pause)) _pause = null;
       if (runGeneration == _translationRunGeneration) {
         _stopTranslationForegroundService(allowBatchKeepAlive: true);
       }
@@ -1489,22 +1305,15 @@ class TranslationDashboardController
   }
 
   Future<void> setTranslationPaused(bool paused) async {
-    final gate = _pause;
-    if (!mounted ||
-        gate == null ||
-        _cancelRequested ||
-        !state.canPause ||
-        gate.paused == paused) {
+    final generation = _engine.current?.generation;
+    if (!mounted || generation == null || _cancelRequested || !state.canPause) {
       return;
     }
     _progressCoalescer.flush();
-    if (!state.canPause || !identical(gate, _pause) || _cancelRequested) return;
-    if (paused) {
-      gate.pause();
-      _translationStopwatch?.stop();
-    } else {
-      gate.resume();
-      _translationStopwatch?.start();
+    if (!state.canPause ||
+        _cancelRequested ||
+        !_engine.setPaused(paused, generation: generation)) {
+      return;
     }
     final message = paused
         ? (_s.isChinese
@@ -1526,6 +1335,17 @@ class TranslationDashboardController
   }
 
   Future<void> requestCancel() async {
+    if (!mounted) return;
+    final generation = _engine.current?.generation;
+    final run = _translationRunGeneration;
+    // Commit the last verified hits before disabling progress delivery.
+    // A listener may synchronously start a different run during this flush.
+    if (!_cancelRequested) _progressCoalescer.flush();
+    if (!mounted ||
+        run != _translationRunGeneration ||
+        generation != _engine.current?.generation) {
+      return;
+    }
     final TranslationJob? activeJob = state.job;
     if (activeJob == null || !state.isRunActive) {
       state = state.copyWith(
@@ -1547,11 +1367,10 @@ class TranslationDashboardController
       batch._release();
     }
     _cancelRequested = true;
-    _pause?.cancel();
     _progressCoalescer.clear();
     if (state.canPause) state = state.copyWith(canPause: false);
     final int cancellationRevision = ++_cancellationRevision;
-    await repository.cancelJob(activeJob.id);
+    await _engine.cancel(generation: generation, jobId: activeJob.id);
     if (!mounted ||
         cancellationRevision != _cancellationRevision ||
         !_cancelRequested ||
@@ -1578,7 +1397,7 @@ class TranslationDashboardController
       currentChapter: _s.jobStatusCancellationRequested,
       currentBlock: null,
     );
-    final int progressBlocks = _confirmedProgressBlocks(activeJob);
+    final int progressBlocks = activeJob.verifiedBlocks;
     state = state.copyWith(
       job: cancellingJob,
       logs: <String>[
@@ -1723,23 +1542,23 @@ class TranslationDashboardController
       return false;
     }
     final TranslationJob? currentJob = state.job;
-    final TranslationJob cancelledJob = _translationHistoryJob(
-      currentJob?.copyWith(
-            status: TranslationJobStatus.cancelled,
-            currentChapter: _s.jobStatusLabel(TranslationJobStatus.cancelled),
-            currentBlock: null,
-          ) ??
-          TranslationJob(
-            id: _newJobId(),
-            inputPath: state.inputPath,
-            outputPath: state.outputDirectory,
-            status: TranslationJobStatus.cancelled,
-            progress: 0,
-            currentChapter: _s.jobStatusLabel(TranslationJobStatus.cancelled),
-          ),
-    );
-    final bool translationRun = _isTranslationRunPhase(cancelledJob.phase);
-    final int progressBlocks = _confirmedProgressBlocks(cancelledJob);
+    final cancelledJob =
+        currentJob?.copyWith(
+          recordRevision: currentJob.revisionAfterInterruption,
+          status: TranslationJobStatus.cancelled,
+          currentChapter: _s.jobStatusLabel(TranslationJobStatus.cancelled),
+          currentBlock: null,
+        ) ??
+        TranslationJob(
+          id: _newJobId(),
+          inputPath: state.inputPath,
+          outputPath: state.outputDirectory,
+          status: TranslationJobStatus.cancelled,
+          progress: 0,
+          currentChapter: _s.jobStatusLabel(TranslationJobStatus.cancelled),
+        );
+    final bool translationRun = cancelledJob.isTranslationRun;
+    final int progressBlocks = cancelledJob.verifiedBlocks;
     state = state.copyWith(
       job: cancelledJob,
       jobHistory: _jobHistoryWith(cancelledJob),
@@ -1763,8 +1582,6 @@ class TranslationDashboardController
             : ActionableErrorKind.retryInspection,
       ),
     );
-    _clearActiveTranslationHistory();
-    _translationStopwatch?.stop();
     return true;
   }
 
@@ -1809,7 +1626,9 @@ class TranslationDashboardController
     stateChapters: state.inspectedChapters,
     config: config ?? state.config,
     job: job ?? state.job,
-    elapsed: _translationStopwatch?.elapsed,
+    elapsed: (job ?? state.job)?.status == TranslationJobStatus.queued
+        ? null
+        : _engine.elapsed,
   );
 
   // Restart inference is local UI state, never evidence that another process

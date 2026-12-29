@@ -1,10 +1,10 @@
-import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:archive/archive_io.dart';
-import 'package:crypto/crypto.dart';
+
+import '../../../shared/io/file_fingerprint.dart';
 
 /// Maximum compressed `.epub` input size accepted for processing (256 MiB).
 const int kMaxEpubCompressedBytes = 256 * 1024 * 1024;
@@ -157,18 +157,6 @@ class _FileRandomAccessReader implements RandomAccessBytesReader {
     }
     return filled == count ? out : Uint8List.sublistView(out, 0, filled);
   }
-}
-
-class _DigestSink implements Sink<Digest> {
-  Digest? value;
-
-  @override
-  void add(Digest data) {
-    value = data;
-  }
-
-  @override
-  void close() {}
 }
 
 int _readU8(Uint8List b, int offset) => b[offset];
@@ -605,27 +593,14 @@ OpenedEpubArchive openStreamingEpubArchiveSync({
         compressedBytes: initialLength,
       );
 
-      final _DigestSink digestSink = _DigestSink();
-      final ByteConversionSink hashInput = sha256.startChunkedConversion(
-        digestSink,
+      final reader = FileFingerprint(
+        length: initialLength,
+        checkSize: (n) =>
+            checkEpubCompressedSize(inputPath: inputPath, compressedBytes: n),
+        onProgress: onHashProgress,
       );
-      final Uint8List buffer = Uint8List(256 * 1024);
-      int totalRead = 0;
-      while (true) {
-        final int n = raf.readIntoSync(buffer);
-        if (n == 0) break;
-        totalRead += n;
-        checkEpubCompressedSize(
-          inputPath: inputPath,
-          compressedBytes: totalRead,
-        );
-        hashInput.add(
-          n == buffer.length ? buffer : Uint8List.sublistView(buffer, 0, n),
-        );
-        onHashProgress?.call(totalRead, initialLength);
-      }
-      hashInput.close();
-      final String fingerprint = digestSink.value!.toString();
+      final scan = reader.readSync(raf);
+      final fingerprint = scan.digest;
 
       if (expectedSourceFingerprint != null &&
           fingerprint != expectedSourceFingerprint) {
@@ -636,7 +611,7 @@ OpenedEpubArchive openStreamingEpubArchiveSync({
         file: raf,
         inputPath: inputPath,
         fingerprint: fingerprint,
-        compressedBytes: totalRead,
+        compressedBytes: scan.bytesRead,
       );
       handedOff = true;
       return opened;
@@ -674,40 +649,19 @@ Future<OpenedEpubArchive> openStreamingEpubArchiveAsync({
         compressedBytes: initialLength,
       );
 
-      final _DigestSink digestSink = _DigestSink();
-      final ByteConversionSink hashInput = sha256.startChunkedConversion(
-        digestSink,
+      final reader = FileFingerprint(
+        length: initialLength,
+        checkSize: (n) =>
+            checkEpubCompressedSize(inputPath: inputPath, compressedBytes: n),
+        onProgress: onHashProgress,
       );
-      final Uint8List buffer = Uint8List(256 * 1024);
-      int totalRead = 0;
-      int chunks = 0;
-      while (true) {
-        if (isCancelled()) {
-          hashInput.close();
-          throw buildCancelledError();
-        }
-        final int n = await raf.readInto(buffer);
-        if (n == 0) break;
-        totalRead += n;
-        checkEpubCompressedSize(
-          inputPath: inputPath,
-          compressedBytes: totalRead,
-        );
-        hashInput.add(
-          n == buffer.length ? buffer : Uint8List.sublistView(buffer, 0, n),
-        );
-        onHashProgress?.call(totalRead, initialLength);
-        chunks++;
-        if (chunks % 4 == 0) {
-          await Future<void>.delayed(Duration.zero);
-        }
-      }
-      if (isCancelled()) {
-        hashInput.close();
-        throw buildCancelledError();
-      }
-      hashInput.close();
-      final String fingerprint = digestSink.value!.toString();
+      final scan = await reader.read(
+        raf,
+        checkCancelled: () {
+          if (isCancelled()) throw buildCancelledError();
+        },
+      );
+      final fingerprint = scan.digest;
 
       if (expectedSourceFingerprint != null &&
           fingerprint != expectedSourceFingerprint) {
@@ -718,7 +672,7 @@ Future<OpenedEpubArchive> openStreamingEpubArchiveAsync({
         file: raf,
         inputPath: inputPath,
         fingerprint: fingerprint,
-        compressedBytes: totalRead,
+        compressedBytes: scan.bytesRead,
       );
       handedOff = true;
       return opened;

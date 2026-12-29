@@ -88,13 +88,17 @@ class _AndroidBackGuardState extends ConsumerState<AndroidBackGuard> {
           scrollable: true,
           title: Text(zh ? '当前任务还没结束' : 'A task is still in progress'),
           content: Text(
-            service
+            !service
                 ? (zh
-                      ? '转到后台会保留当前运行或暂停状态。系统仍可能中断任务，重开后可检查本地缓存。'
-                      : 'Running or paused tasks keep their state in the background. Android may still interrupt them. Check the cache on return.')
-                : (zh
                       ? '前台服务暂不可用。请留在这里，或停止任务并保留已缓存的内容。'
-                      : 'Background service unavailable. Stay here or stop and keep cached work.'),
+                      : 'Background service unavailable. Stay here or stop and keep cached work.')
+                : paused
+                ? (zh
+                      ? '转到后台后任务仍会保持暂停。可在通知栏或应用内继续或停止翻译。'
+                      : 'The task stays paused in the background. Resume or stop it from the notification or in the app.')
+                : (zh
+                      ? '后台翻译会继续调用接口，可能产生费用。可在通知栏或应用内暂停或停止。如果系统中断任务，需手动续译。'
+                      : 'Translation continues in the background and may incur API charges. Pause or stop from the notification or in the app. If Android interrupts the task, resume it manually.'),
           ),
           actions: [
             TextButton(

@@ -57,7 +57,7 @@ class TranslationDashboardState {
     final last = jobHistory.firstOrNull;
     if (last == null ||
         last.status != TranslationJobStatus.cancelled ||
-        !_isTranslationRunPhase(last.phase) ||
+        !last.isTranslationRun ||
         last.inputPath.isEmpty ||
         (inputPath.isNotEmpty && inputPath != last.inputPath)) {
       return null;
@@ -139,7 +139,7 @@ class TranslationDashboardState {
     final pausable =
         (canPause ?? this.canPause) &&
         nextJob != null &&
-        _isTranslationRunPhase(nextJob.phase) &&
+        nextJob.isTranslationRun &&
         (nextJob.status == TranslationJobStatus.queued ||
             nextJob.status == TranslationJobStatus.running);
     return TranslationDashboardState(
@@ -204,23 +204,4 @@ class TranslationDashboardState {
     }
     return logs.sublist(logs.length - _maxLogLines);
   }
-}
-
-class _ResumeProgressHint {
-  const _ResumeProgressHint({
-    required this.inputPath,
-    required this.completedBlocks,
-    required this.totalBlocks,
-    this.budgetPausedJob,
-  });
-
-  /// The book this hint belongs to. A hint must never apply to a different
-  /// book: after `_retryJob` is stopped by the style-profile confirmation
-  /// gate, a stale hint would otherwise linger and surface as a phantom
-  /// resume point once the user inspects a new book whose selected block
-  /// count happens to match [totalBlocks].
-  final String inputPath;
-  final int completedBlocks;
-  final int totalBlocks;
-  final TranslationJob? budgetPausedJob;
 }

@@ -75,6 +75,8 @@ jobs:
         run: |
           flutter pub get --enforce-lockfile
           if ($LASTEXITCODE) { throw 'Pub get failed' }
+          dart tool/build_native.dart windows
+          if ($LASTEXITCODE) { throw 'Native build failed' }
           flutter build windows --release --no-pub
           if ($LASTEXITCODE) { throw 'Windows build failed' }
           .\.github\scripts\package-windows.ps1
@@ -121,6 +123,7 @@ jobs:
           sdkmanager \
             'platforms;android-36' \
             'build-tools;36.1.0' \
+            'ndk;28.2.13676358' \
             'platform-tools'
 
       - name: Configure Gradle cache
@@ -145,6 +148,11 @@ jobs:
         run: |
           flutter pub get --enforce-lockfile
           flutter analyze --no-pub
+
+      - name: Build Android cache libraries
+        run: |
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          dart tool/build_native.dart android
 
       - name: Decode release keystore
         shell: bash
@@ -179,6 +187,11 @@ jobs:
         run: |
           APK="build/app/outputs/flutter-apk/app-release.apk"
           BUILD_TOOLS="$ANDROID_HOME/build-tools/36.1.0"
+          unzip -Z1 "$APK" > "$RUNNER_TEMP/apk-entries.txt"
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            grep -Fx "lib/$abi/libfolio_cache.so" "$RUNNER_TEMP/apk-entries.txt"
+          done
+          "$BUILD_TOOLS/zipalign" -c -P 16 4 "$APK"
           "$BUILD_TOOLS/aapt2" dump badging "$APK" > "$RUNNER_TEMP/badging.txt"
           grep -F "package: name='com.yang.epubtranslator' versionCode='${VERSION_CODE}' versionName='${VERSION_NAME}'" "$RUNNER_TEMP/badging.txt"
           "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK" > "$RUNNER_TEMP/certs.txt"

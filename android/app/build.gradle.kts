@@ -41,6 +41,9 @@ android {
     ndkVersion = flutter.ndkVersion
     buildToolsVersion = "36.1.0"
 
+    // dart tool/build_native.dart android populates this optional directory.
+    sourceSets.getByName("main").jniLibs.srcDir(rootProject.file("../build/folio_native/android"))
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

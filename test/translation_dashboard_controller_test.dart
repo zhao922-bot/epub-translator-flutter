@@ -16,6 +16,7 @@ import 'package:epub_translator_flutter/features/translation/domain/repositories
 import 'package:epub_translator_flutter/features/translation/infrastructure/job_history_store.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/session_path_store.dart';
 import 'package:epub_translator_flutter/shared/localization/app_strings.dart';
+import 'package:epub_translator_flutter/shared/platform/android_service_bridge.dart';
 import 'package:epub_translator_flutter/shared/platform/native_platform_bridge.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -527,6 +528,7 @@ class _FailThenBlockTranslationRepository
 class _RestorationCancellationRepository
     extends _SuccessfulInspectionRepository {
   _RestorationCancellationRepository() : super(blockCount: 10);
+  TranslationProgressCallback? publish;
 
   final Completer<void> restorationStarted = Completer<void>();
   final Completer<void> releaseTranslation = Completer<void>();
@@ -542,6 +544,7 @@ class _RestorationCancellationRepository
     TranslationCancellationCheck? isCancelled,
     void Function(String chapterPath)? onChapterSourcesReleased,
   }) async {
+    publish = onProgress;
     onProgress?.call(
       TranslationJob(
         id: 'restoring-cancel',
@@ -874,6 +877,120 @@ void main() {
       d.setOutputDirectory('out');
       return d;
     }
+
+    group('Android foreground queue', () {
+      const channel = MethodChannel('epub_translator_flutter/android_export');
+      final calls = <MethodCall>[];
+      late Completer<String> stopped;
+      late TestDefaultBinaryMessenger messenger;
+
+      setUp(() {
+        TestWidgetsFlutterBinding.ensureInitialized();
+        messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        AndroidServiceBridge.debugUseAndroidChannel = true;
+        calls.clear();
+        stopped = Completer<String>();
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add(call);
+          if (call.method == 'stopTranslationService') {
+            stopped.complete(call.arguments['runId'] as String);
+          }
+          return null;
+        });
+      });
+      tearDown(() async {
+        await AndroidServiceBridge.stopTranslationService();
+        messenger.setMockMethodCallHandler(channel, null);
+        AndroidServiceBridge.debugUseAndroidChannel = false;
+      });
+
+      String runId() =>
+          calls
+                  .singleWhere((c) => c.method == 'startTranslationService')
+                  .arguments['runId']
+              as String;
+
+      Future<void> action(String method, {bool? pause}) async {
+        final payload = {
+          'runId': runId(),
+          if (pause != null) ...{
+            'paused': pause,
+            'pauseRevision': pause ? 0 : 1,
+          },
+        };
+        final response = await messenger.handlePlatformMessage(
+          channel.name,
+          channel.codec.encodeMethodCall(MethodCall(method, payload)),
+          null,
+        );
+        if (response != null) channel.codec.decodeEnvelope(response);
+      }
+
+      test(
+        'a stop during first inspection prevents the first paid request',
+        () async {
+          final repo = _BlockingRepository();
+          final q = setup(repo).batch..add(['a.epub', 'b.epub']);
+          final run = q.run();
+          await Future<void>.delayed(Duration.zero);
+          expect(repo.startCount, 1);
+          await action('cancelTranslationFromNotification');
+          expect(repo.cancelCount, 1);
+          repo.inspectionCompleter.completeError(
+            const TranslationCancelledException(),
+          );
+          await run;
+          expect(q.notice, BatchNotice.cancelled);
+          expect(await stopped.future, runId());
+        },
+      );
+
+      for (final next in [
+        'resume',
+        'foregroundServiceLost',
+        'foregroundServiceTimeout',
+      ]) {
+        test(
+          'one service handles $next while paused between two books',
+          () async {
+            const setPaused = 'setTranslationPausedFromNotification';
+            final repo = _BlockingTranslationRepository(blockCount: 1);
+            final q = setup(repo).batch..add(['a.epub', 'b.epub']);
+            final between = Completer<void>();
+            q.addListener(() {
+              if (!between.isCompleted &&
+                  q.entries.first.stage == BatchStage.done) {
+                between.complete();
+              }
+            });
+            final run = q.run();
+            await repo.translationStarted.future;
+            await action(setPaused, pause: true);
+            expect(q.pauseRequested, isTrue);
+            repo.releaseTranslation.complete();
+            await between.future;
+            expect(stopped.isCompleted, isFalse);
+            expect(repo.startCount, 1);
+            if (next == 'resume') {
+              await action(setPaused, pause: false);
+            } else {
+              await action(next);
+            }
+            await run.timeout(const Duration(seconds: 2));
+            expect(repo.startCount, next == 'resume' ? 2 : 1);
+            expect(
+              q.notice,
+              next == 'resume' ? BatchNotice.finished : BatchNotice.cancelled,
+            );
+            expect(
+              await stopped.future.timeout(const Duration(seconds: 2)),
+              runId(),
+            );
+          },
+        );
+      }
+    });
 
     test('deduplicates, reorders, and never restarts completed work', () async {
       final repo = _SuccessfulInspectionRepository();
@@ -2427,6 +2544,38 @@ void main() {
         'retryTranslation',
       );
       expect(controller.state.job?.canResumeTranslation, isTrue);
+    },
+  );
+
+  test(
+    'cancel keeps the final verified hits inside the UI update window',
+    () async {
+      final repository = _RestorationCancellationRepository();
+      final controller = TranslationDashboardController(repository: repository);
+      addTearDown(controller.dispose);
+      controller.syncSettings(
+        TranslationConfig.defaults().copyWith(styleProfileEnabled: false),
+      );
+      controller.setInputPath(r'C:\Books\book.epub');
+      await controller.startInspection();
+      final run = controller.startTranslation();
+      await repository.restorationStarted.future;
+      final scanning = controller.state.job!;
+      repository.publish!(
+        scanning.copyWith(cachedBlocks: 4, cacheScanScannedBlocks: 5),
+        'verified',
+      );
+      await controller.requestCancel();
+      repository.publish!(
+        scanning.copyWith(cachedBlocks: 5, cacheScanScannedBlocks: 6),
+        'late',
+      );
+      repository.releaseTranslation.complete();
+      await run;
+      expect(controller.state.job!.cachedBlocks, 4);
+      expect(controller.state.jobHistory.first.cachedBlocks, 4);
+      expect(controller.state.job!.progress, 0.4);
+      expect(controller.state.logs, isNot(contains('late')));
     },
   );
 

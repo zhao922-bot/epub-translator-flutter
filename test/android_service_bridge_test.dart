@@ -164,6 +164,153 @@ void main() {
       },
     );
 
+    test('a late stop or timeout cannot cancel the replacement run', () async {
+      final events = <String>[];
+      AndroidServiceBridge.setNotificationCancelHandler(
+        () async => events.add('stop'),
+      );
+      AndroidServiceBridge.setForegroundServiceTimeoutHandler(
+        () async => events.add('timeout'),
+      );
+      await start('b');
+      for (final stale in [
+        null,
+        'b',
+        <String, Object>{},
+        {'runId': 'a'},
+        {'runId': ''},
+        {'runId': false},
+      ]) {
+        await send('cancelTranslationFromNotification', stale);
+        await send('foregroundServiceTimeout', stale);
+        await send('foregroundServiceLost', stale);
+      }
+      expect(events, isEmpty);
+      await send('cancelTranslationFromNotification', {'runId': 'b'});
+      await send('foregroundServiceTimeout', {'runId': 'b'});
+      expect(events, ['stop', 'timeout']);
+      await AndroidServiceBridge.stopTranslationService();
+      expect(calls.last.method, 'stopTranslationService');
+      expect(calls.last.arguments, {'runId': 'b'});
+    });
+
+    test(
+      'cleanup addresses the old run even if its replacement starts immediately',
+      () async {
+        final stopping = AndroidServiceBridge.stopTranslationService();
+        await start('b');
+        await stopping;
+        final stop = calls.singleWhere(
+          (call) => call.method == 'stopTranslationService',
+        );
+        expect(stop.arguments, {'runId': 'a'});
+      },
+    );
+
+    test('retains the engine until the final history write settles', () async {
+      final write = Completer<void>();
+      final stopping = AndroidServiceBridge.stopTranslationService(
+        pendingWrites: write.future,
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(calls.last.method, 'startTranslationService');
+      await start('b');
+      write.complete();
+      await stopping;
+      await AndroidServiceBridge.updateTranslationNotification(
+        progress: 10,
+        text: 'chapter',
+        runId: 'b',
+      );
+      expect(calls.last.method, 'updateTranslationNotification');
+      expect(calls.last.arguments, containsPair('runId', 'b'));
+      for (final stop in calls.where(
+        (c) => c.method == 'stopTranslationService',
+      )) {
+        expect(stop.arguments, {'runId': 'a'});
+      }
+    });
+
+    test(
+      'a failed history write still releases the foreground service',
+      () async {
+        await AndroidServiceBridge.stopTranslationService(
+          pendingWrites: Future<void>.error(StateError('disk full')),
+        );
+        expect(calls.last.method, 'stopTranslationService');
+        expect(calls.last.arguments, {'runId': 'a'});
+      },
+    );
+
+    test(
+      'loss of protection stops a run once, even if a late pause arrives',
+      () async {
+        final events = <String>[];
+        AndroidServiceBridge.setNotificationCancelHandler(
+          () async => events.add('stop'),
+        );
+        AndroidServiceBridge.setNotificationPauseHandler(
+          (_) async => events.add('pause'),
+        );
+        await send('foregroundServiceLost', {'runId': 'old'});
+        expect(events, isEmpty);
+        await send('foregroundServiceLost', {'runId': 'a'});
+        await send('foregroundServiceLost', {'runId': 'a'});
+        await request(true, 0);
+        expect(events, ['stop']);
+        await start('b');
+        await request(true, 0, runId: 'b');
+        expect(events, ['stop', 'pause']);
+      },
+    );
+
+    test(
+      'rejected starts lose their controls and cannot touch an active run',
+      () async {
+        var cancelled = 0;
+        AndroidServiceBridge.setNotificationCancelHandler(() async {
+          cancelled++;
+        });
+        final pending = Completer<void>();
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add(call);
+          if (call.method == 'startTranslationService') {
+            if (call.arguments['runId'] == 'slow') await pending.future;
+            if (call.arguments['runId'] != 'ok') {
+              throw PlatformException(code: 'START_SERVICE_BACKGROUND_DENIED');
+            }
+          }
+          return true;
+        });
+        Future<ForegroundServiceStartResult> launch(String id) =>
+            AndroidServiceBridge.startTranslationService(
+              title: 'test',
+              text: 'test',
+              stopLabel: 'stop',
+              timeoutText: 'timeout',
+              runId: id,
+            );
+        final rejected = await launch('rejected');
+        expect(rejected.status, ForegroundServiceStartStatus.backgroundDenied);
+        await send('cancelTranslationFromNotification', {'runId': 'rejected'});
+        expect(cancelled, 0);
+        expect(
+          await AndroidServiceBridge.isTranslationServiceRunning(),
+          isFalse,
+        );
+        final stale = launch('slow');
+        expect((await launch('ok')).started, isTrue);
+        pending.complete();
+        expect((await stale).started, isFalse);
+        await send('cancelTranslationFromNotification', {'runId': 'ok'});
+        expect(cancelled, 1);
+        expect(
+          await AndroidServiceBridge.isTranslationServiceRunning(),
+          isTrue,
+        );
+      },
+    );
+
     test(
       'removing pause leaves Stop and timeout callbacks installed',
       () async {
@@ -185,8 +332,8 @@ void main() {
         await request(true, 0);
         AndroidServiceBridge.setNotificationPauseHandler(null);
         await request(true, 0);
-        await send('cancelTranslationFromNotification');
-        await send('foregroundServiceTimeout');
+        await send('cancelTranslationFromNotification', {'runId': 'a'});
+        await send('foregroundServiceTimeout', {'runId': 'a'});
         expect(events, ['pause', 'stop', 'timeout']);
       },
     );

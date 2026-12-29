@@ -191,9 +191,6 @@ extension _DashboardFilePicker on TranslationDashboardController {
     // its service here because the stale finally will skip cleanup.
     ++_translationRunGeneration;
     _progressCoalescer.clear();
-    _clearActiveTranslationHistory();
-    _translationStopwatch?.stop();
-    _translationStopwatch = null;
     _stopTranslationForegroundService();
     final String outputDirectory = _snapshot.outputDirectory.isEmpty
         ? inferredOutput

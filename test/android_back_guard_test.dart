@@ -119,6 +119,8 @@ void main() {
       await mount(tester);
       await back(tester);
       expect(find.text('Keep translating in background'), findsOneWidget);
+      expect(find.textContaining('API charges'), findsOneWidget);
+      expect(find.textContaining('notification'), findsOneWidget);
       await tester.tap(find.text('Stay here'));
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsNothing);
@@ -129,6 +131,18 @@ void main() {
         calls.where((s) => s == 'moveTranslationToBackground'),
         hasLength(1),
       );
+      expect(controller.cancelled, 0);
+    },
+  );
+  testWidgets(
+    'paused backgrounding explains that it will not resume automatically',
+    (tester) async {
+      await mount(tester, paused: true);
+      await back(tester);
+      expect(find.text('Move to background'), findsOneWidget);
+      expect(find.textContaining('stays paused'), findsOneWidget);
+      await tester.tap(find.text('Stay here'));
+      await tester.pumpAndSettle();
       expect(controller.cancelled, 0);
     },
   );

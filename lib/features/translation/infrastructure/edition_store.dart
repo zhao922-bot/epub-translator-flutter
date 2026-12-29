@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as path;
 
 import '../../../shared/io/atomic_file_writer.dart';
+import '../../../shared/io/file_fingerprint.dart';
 import '../../../shared/platform/native_platform_bridge.dart';
 import '../domain/models/translation_job.dart';
 import 'epub/epub_repacker.dart';
@@ -169,9 +170,8 @@ bool _epub(String file) =>
     path.extension(file).toLowerCase() == '.epub' &&
     (!Platform.isWindows || !hasWindowsAlternateDataStream(file));
 
-Future<String> _digest(String file) => Isolate.run(
-  () async => (await sha256.bind(File(file).openRead()).single).toString(),
-);
+Future<String> _digest(String file) =>
+    Isolate.run(() => FileFingerprint.digestFile(File(file)));
 
 /// One atomic metadata file per export permits independent app instances to
 /// record exports concurrently. No read-modify-write of a shared list.
