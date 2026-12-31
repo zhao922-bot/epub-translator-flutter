@@ -833,6 +833,39 @@ class TranslationCacheStore {
     }
   }
 
+  /// Older checkpoints contain the original file name. Use only these small
+  /// local metadata files as hints, never open a path taken from a checkpoint.
+  Stream<JobResumeState> priorJobIdentities() async* {
+    final directory = Directory(path.join((await _cacheRoot()).path, 'jobs'));
+    if (!await directory.exists()) return;
+    var inspected = 0;
+    final checkpointName = RegExp(r'^[0-9a-f]{64}\.json$');
+    await for (final entity in directory.list(followLinks: false)) {
+      // A normal job has two files (checkpoint and optional book memory).
+      // Allow for pending pruning, but bound lookups on a cold import.
+      if (++inspected > _maxJobCheckpoints * 4) break;
+      if (entity is! File ||
+          !checkpointName.hasMatch(path.basename(entity.path))) {
+        continue;
+      }
+      try {
+        if (await entity.length() > 128 * 1024) continue;
+        final data = jsonDecode(await entity.readAsString());
+        if (data is! Map<String, dynamic> ||
+            data['jobKey'] != path.basenameWithoutExtension(entity.path) ||
+            data['inputPath'] is! String) {
+          continue;
+        }
+        final candidate = JobResumeState.fromJson(data);
+        if (candidate.inputPath.isNotEmpty) yield candidate;
+      } on FileSystemException {
+        // Maintenance can prune a checkpoint while the list is read.
+      } on FormatException {
+        // Ignore corrupt or unsupported metadata and check other candidates.
+      }
+    }
+  }
+
   Future<JobResumeState?> loadJobState(String jobKey) async {
     final File file = await _jobStateFile(jobKey);
     if (!await file.exists()) {

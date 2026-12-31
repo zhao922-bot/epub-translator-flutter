@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../translation/domain/models/api_provider_preset.dart';
+import '../../translation/domain/models/chat_api_endpoint.dart';
 import '../../translation/domain/models/translation_config.dart';
 import '../../translation/domain/models/model_pricing.dart';
 import '../../translation/domain/models/translation_profile.dart';
@@ -52,6 +53,7 @@ Set<String> _changedFields(TranslationConfig before, TranslationConfig after) {
   if (before.apiBaseUrl != after.apiBaseUrl) changed.add('apiBaseUrl');
   if (before.apiKey != after.apiKey) changed.add('apiKey');
   if (before.model != after.model) changed.add('model');
+  if (before.deepseekModel != after.deepseekModel) changed.add('deepseekModel');
   if (before.apiProviderSelection != after.apiProviderSelection) {
     changed.add('apiProviderSelection');
   }
@@ -320,7 +322,8 @@ class SettingsController extends StateNotifier<TranslationConfig> {
       // any later edit. Its conflict detection must see the new revision.
       providerSelectionRevision++;
       if (!await _load() ||
-          state.apiKey.isEmpty ||
+          !state.hasApiCredential ||
+          state.apiKey.isEmpty != confirmed.keyless ||
           state.apiProviderSelection != confirmed.provider ||
           state.apiBaseUrl != confirmed.endpoint ||
           state.model != confirmed.model) {
@@ -1107,23 +1110,29 @@ class SettingsController extends StateNotifier<TranslationConfig> {
       await ongoingLoad;
       if (!mounted) return false;
     }
-    // P1-#5: capture the active key at edit time. The direct call keeps the
-    // N8 behavior (the user's current key moves to the custom slot), but the
-    // replay closure must not re-read key material from the fresh snapshot —
-    // after a cross-instance conflict that key may belong to another
-    // instance, and binding it here would send another instance's
-    // credential to the user-typed address.
-    final String editTimeKey = state.apiKey;
-    final String editTimeModel = state.model;
+    final nextUrl = value.trim();
+    final sameOrigin = sameChatApiOrigin(state.apiBaseUrl, nextUrl);
+    // Never associate an unreadable secret with a different URL on disk.
+    if (!sameOrigin &&
+        (secretReadFailed(SettingsSecretSlot.custom) ||
+            secretReadFailed(SettingsSecretSlot.legacy))) {
+      return false;
+    }
+    // Capture at edit time. Conflict replay must neither borrow a key from
+    // another window nor send the previous provider's key to a new origin.
+    final editTimeKey = sameOrigin ? state.apiKey : '';
+    final editTimeModel = state.model;
     return _update((config) {
-      final String nextUrl = value.trim();
+      final key = sameChatApiOrigin(config.apiBaseUrl, nextUrl)
+          ? editTimeKey
+          : '';
       return config
           .copyWith(
             apiProviderSelection: ApiProviderSelection.custom,
             apiBaseUrl: nextUrl,
             customApiBaseUrl: nextUrl,
-            customApiKey: editTimeKey,
-            apiKey: editTimeKey,
+            customApiKey: key,
+            apiKey: key,
             customModel: editTimeModel,
           )
           .selectReasoningFrom(config);

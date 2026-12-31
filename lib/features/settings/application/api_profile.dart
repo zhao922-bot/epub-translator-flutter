@@ -14,6 +14,7 @@ class ApiProfile {
     this.thinking,
     this.parameters,
     this.maxOutputTokens,
+    this.keyless,
   );
 
   final String name;
@@ -25,6 +26,7 @@ class ApiProfile {
   final ModelThinkingMode thinking;
   final CustomReasoningParameters? parameters;
   final int maxOutputTokens;
+  final bool keyless;
 
   static bool validName(String name) =>
       name.isNotEmpty &&
@@ -49,7 +51,7 @@ class ApiProfile {
         _unsafe.hasMatch(model) ||
         _unsafe.hasMatch(endpoint) ||
         _unsafe.hasMatch(key) ||
-        key.isEmpty ||
+        !config.hasApiCredential ||
         config.maxOutputTokens < 512 ||
         config.maxOutputTokens > 32768 ||
         [
@@ -103,6 +105,7 @@ class ApiProfile {
       config.thinkingMode,
       parameters,
       config.maxOutputTokens,
+      key.isEmpty,
     );
   }
 

@@ -32,6 +32,40 @@ const _translations = {
 };
 
 void main() {
+  test('renamed copy retains full token-saving hits', () async {
+    final fixture = await _Fixture.create();
+    await fixture.writeBook();
+    await fixture.run();
+    final copy = await fixture.source.copy(
+      p.join(fixture.root.path, 'orchard (2).epub'),
+    );
+    final book = await fixture.repository.startJob(
+      inputPath: copy.path,
+      outputDirectory: fixture.root.path,
+      config: fixture.config,
+    );
+    final chapters = book.chapters
+        .map((c) => c.copyWith(includeInTranslation: true))
+        .toList();
+    fixture.adapter.bodyRequests.clear();
+    expect(
+      await countReusableBlocks(
+        cacheStore: fixture.cache,
+        inputPath: copy.path,
+        chapters: chapters,
+        config: fixture.config,
+      ),
+      3,
+    );
+    final run = await fixture.repository.translateChapters(
+      inputPath: copy.path,
+      outputDirectory: fixture.root.path,
+      config: fixture.config,
+      chapters: chapters,
+    );
+    expect(run.job.cachedBlocks, 3);
+    expect(fixture.adapter.bodyRequests, isEmpty);
+  });
   test(
     'offline preflight reads the real cache without writing files',
     () async {

@@ -217,7 +217,7 @@ void main() {
       await controller.setModel('custom-model');
       await controller.applyApiProviderPreset(ApiProviderPreset.deepseek);
       expect(controller.state.apiBaseUrl, 'https://api.deepseek.com');
-      expect(controller.state.model, 'deepseek-v4-flash');
+      expect(controller.state.model, 'deepseek-flash');
 
       await controller.applyApiProviderPreset(ApiProviderPreset.custom);
 

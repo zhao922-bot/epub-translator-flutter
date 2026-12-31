@@ -1,5 +1,7 @@
 import 'package:dio/dio.dart';
 
+import 'api_billing.dart';
+
 /// User-facing error with a primary recovery action.
 class ActionableError {
   const ActionableError({
@@ -39,7 +41,9 @@ class ActionableErrorFactory {
     if (message.trim().isEmpty) return null;
     if (error is DioException) {
       final kind = switch (error.response?.statusCode) {
-        401 || 403 => ActionableErrorKind.openSettings,
+        401 || 402 || 403 || 422 => ActionableErrorKind.openSettings,
+        429 when isApiBillingFailure(429, error.response?.data) =>
+          ActionableErrorKind.openSettings,
         429 => ActionableErrorKind.reduceConcurrency,
         _ => null,
       };
@@ -104,7 +108,9 @@ class ActionableErrorFactory {
     final String text = message;
 
     // Auth / config
-    if (lower.contains('api key') ||
+    if (mentionsBillingDenial(lower) ||
+        RegExp(r'\bhttp\s+(?:402|422)\b').hasMatch(lower) ||
+        lower.contains('api key') ||
         lower.contains('api_key') ||
         lower.contains('401') ||
         lower.contains('unauthorized') ||

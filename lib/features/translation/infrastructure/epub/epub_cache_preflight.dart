@@ -167,6 +167,10 @@ class _EpubCacheContext {
     final style = config.styleProfileEnabled ? confirmedStyleProfile : null;
     final fingerprint = await owner._inputFingerprint(
       inputPath,
+      config: config,
+      selection: selection,
+      style: style,
+      readOnly: true,
       expectedSourceFingerprint: sourceIdentityForChapters(selection)?.sha256,
       cancelToken: owner._run.cancelToken,
     );

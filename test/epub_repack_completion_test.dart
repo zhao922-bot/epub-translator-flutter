@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:archive/archive.dart';
+import 'package:epub_translator_flutter/features/translation/infrastructure/edition_store.dart';
 import 'package:dio/dio.dart';
 import 'package:epub_translator_flutter/features/translation/domain/models/inspected_chapter.dart';
 import 'package:epub_translator_flutter/features/translation/domain/models/job_resume_state.dart';
@@ -52,6 +53,46 @@ class _TerminalSaveFailureCacheStore extends TranslationCacheStore {
 }
 
 void main() {
+  test(
+    'an unreadable committed output cannot silently bind to another edition',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('epub_digest_failure_');
+      addTearDown(() => dir.delete(recursive: true));
+      final translator = EpubChapterTranslator(
+        repacker: _CommittedRepacker(() {
+          dir
+              .listSync()
+              .whereType<File>()
+              .where((file) => file.path.endsWith('.epub'))
+              .single
+              .deleteSync();
+        }),
+      );
+      final result = await translator.translateChapters(
+        inputPath: '${dir.path}/book.epub',
+        outputDirectory: dir.path,
+        config: TranslationConfig.defaults(),
+        chapters: const [
+          InspectedChapter(
+            path: 'empty.xhtml',
+            title: 'Empty',
+            body: '',
+            originalHtml: '<html><body></body></html>',
+            blocks: [],
+            category: ChapterCategory.content,
+            recommendedForTranslation: true,
+            includeInTranslation: true,
+          ),
+        ],
+        cancelToken: CancelToken(),
+      );
+      expect(result.job.status, TranslationJobStatus.completedWithWarnings);
+      await File(result.job.outputPath).writeAsString('replacement');
+      final restored = TranslationJob.fromJson(result.job.toJson());
+      expect(await EditionStore.matchesOutput(restored), isFalse);
+    },
+  );
+
   test('zero-block translation stays completed after output commit', () async {
     final Directory tempDir = await Directory.systemTemp.createTemp(
       'epub_repack_completion_',

@@ -1,17 +1,43 @@
 name: CI
 
 on:
+  workflow_call:
+    inputs:
+      source_sha:
+        required: true
+        type: string
+    outputs:
+      windows_sha:
+        value: ${{ jobs.analyze-and-test.outputs.sha }}
+      android_sha:
+        value: ${{ jobs.android-unit-tests.outputs.sha }}
   push:
     branches: [main, master]
   pull_request:
     branches: [main, master]
 
+permissions:
+  contents: read
+
 jobs:
   analyze-and-test:
     runs-on: windows-latest
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+          persist-credentials: false
+
+      - name: Record the tested commit
+        id: source
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Exercise the publication checks without releasing
+        run: node --test .github/scripts/verify-release-ci.test.cjs
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -21,7 +47,7 @@ jobs:
           cache: true
 
       - name: Pub get
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
 
       - name: Format check
         run: dart format --output=none --set-exit-if-changed lib test tool/build_native.dart tool/verify_native_cache.dart
@@ -91,9 +117,19 @@ jobs:
   android-unit-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+          persist-credentials: false
+
+      - name: Record the tested commit
+        id: source
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -137,7 +173,7 @@ jobs:
           grep -v 'maven\.aliyun\.com' android/build.gradle.kts > android/build.gradle.kts.tmp && mv android/build.gradle.kts.tmp android/build.gradle.kts
 
       - name: Pub get
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
 
       - name: Build Android cache libraries
         run: |

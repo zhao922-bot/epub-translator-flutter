@@ -56,7 +56,7 @@ class _InvalidBodyClient extends TranslationApiClient {
 
 void main() {
   test(
-    'illegal API XML text preserves source in export without paid cache hit',
+    'illegal API XML text cannot replace a prior EPUB or become a paid cache hit',
     () async {
       final dir = await Directory.systemTemp.createTemp('invalid-xml-export-');
       final cacheDir = Directory('${dir.path}/cache');
@@ -85,6 +85,9 @@ void main() {
         }
         final input = File('${dir.path}/source.epub');
         await input.writeAsBytes(ZipEncoder().encodeBytes(archive));
+        final prior = File('${dir.path}/source_translated.epub');
+        final originalBytes = await input.readAsBytes();
+        await prior.writeAsBytes(originalBytes);
         final result =
             await EpubChapterTranslator(
               cacheStore: cache,
@@ -109,9 +112,11 @@ void main() {
             );
         expect(result.job.status, TranslationJobStatus.failed);
         expect(result.job.degradedBlockCount, 1);
-        final output = ZipDecoder().decodeBytes(
-          await File(result.job.outputPath).readAsBytes(),
-        );
+        expect(result.job.hasExportableEpub, isFalse);
+        expect(await File(result.job.outputPath).exists(), isFalse);
+        final preserved = await prior.readAsBytes();
+        expect(preserved, originalBytes);
+        final output = ZipDecoder().decodeBytes(preserved);
         final chapter = utf8.decode(output.find('c.xhtml')!.content);
         expect(chapter, contains('Hello world.'));
         expect(() => validateEpubXmlMarkup(chapter), returnsNormally);

@@ -9,9 +9,74 @@ import 'package:epub_translator_flutter/features/translation/domain/models/trans
 import 'package:epub_translator_flutter/features/translation/domain/repositories/translation_repository.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/repositories/epub_translation_repository.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/translation_cache_store.dart';
+import 'package:epub_translator_flutter/features/translation/infrastructure/translation_review_store.dart';
 import 'real_book_fix_regression_test.dart' as fixture;
 
 void main() {
+  test(
+    'large review uses a bounded index and round-trips edits',
+    () async {
+      final f = fixture.Fixture();
+      await f.init(blocks: 1);
+      addTearDown(f.dispose);
+      final archive = ZipDecoder().decodeBytes(await f.book.readAsBytes());
+      final old = archive.findFile('story.xhtml')!;
+      final markup = utf8.decode(old.content as List<int>);
+      final padding = '0123456789abcdef' * (512 * 1024);
+      archive.addFile(
+        ArchiveFile.string(
+          'story.xhtml',
+          markup.replaceFirst('</head>', '<!--$padding--></head>'),
+        )..compression = CompressionType.none,
+      );
+      await f.book.writeAsBytes(ZipEncoder().encodeBytes(archive));
+      final config = f.config.copyWith(autoApplyVerifiedCorrections: false);
+      final book = await f.repo.startJob(
+        inputPath: f.book.path,
+        outputDirectory: f.dir.path,
+        config: config,
+      );
+      final result = await f.repo.translateChapters(
+        inputPath: f.book.path,
+        outputDirectory: f.dir.path,
+        config: config,
+        chapters: book.chapters,
+      );
+      final path = result.qualityReportPath!;
+      expect(await File(path).length(), lessThan(256 * 1024));
+      final store = const TranslationReviewStore();
+      Future<Map<String, dynamic>> read() =>
+          store.load(path, expectedOutputPath: result.job.outputPath);
+      final report = await read();
+      expect(report['version'], 3);
+      final before = await File(result.job.outputPath).readAsBytes();
+      final blocks = await store.manualBlocks(report);
+      final key = blocks.single['key']!;
+      const edit = '<p>她起初喜极而泣，转眼又忧伤地落下泪来。</p>';
+      final output = await store.export(
+        reportPath: path,
+        baseOutputPath: result.job.outputPath,
+        accepted: {},
+        manualEdits: {key: edit},
+        manuallyReviewed: {key},
+      );
+      final reviewed = ZipDecoder().decodeBytes(
+        await File(output).readAsBytes(),
+      );
+      expect(
+        utf8.decode(reviewed.findFile('story.xhtml')!.content as List<int>),
+        contains('转眼又忧伤'),
+      );
+      expect(await File(result.job.outputPath).readAsBytes(), before);
+      expect((await read())['manualEdits'], {key: edit});
+      final parts = File('$path.bin');
+      expect(await parts.length(), greaterThan(8 * 1024 * 1024));
+      await parts.writeAsBytes([0], flush: true);
+      await expectLater(read(), throwsA(isA<FormatException>()));
+    },
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
+
   test(
     'large book keeps resources, skips low-risk reviews and resumes from a fresh repository',
     () async {

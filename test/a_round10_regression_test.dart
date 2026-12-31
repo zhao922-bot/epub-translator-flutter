@@ -308,6 +308,11 @@ void main() {
             logs.singleWhere((line) => line.contains('new blocks')),
             contains('Translated $successful new blocks'),
           );
+          if (successful == 0) {
+            expect(result.job.hasExportableEpub, isFalse);
+            expect(await File(result.job.outputPath).exists(), isFalse);
+            return;
+          }
           final output = await EpubIsolateWorker.loadArchiveFiles(
             result.job.outputPath,
           );

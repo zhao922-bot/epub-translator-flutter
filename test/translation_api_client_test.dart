@@ -848,6 +848,379 @@ void main() {
     });
   });
 
+  group('physical retry ceiling', () {
+    for (final code in [401, 402, 403, 422, 429, 503, null]) {
+      for (final limit in [1, 3]) {
+        test('HTTP $code cannot exceed $limit attempts', () async {
+          final request = RequestOptions(path: '/chat/completions');
+          final error = DioException(
+            requestOptions: request,
+            type: code == null
+                ? DioExceptionType.receiveTimeout
+                : DioExceptionType.badResponse,
+            response: code == null
+                ? null
+                : Response(
+                    requestOptions: request,
+                    statusCode: code,
+                    data: {
+                      'error': {
+                        'code': code == 422
+                            ? 'invalid_parameter'
+                            : code == 429 || code == 403
+                            ? 'insufficient_quota'
+                            : 'other',
+                      },
+                    },
+                  ),
+          );
+          var calls = 0;
+          await expectLater(
+            client.runRetried<void>(
+              config: TranslationConfig.defaults().copyWith(maxRetries: limit),
+              operation: () async {
+                ++calls;
+                throw error;
+              },
+              retryDelayOverride: Duration.zero,
+            ),
+            throwsA(same(error)),
+          );
+          expect(
+            calls,
+            code == 503
+                ? limit
+                : code == null
+                ? min(limit, 2)
+                : 1,
+          );
+          if (code == 429 || code == 403) {
+            expect(TranslationApiClient.isRateLimitError(error), isFalse);
+            expect(TranslationApiClient.shouldRetryBatchError(error), isFalse);
+            expect(
+              TranslationApiClient.deterministicHttpErrorMessage(
+                error,
+                TranslationConfig.defaults(),
+              ),
+              matches(RegExp('余额|额度|balance|credit')),
+            );
+          }
+        });
+      }
+    }
+    for (final code in [403, 429]) {
+      test(
+        'temporary HTTP $code honors Retry-After within the visible limit',
+        () {
+          final request = RequestOptions(path: '/chat/completions');
+          final err = DioException(
+            requestOptions: request,
+            response: Response(
+              requestOptions: request,
+              statusCode: code,
+              headers: Headers.fromMap({
+                'retry-after': ['1'],
+              }),
+              data: {
+                'error': {'code': 'rate_limit_exceeded'},
+              },
+            ),
+          );
+          expect(TranslationApiClient.isRateLimitError(err), isTrue);
+          final config = TranslationConfig.defaults().copyWith(maxRetries: 2);
+          expect(TranslationApiClient.maxAttemptsForError(config, err), 2);
+          expect(
+            TranslationApiClient.retryDelayForError(config, err, 1),
+            greaterThanOrEqualTo(const Duration(seconds: 1)),
+          );
+        },
+      );
+    }
+  });
+  group('stream completion evidence', () {
+    const frame = 'data: {"choices":[{"delta":{"content":"明天"}}]}\n\n';
+    Future<Map<String, dynamic>> read(String text) =>
+        decodeChatCompletionStream(
+          stream: Stream.value(utf8.encode(text)),
+          contentType: 'text/event-stream',
+        );
+    test(
+      'EOF without any marker and empty streams cannot confirm a reply',
+      () async {
+        for (final text in ['', ': ping\n\n', frame, frame.trim()]) {
+          await expectLater(
+            read(text),
+            throwsA(predicate((e) => e.toString().contains('finish_reason'))),
+          );
+        }
+      },
+    );
+    test('terminal event or explicit finish is sufficient at EOF', () async {
+      expect(
+        client.extractMessageContent(
+          await read(
+            '$frame'
+            'data: [DONE]',
+          ),
+        ),
+        '明天',
+      );
+      for (final reason in [
+        'stop',
+        'end_turn',
+        'eos_token',
+        'length',
+        'content_filter',
+        'refusal',
+      ]) {
+        final body = await read(
+          '$frame'
+          'data: {"choices":[{"delta":{},"finish_reason":"$reason"}]}',
+        );
+        if (['length', 'content_filter', 'refusal'].contains(reason)) {
+          expect(
+            () => client.extractMessageContent(body),
+            throwsA(isA<TranslationParseException>()),
+          );
+        } else {
+          expect(client.extractMessageContent(body), '明天');
+        }
+      }
+    });
+    test('refusal fields cannot be mistaken for a completed answer', () async {
+      final body = await read(
+        '$frame'
+        'data: {"choices":[{"delta":{"refusal":"blocked"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+      );
+      expect(
+        () => client.extractMessageContent(body),
+        throwsA(isA<TranslationParseException>()),
+      );
+      expect(
+        () => client.extractMessageContent({
+          'choices': [
+            {
+              'finish_reason': 'stop',
+              'message': {'content': 'no', 'refusal': 'blocked'},
+            },
+          ],
+        }),
+        throwsA(isA<TranslationParseException>()),
+      );
+    });
+    test('connection reset never confirms a completed stream', () async {
+      Stream<Uint8List> broken() async* {
+        yield utf8.encode(frame);
+        throw const SocketException('reset');
+      }
+
+      await expectLater(
+        decodeChatCompletionStream(stream: broken()),
+        throwsA(isA<SocketException>()),
+      );
+    });
+    for (final mode in ['transient', 'stream', 'truncated', 'single']) {
+      test(
+        'automatic fallback shares the attempt ceiling with $mode',
+        () async {
+          final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+          addTearDown(() => server.close(force: true));
+          var calls = 0;
+          server.listen((r) async {
+            await r.drain<void>();
+            calls++;
+            r.response.headers.contentType = ContentType.json;
+            if (calls == 1 && mode != 'single') {
+              r.response.statusCode = 400;
+              r.response.write(
+                jsonEncode({
+                  'error': {
+                    'param': 'stream_options',
+                    'message': 'unsupported parameter',
+                  },
+                }),
+              );
+            } else if (mode == 'transient' || mode == 'stream') {
+              r.response.statusCode = mode == 'transient' ? 503 : 400;
+              r.response.write(
+                jsonEncode({
+                  'error': {
+                    'message': mode == 'stream'
+                        ? 'stream is unsupported'
+                        : 'service unavailable',
+                  },
+                }),
+              );
+            } else {
+              r.response.write(
+                jsonEncode({
+                  'choices': [
+                    {
+                      'message': {'content': 'partial'},
+                      'finish_reason': 'length',
+                    },
+                  ],
+                }),
+              );
+            }
+            await r.response.close();
+          });
+          final config = TranslationConfig.defaults().copyWith(
+            apiBaseUrl: 'http://127.0.0.1:${server.port}',
+            apiKey: '',
+            useStreamingApi: mode != 'single',
+            maxRetries: mode == 'single' ? 1 : 2,
+          );
+          final dio = client.buildDio(config);
+          addTearDown(() => dio.close(force: true));
+          final run = client.runRetried(
+            config: config,
+            retryDelayOverride: Duration.zero,
+            operation: () => client.postChatCompletionsStream(
+              dio: dio,
+              data: {
+                'max_tokens': 512,
+                'messages': [
+                  {'content': 'check'},
+                ],
+              },
+            ),
+          );
+          if (mode == 'transient' || mode == 'stream') {
+            await expectLater(run, throwsA(isA<DioException>()));
+          } else {
+            final result = await run;
+            expect(
+              () => client.extractMessageContent(result.data),
+              throwsA(isA<TranslationParseException>()),
+            );
+          }
+          expect(calls, config.maxRetries);
+        },
+      );
+    }
+    test(
+      'billing error in connection test keeps the reason, hides the response body',
+      () async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        server.listen((r) async {
+          await r.drain<void>();
+          r.response.statusCode = 429;
+          r.response.headers.contentType = ContentType.json;
+          r.response.write(
+            jsonEncode({
+              'error': {
+                'code': 'insufficient_quota',
+                'message': 'confidential-details',
+              },
+            }),
+          );
+          await r.response.close();
+        });
+        final config = TranslationConfig.defaults().copyWith(
+          apiBaseUrl: 'http://127.0.0.1:${server.port}',
+          apiKey: '',
+        );
+        await expectLater(
+          client.testConnection(config: config),
+          throwsA(
+            predicate(
+              (e) =>
+                  e.toString().contains('429') &&
+                  e.toString().toLowerCase().contains('balance') &&
+                  !e.toString().contains('confidential-details'),
+            ),
+          ),
+        );
+      },
+    );
+    for (final mode in ['usage', 'reject', 'eof', 'unrelated']) {
+      test(
+        'stream usage negotiation $mode counts the tail and never replays content',
+        () async {
+          final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+          addTearDown(() => server.close(force: true));
+          final seen = <Map>[];
+          server.listen((r) async {
+            final payload =
+                jsonDecode(await utf8.decoder.bind(r).join()) as Map;
+            seen.add(payload);
+            if (mode == 'unrelated' || (mode == 'reject' && seen.length == 1)) {
+              r.response.statusCode = 422;
+              r.response.headers.contentType = ContentType.json;
+              r.response.write(
+                jsonEncode({
+                  'error': {
+                    'code': 'unsupported_parameter',
+                    'param': mode == 'unrelated'
+                        ? 'temperature'
+                        : 'stream_options.include_usage',
+                    'message': 'parameter not supported',
+                  },
+                }),
+              );
+            } else {
+              r.response.headers.set('content-type', 'text/event-stream');
+              r.response.add(utf8.encode(frame));
+              if (payload['stream_options']?['include_usage'] == true) {
+                r.response.write(
+                  'data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":3,"total_tokens":13}}\n\n',
+                );
+              }
+              if (mode != 'eof') r.response.write('data: [DONE]\n\n');
+            }
+            await r.response.close();
+          });
+          final dio = client.buildDio(
+            TranslationConfig.defaults().copyWith(
+              apiKey: '',
+              apiBaseUrl: 'http://127.0.0.1:${server.port}',
+              useStreamingApi: true,
+            ),
+          );
+          addTearDown(() => dio.close(force: true));
+          Future<Response> post() => client.postChatCompletionsStream(
+            dio: dio,
+            data: {
+              'messages': [
+                {'content': 'test'},
+              ],
+            },
+          );
+          if (mode == 'eof' || mode == 'unrelated') {
+            await expectLater(
+              client.runRetried(
+                config: TranslationConfig.defaults().copyWith(maxRetries: 3),
+                operation: post,
+                retryDelayOverride: Duration.zero,
+              ),
+              throwsA(anything),
+            );
+            expect(seen, hasLength(1));
+          } else {
+            final reply = await post();
+            expect(client.extractMessageContent(reply.data), '明天');
+            if (mode == 'reject') {
+              await post();
+              expect(seen, hasLength(3));
+              expect(
+                seen.skip(1).every((e) => !e.containsKey('stream_options')),
+                isTrue,
+              );
+            } else {
+              expect(seen, hasLength(1));
+              final metrics = client.metricsFor(dio);
+              expect(metrics.promptTokens + metrics.completionTokens, 13);
+            }
+          }
+          expect(seen.first['stream_options'], {'include_usage': true});
+          expect(seen.every((e) => e['stream'] == true), isTrue);
+        },
+      );
+    }
+  });
+
   group('SSE streaming and ModelCapabilityProfile', () {
     test('dispatches all data lines in a single SSE event', () async {
       final result = await decodeChatCompletionStream(

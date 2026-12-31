@@ -615,6 +615,15 @@ extension _EpubSessionChapters on _EpubTranslationSession {
     final List<ExtractedBlock> translatedBlocks = chapter.blocks
         .map((ExtractedBlock block) => translatedById[block.id] ?? block)
         .toList();
+    if (config.residualQualityCheck &&
+        chapter.category != ChapterCategory.reference) {
+      unchangedProse.addChapter(
+        chapter.path,
+        translatedBlocks,
+        glossary: config.lockedGlossary,
+        degraded: _degradedBlocks,
+      );
+    }
     updatedByPath[chapter.path] = chapter.copyWith(
       blocks: translatedBlocks,
       translatedBody: _previewBodyFromBlocks(translatedBlocks, fallback: ''),

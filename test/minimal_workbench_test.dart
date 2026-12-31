@@ -30,9 +30,12 @@ import 'package:epub_translator_flutter/features/translation/domain/models/trans
 import 'helpers/memory_session_path_store.dart';
 
 class _MemorySettingsStore extends SettingsStore {
+  _MemorySettingsStore({this.systemScale = false});
+  final bool systemScale;
   @override
-  Future<TranslationConfig> load() async =>
-      TranslationConfig.defaults().copyWith(textScale: 1.3);
+  Future<TranslationConfig> load() async => systemScale
+      ? TranslationConfig.defaults()
+      : TranslationConfig.defaults().copyWith(textScale: 1.3);
 
   @override
   Future<void> save(
@@ -76,9 +79,11 @@ class _MemoryJobHistoryStore extends JobHistoryStore {
   }
 }
 
-Widget _app() => ProviderScope(
+Widget _app({bool systemScale = false}) => ProviderScope(
   overrides: <Override>[
-    settingsStoreProvider.overrideWithValue(_MemorySettingsStore()),
+    settingsStoreProvider.overrideWithValue(
+      _MemorySettingsStore(systemScale: systemScale),
+    ),
     sessionPathStoreProvider.overrideWithValue(MemorySessionPathStore()),
     jobHistoryStoreProvider.overrideWithValue(_MemoryJobHistoryStore()),
   ],
@@ -542,4 +547,126 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+  testWidgets('empty preview opens the picker once but keeps a pending input', (
+    tester,
+  ) async {
+    _viewport(tester, const Size(640, 320));
+    appRouter.go('/preview');
+    addTearDown(() => appRouter.go('/'));
+    var calls = 0;
+    late TranslationDashboardController controller;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          settingsStoreProvider.overrideWithValue(_MemorySettingsStore()),
+          translationDashboardProvider.overrideWith(
+            (ref) => controller = TranslationDashboardController(
+              repository: ref.read(translationRepositoryProvider),
+              epubPickerOverride: ({onWindowsNotice}) async {
+                calls++;
+                return null;
+              },
+            ),
+          ),
+        ],
+        child: const EpubTranslatorApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.upload_file_outlined));
+    await tester.pumpAndSettle();
+    expect(calls, 1);
+    expect(appRouter.routeInformationProvider.value.uri.path, '/');
+    controller.setInputPath('pending.epub');
+    appRouter.go('/preview');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.arrow_back));
+    await tester.pumpAndSettle();
+    expect(calls, 1);
+    expect(appRouter.routeInformationProvider.value.uri.path, '/');
+  });
+  group('viewport regression', () {
+    setUpAll(() async {
+      final icons = FontLoader('MaterialIcons')
+        ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
+      await icons.load();
+      for (final pair in [
+        ('Segoe UI', 'segoeui.ttf'),
+        ('Microsoft YaHei UI', 'msyh.ttc'),
+        ('Microsoft YaHei', 'msyh.ttc'),
+      ]) {
+        final font = File('C:/Windows/Fonts/${pair.$2}');
+        if (!font.existsSync()) continue;
+        final loader = FontLoader(pair.$1)
+          ..addFont(Future.value(ByteData.sublistView(font.readAsBytesSync())));
+        await loader.load();
+      }
+    });
+    for (final locale in ['en', 'zh']) {
+      for (final size in [
+        const Size(320, 640),
+        const Size(360, 780),
+        const Size(780, 360),
+        const Size(1024, 720),
+        const Size(640, 320),
+        const Size(800, 400),
+        const Size(1280, 720),
+      ]) {
+        for (final scale in [1.0, 1.5, 2.0]) {
+          testWidgets(
+            'screen matrix $locale ${size.width}x${size.height} scale=$scale',
+            (tester) async {
+              _viewport(tester, size);
+              tester.platformDispatcher.localeTestValue = Locale(locale);
+              tester.platformDispatcher.textScaleFactorTestValue = scale;
+              addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+              addTearDown(
+                tester.platformDispatcher.clearTextScaleFactorTestValue,
+              );
+              appRouter.go('/');
+              await tester.pumpWidget(_app(systemScale: true));
+              await tester.pumpAndSettle();
+              for (final route in AppRoute.values) {
+                appRouter.go(route.path);
+                await tester.pumpAndSettle();
+                final shell = tester.element(find.byType(AppShell).first);
+                expect(Localizations.localeOf(shell).languageCode, locale);
+                expect(
+                  MediaQuery.textScalerOf(shell).scale(10.0),
+                  closeTo(10 * scale, .01),
+                );
+                expect(tester.takeException(), isNull, reason: route.name);
+                if (route == AppRoute.preview) {
+                  final choose = find.byIcon(Icons.upload_file_outlined);
+                  final button = find.ancestor(
+                    of: choose,
+                    matching: find.byWidgetPredicate((w) => w is FilledButton),
+                  );
+                  final bounds = tester.getRect(button);
+                  final body = tester.getRect(find.byKey(PageScaffold.bodyKey));
+                  expect(
+                    body.contains(bounds.center),
+                    isTrue,
+                    reason: 'Preview action must be visible without scrolling',
+                  );
+                  expect(
+                    bounds.bottom,
+                    lessThanOrEqualTo(body.bottom + 0.5),
+                    reason: 'Do not clip the bottom of the button',
+                  );
+                  expect(
+                    choose.hitTestable(),
+                    findsOneWidget,
+                    reason: 'Open EPUB must be reachable',
+                  );
+                }
+              }
+              appRouter.go('/');
+              await tester.pumpAndSettle();
+            },
+          );
+        }
+      }
+    }
+  });
 }

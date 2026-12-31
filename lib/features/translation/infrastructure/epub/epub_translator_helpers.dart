@@ -91,12 +91,85 @@ extension _EpubTranslatorHelpers on EpubChapterTranslator {
     String inputPath, {
     String? expectedSourceFingerprint,
     required CancelToken cancelToken,
-  }) => _EpubTranslatorPaths.inputFingerprint(
-    inputPath,
-    expectedSourceFingerprint: expectedSourceFingerprint,
-    cancelToken: cancelToken,
-    throwIfCancelled: _run.throwIfCancelled,
-  );
+    required TranslationConfig config,
+    required List<InspectedChapter> selection,
+    required TranslationStyleProfile? style,
+    bool readOnly = false,
+  }) async {
+    final ids = await _EpubTranslatorPaths.inputFingerprints(
+      inputPath,
+      expectedSourceFingerprint: expectedSourceFingerprint,
+      cancelToken: cancelToken,
+      throwIfCancelled: _run.throwIfCancelled,
+    );
+    // New books use archive content, independent of picker renames. On
+    // upgrade, retain a matching legacy checkpoint and its
+    // paid rows. Remember that choice without storing additional paths.
+    if (_cacheStore.runtimeType != TranslationCacheStore) return ids.content;
+    String keyFor(String id) => _jobKey(
+      inputFingerprint: id,
+      config: config,
+      chapters: selection,
+      confirmedStyleProfile: style,
+    );
+    final contentKey = keyFor(ids.content);
+    final alias = sha256
+        .convert(utf8.encode('legacy-source-v1|$contentKey'))
+        .toString();
+    final saved = await _artifactCache.read(alias);
+    final old = saved?['fingerprint'];
+    if (saved?['source'] == ids.content &&
+        old is String &&
+        RegExp(r'^[0-9a-f]{64}$').hasMatch(old)) {
+      return old;
+    }
+    final blocks = selection.fold<int>(0, (sum, c) => sum + c.blocks.length);
+    bool matches(JobResumeState? state, String id) =>
+        state != null &&
+        state.inputFingerprint == id &&
+        state.matchesRun(
+          key: keyFor(id),
+          fingerprint: id,
+          files: selection.length,
+          blocks: blocks,
+        );
+    Future<String> remember(String id) async {
+      if (!readOnly) {
+        await _artifactCache.write(alias, {
+          'source': ids.content,
+          'fingerprint': id,
+        });
+      }
+      return id;
+    }
+
+    try {
+      // Prefer a completed migration or a new-format run before considering
+      // old paths. No lookup of a source file outside the active selection.
+      if (matches(await _cacheStore.loadJobState(contentKey), ids.content)) {
+        return ids.content;
+      }
+      if (matches(
+        await _cacheStore.loadJobState(keyFor(ids.legacy)),
+        ids.legacy,
+      )) {
+        return await remember(ids.legacy);
+      }
+      await for (final state in _cacheStore.priorJobIdentities()) {
+        _run.throwIfCancelled();
+        final id = _EpubTranslatorPaths.sourceFingerprint(
+          ids.contentHash,
+          legacyPath: state.inputPath,
+        );
+        if (matches(state, id)) return await remember(id);
+      }
+    } on FileSystemException {
+      // Optional legacy metadata must not prevent a new-format cache hit.
+    } on FormatException {
+      // An invalid checkpoint cannot establish a previous cache identity.
+    }
+    return ids.content;
+  }
 
   String _jobKey({
     required String inputFingerprint,

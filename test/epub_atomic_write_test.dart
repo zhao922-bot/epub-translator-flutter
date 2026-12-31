@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:async';
 
 import 'package:archive/archive.dart';
+import 'package:epub_translator_flutter/features/translation/infrastructure/epub_output_recovery.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/epub_isolate_worker.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as path;
@@ -22,6 +23,64 @@ void main() {
       }
     });
 
+    for (final suffix in [
+      '',
+      '.quality.json',
+      '.quality.json.bin',
+      '.diagnostics.json',
+    ]) {
+      test('a late edition or report reserves its name: "$suffix"', () async {
+        final output = File(path.join(tempDir.path, 'same.epub'));
+        final prior = File('${output.path}$suffix');
+        await prior.writeAsString('PRIOR');
+        final temp = File('${output.path}.tmp.new');
+        await temp.writeAsString('NEW');
+        late String spare;
+        try {
+          await EpubOutputRecovery.commitTempFile(
+            temp,
+            output,
+            requireNewOutput: true,
+          );
+          fail('Conflicting output was accepted.');
+        } on OutputFileRecoveryException catch (error) {
+          spare = error.tempFilePath;
+        }
+        expect(await prior.readAsString(), 'PRIOR');
+        expect(await output.exists(), suffix.isEmpty);
+        expect(await File(spare).readAsString(), 'NEW');
+      });
+    }
+    test(
+      'two translators racing for one name preserve both payloads',
+      () async {
+        final output = File(path.join(tempDir.path, 'same.epub'));
+        Future<File> commit(String text) async {
+          final temp = File('${output.path}.tmp.$text');
+          await temp.writeAsString(text);
+          try {
+            expect(
+              await EpubOutputRecovery.commitTempFile(
+                temp,
+                output,
+                requireNewOutput: true,
+              ),
+              isTrue,
+            );
+            return output;
+          } on OutputFileRecoveryException catch (error) {
+            return File(error.tempFilePath);
+          }
+        }
+
+        final files = await Future.wait([commit('A'), commit('B')]);
+        expect(files.where((file) => file.path == output.path), hasLength(1));
+        expect(await Future.wait(files.map((file) => file.readAsString())), [
+          'A',
+          'B',
+        ]);
+      },
+    );
     test(
       'cancelled competing process cannot restore A backup over A output',
       () async {

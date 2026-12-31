@@ -1,6 +1,12 @@
 enum ChapterCategory { content, frontMatter, backMatter, reference, ancillary }
 
-enum BlockWarningReason { fallback, unreviewed, consistency, suggestion }
+enum BlockWarningReason {
+  fallback,
+  unreviewed,
+  consistency,
+  suggestion,
+  unchanged,
+}
 
 /// Identity of the exact archive bytes used to inspect a chapter.
 class EpubSourceIdentity {

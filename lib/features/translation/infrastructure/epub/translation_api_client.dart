@@ -9,6 +9,7 @@ import 'package:dio/io.dart';
 
 import '../../../../shared/localization/app_messages.dart';
 
+import '../../domain/models/api_billing.dart';
 import '../../domain/models/chat_api_endpoint.dart';
 import '../../domain/models/translation_config.dart';
 import '../../domain/repositories/translation_repository.dart';
@@ -96,6 +97,30 @@ enum ProxySettingError {
   unsupportedScheme,
 }
 
+/// The first call, protocol fallbacks and subsequent retries for one request
+/// share a limit. Scope it to an async operation, never to a shared Dio client
+/// where concurrent translations would consume each other's attempts.
+class ChatRequestAttempts {
+  ChatRequestAttempts(int limit) : _limit = max(1, limit);
+  final int _limit;
+  int _used = 1;
+  int get used => _used;
+  static final Object _zoneKey = Object();
+
+  static ChatRequestAttempts forClient(Dio dio) =>
+      Zone.current[_zoneKey] as ChatRequestAttempts? ??
+      ChatRequestAttempts(dio.options.extra['attemptLimit'] as int? ?? 3);
+
+  Future<T> run<T>(Future<T> Function() operation) =>
+      runZoned(operation, zoneValues: {_zoneKey: this});
+
+  bool takeNext() {
+    if (_used >= _limit) return false;
+    _used += 1;
+    return true;
+  }
+}
+
 /// OpenAI-compatible chat client with retry / rate-limit handling.
 class TranslationApiClient {
   const TranslationApiClient({this.sharedRateLimitDelayOverride});
@@ -162,9 +187,12 @@ class TranslationApiClient {
           'reasoningModel': capabilities.needsReasoningHeadroom,
           'maxOutputTokens': config.maxOutputTokens.clamp(512, 32768),
           'useStreamingApi': config.useStreamingApi,
+          'chineseErrors': config.uiLanguage == UiLanguage.chinese,
+          'attemptLimit': max(1, config.maxRetries),
         },
         headers: <String, String>{
-          'Authorization': 'Bearer ${config.apiKey}',
+          if (config.apiKey.trim().isNotEmpty)
+            'Authorization': 'Bearer ${config.apiKey.trim()}',
           'Content-Type': 'application/json',
           'Connection': 'keep-alive',
           'User-Agent': 'epub-translator-flutter/1.0',
@@ -437,9 +465,12 @@ class TranslationApiClient {
     return false;
   }
 
+  static bool isNormalFinish(Object? value) =>
+      value == 'stop' || value == 'end_turn' || value == 'eos_token';
+
   Future<String> testConnection({required TranslationConfig config}) async {
     if (config.apiBaseUrl.trim().isEmpty ||
-        config.apiKey.trim().isEmpty ||
+        !config.hasApiCredential ||
         config.model.trim().isEmpty) {
       throw const MissingApiConfigurationException();
     }
@@ -505,6 +536,11 @@ class TranslationApiClient {
       }
       final int? statusCode = error.response?.statusCode;
       final String host = Uri.parse(normalizedBaseUrl(config.apiBaseUrl)).host;
+      if (_isBillingFailure(error)) {
+        throw StateError(
+          'Connection test failed for $host with HTTP $statusCode. Insufficient balance.',
+        );
+      }
       throw StateError(
         'Connection test failed for $host${statusCode != null ? ' with HTTP $statusCode' : ''}: ${error.message}',
       );
@@ -600,8 +636,10 @@ class TranslationApiClient {
         (kind != 'probe' &&
             (dio.options.extra['useStreamingApi'] as bool? ?? false));
     bool streamingActive = wantStream;
+    final attempts = ChatRequestAttempts.forClient(dio);
     for (var attempt = 0; ; attempt++) {
       final response = await _postChatRequestWithStreamFallback(
+        attempts: attempts,
         dio: dio,
         endpoint: endpoint,
         request: request,
@@ -631,7 +669,8 @@ class TranslationApiClient {
           kind == 'semanticEquivalence' ||
           kind == 'semanticVerification' ||
           attempt == 1 ||
-          budget >= cap) {
+          budget >= cap ||
+          !attempts.takeNext()) {
         return response;
       }
       // Reasoning-only truncation needs room for visible output, not just a
@@ -733,6 +772,7 @@ class TranslationApiClient {
   }
 
   Future<Response<dynamic>> _postChatRequestWithStreamFallback({
+    required ChatRequestAttempts attempts,
     required Dio dio,
     required Uri endpoint,
     required Map<String, dynamic> request,
@@ -744,6 +784,7 @@ class TranslationApiClient {
   }) async {
     Future<Response<dynamic>> postBuffered() {
       request.remove('stream');
+      request.remove('stream_options');
       return _postPhysicalAttempt(
         dio: dio,
         request: request,
@@ -759,7 +800,17 @@ class TranslationApiClient {
     }
 
     if (!streaming) return postBuffered();
-    final streamedPayload = <String, dynamic>{...request, 'stream': true};
+    final allowUsage =
+        !request.containsKey('stream_options') &&
+        dio.options.extra['streamUsageUnavailable'] != true;
+    final streamedPayload = <String, dynamic>{
+      ...request,
+      'stream': true,
+      if (allowUsage) 'stream_options': {'include_usage': true},
+    };
+    final chinese = dio.options.extra['chineseErrors'] == true;
+    var accepted = false;
+    var receivedContent = false;
     Map<String, dynamic>? partialUsage;
     try {
       return await _postPhysicalAttempt(
@@ -784,6 +835,7 @@ class TranslationApiClient {
             final response = await _materializeErrorBody(error.response);
             throw error.copyWith(response: response);
           }
+          accepted = true;
           final body = rawResponse.data;
           final assembled = body == null
               ? <String, dynamic>{}
@@ -793,7 +845,10 @@ class TranslationApiClient {
                     Headers.contentTypeHeader,
                   ),
                   cancelToken: cancelToken,
-                  onContentDelta: onStreamDelta,
+                  onContentDelta: (delta) {
+                    receivedContent = true;
+                    onStreamDelta?.call(delta);
+                  },
                   onUsage: (usage) => partialUsage = usage,
                 );
           return Response<dynamic>(
@@ -806,9 +861,49 @@ class TranslationApiClient {
           );
         },
       );
-    } on DioException catch (error) {
-      if (error.response?.statusCode == 400 &&
-          _errorMentionsUnsupportedStream(error.response?.data)) {
+    } on IncompleteChatStreamException catch (error) {
+      throw IncompleteChatStreamException(
+        interrupted: error.interrupted,
+        chinese: chinese,
+      );
+    } catch (error) {
+      if (cancelToken?.isCancelled == true || isCancelError(error)) rethrow;
+      if (receivedContent) {
+        throw IncompleteChatStreamException(
+          interrupted: true,
+          chinese: chinese,
+        );
+      }
+      if (accepted ||
+          error is! DioException ||
+          !const {400, 422}.contains(error.response?.statusCode) ||
+          _isBillingFailure(error)) {
+        rethrow;
+      }
+      final data = error.response?.data;
+      if (_mentionsUsageOption(data)) {
+        if (!allowUsage ||
+            !_isParameterRejection(data) ||
+            !attempts.takeNext()) {
+          rethrow;
+        }
+        // Only retry a rejected parameter, before any answer. Keep streaming
+        // and cache the capability on this client, never across endpoints.
+        dio.options.extra['streamUsageUnavailable'] = true;
+        return _postChatRequestWithStreamFallback(
+          attempts: attempts,
+          dio: dio,
+          endpoint: endpoint,
+          request: request,
+          kind: kind,
+          streaming: true,
+          cancelToken: cancelToken,
+          onStreamDelta: onStreamDelta,
+          onStreamUnsupported: onStreamUnsupported,
+        );
+      }
+      if (_errorMentionsUnsupportedStream(error.response?.data) &&
+          attempts.takeNext()) {
         onStreamUnsupported?.call();
         return postBuffered();
       }
@@ -940,6 +1035,28 @@ class TranslationApiClient {
     );
   }
 
+  static String _parameterError(Object? data) {
+    final error = data is Map ? data['error'] ?? data : data;
+    return (error is Map
+            ? [
+                error['param'],
+                error['code'],
+                error['type'],
+                error['message'],
+                error['detail'],
+              ].join(' ')
+            : error?.toString() ?? '')
+        .toLowerCase();
+  }
+
+  static bool _mentionsUsageOption(Object? data) => RegExp(
+    r'\b(stream_options|include_usage)\b',
+  ).hasMatch(_parameterError(data));
+
+  static bool _isParameterRejection(Object? data) => RegExp(
+    'unsupported|not support|not allowed|unknown|unrecognized|unexpected|invalid|extra_forbidden|extra inputs|不支持',
+  ).hasMatch(_parameterError(data));
+
   static bool _errorMentionsUnsupportedStream(dynamic body) {
     final String raw = switch (body) {
       Map m when m['error'] is Map =>
@@ -965,13 +1082,16 @@ class TranslationApiClient {
     int? maxAttemptsOverride,
     void Function()? throwIfCancelled,
   }) async {
-    for (int attempt = 1; ; attempt += 1) {
+    final attempts = ChatRequestAttempts(
+      min(config.maxRetries, maxAttemptsOverride ?? config.maxRetries),
+    );
+    while (true) {
       try {
         throwIfCancelled?.call();
         if (cancelToken?.isCancelled ?? false) {
           throw const TranslationCancelledException();
         }
-        return await operation();
+        return await attempts.run(operation);
       } catch (error, stackTrace) {
         if (error is TranslationBookBudgetException) rethrow;
         if (error is TranslationCancelledException || isCancelError(error)) {
@@ -981,9 +1101,10 @@ class TranslationApiClient {
         // when it changed while the failed request was completing.
         throwIfCancelled?.call();
         final bool retryable = shouldRetry?.call(error) ?? true;
-        final int maxAttempts =
-            maxAttemptsOverride ?? maxAttemptsForError(config, error);
-        if (!retryable || attempt >= maxAttempts) {
+        final attempt = attempts.used;
+        if (!retryable ||
+            attempt >= maxAttemptsForError(config, error) ||
+            !attempts.takeNext()) {
           Error.throwWithStackTrace(error, stackTrace);
         }
         final Duration retryDelay =
@@ -1070,9 +1191,7 @@ class TranslationApiClient {
     // validates, caches, or displays the content. Older compatible gateways
     // sometimes omit this field; retain their existing behavior.
     final dynamic finishReason = firstChoice['finish_reason'];
-    if (finishReason != null &&
-        finishReason != 'stop' &&
-        finishReason != 'eos_token') {
+    if (finishReason != null && !isNormalFinish(finishReason)) {
       throw TranslationParseException(
         'finish_reason=${_safeFinishReason(finishReason)}: Translation API response did not finish normally. '
         '${finishReason == 'length' ? 'Increase the output token limit or reduce reasoning effort in settings.' : ''}',
@@ -1084,6 +1203,12 @@ class TranslationApiClient {
       );
     }
     final dynamic rawMessage = firstChoice['message'];
+    if (rawMessage is Map && rawMessage['refusal'] != null) {
+      throw const TranslationParseException(
+        'The provider refused this response.',
+        failure: TranslationResponseFailure.blocked,
+      );
+    }
     if (rawMessage is! Map<String, dynamic>) {
       throw const TranslationParseException(
         'Translation API response message is not a JSON object.',
@@ -1550,11 +1675,8 @@ class TranslationApiClient {
   /// Re-sending the same request cannot fix them, so callers must fail
   /// fast instead of burning retry attempts.
   ///
-  /// A 403 is only deterministic when it is genuinely a permission problem:
-  /// some gateways report rate limiting as 403 instead of 429. When the
-  /// response carries a `Retry-After` header or the body mentions rate
-  /// limiting / quota exhaustion, the error counts as a rate limit
-  /// ([isRateLimitError]) and takes the retry path instead of failing fast.
+  /// Some gateways use 403 for temporary throttling. Explicit billing
+  /// failures are final even when the status is 429 or Retry-After is set.
   static bool isDeterministicHttpError(Object error) {
     if (error is DioException && error.error is ProxyAuthenticationException) {
       return true;
@@ -1562,7 +1684,9 @@ class TranslationApiClient {
     final int? statusCode = error is DioException
         ? error.response?.statusCode
         : null;
-    if (statusCode == 400 ||
+    if (_isBillingFailure(error) ||
+        statusCode == 400 ||
+        statusCode == 422 ||
         statusCode == 402 ||
         statusCode == 401 ||
         statusCode == 404 ||
@@ -1587,7 +1711,16 @@ class TranslationApiClient {
         : null;
     final AppStrings strings = AppStrings(config.uiLanguage);
     final String host = _diagnosticHost(config);
+    if (_isBillingFailure(error)) {
+      return strings.isChinese
+          ? 'HTTP $statusCode，$host 账户余额或可用额度不足。已停止重试，请检查账单。已完成内容保留在缓存中。'
+          : 'HTTP $statusCode from $host. Insufficient balance or available credit. Retries stopped. Check billing. Completed work remains cached.';
+    }
     switch (statusCode) {
+      case 422:
+        return strings.isChinese
+            ? 'HTTP 422，$host 拒绝了请求参数，请核对模型和接口设置。'
+            : 'HTTP 422 from $host. Check the model and request parameters.';
       case 400:
         return 'HTTP 400 from $host. The provider rejected the request itself (often a context limit or content filter); it will not succeed by retrying. Try a smaller chunk size or check the request content.';
       case 401:
@@ -1638,30 +1771,30 @@ class TranslationApiClient {
     // per-block fallback. Validation failures on a well-formed reply
     // (wrong ids, residual-quality gate, empty block) are often transient
     // and keep the normal batch retry policy.
-    if (error is TranslationParseException ||
+    if (error is IncompleteChatStreamException ||
+        error is TranslationParseException ||
         error is NonTranslationReplyException) {
       return false;
     }
     return error is! DioException || !shouldFallbackBatchDioException(error);
   }
 
+  static bool _isBillingFailure(Object error) =>
+      error is DioException &&
+      isApiBillingFailure(error.response?.statusCode, error.response?.data);
+
   static bool isRateLimitError(Object error) {
     if (error is! DioException) {
       return false;
     }
-    if (error.response?.statusCode == 429) {
-      return true;
-    }
-    // Some gateways signal rate limiting with 403 instead of 429 (often
-    // with a Retry-After header or a "quota exceeded" style body). Those
-    // must be retried, not treated as deterministic configuration errors.
+    if (_isBillingFailure(error)) return false;
+    if (error.response?.statusCode == 429) return true;
+    // Gateways sometimes signal temporary throttling with 403.
     return error.response?.statusCode == 403 &&
         _looksLikeRateLimitResponse(error);
   }
 
-  /// True when a 403 response carries the hallmarks of rate limiting: a
-  /// `Retry-After` header, or a body mentioning rate limits / quota
-  /// exhaustion (case-insensitive).
+  /// A transient 403 must carry Retry-After or a throttling signal.
   static bool _looksLikeRateLimitResponse(DioException error) {
     final String? retryAfter = error.response?.headers
         .value('retry-after')
@@ -1673,23 +1806,17 @@ class TranslationApiClient {
     return body.contains('rate limit') ||
         body.contains('rate-limit') ||
         body.contains('ratelimit') ||
-        body.contains('rate_limited') ||
-        body.contains('quota') ||
+        body.contains('rate_limit') ||
         body.contains('too many requests');
   }
 
   static int maxAttemptsForError(TranslationConfig config, Object error) {
-    if (error is DioException &&
-        (error.error is ProxyAuthenticationException ||
-            error.response?.statusCode ==
-                HttpStatus.proxyAuthenticationRequired)) {
+    if (isDeterministicHttpError(error) ||
+        error is IncompleteChatStreamException) {
       return 1;
     }
     final int normalMaxAttempts = max(1, config.maxRetries);
     if (error is NonTranslationReplyException) return min(normalMaxAttempts, 2);
-    if (isRateLimitError(error)) {
-      return max(normalMaxAttempts, 8);
-    }
     // A connection, send, or receive timeout means the endpoint did not
     // become usable within the configured window. Retrying the same request
     // four or more times can block the whole EPUB for many minutes; one

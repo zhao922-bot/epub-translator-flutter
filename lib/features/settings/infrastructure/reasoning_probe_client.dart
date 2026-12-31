@@ -22,11 +22,8 @@ class ReasoningProbeClient {
 
   static ProbeInputProblem? problem(TranslationConfig config) {
     try {
-      final uri = const TranslationApiClient().validatedBaseUri(
-        config.apiBaseUrl,
-      );
-      if (config.apiKey.trim().isEmpty &&
-          !const {'127.0.0.1', 'localhost', '::1'}.contains(uri.host)) {
+      const TranslationApiClient().validatedBaseUri(config.apiBaseUrl);
+      if (!config.hasApiCredential) {
         return ProbeInputProblem.key;
       }
       if (RegExp(r'[\x00-\x1f\x7f]').hasMatch(config.apiKey.trim())) {
@@ -216,7 +213,7 @@ class ReasoningProbeClient {
     if (finish == 'length' || finish == 'max_tokens') {
       return const ProbeSample.failure(ProbeIssue.truncated);
     }
-    if (!const {'stop', 'end_turn'}.contains(finish) ||
+    if (!TranslationApiClient.isNormalFinish(finish) ||
         message is! Map ||
         message['content'] is! String ||
         (message['content'] as String).trim().isEmpty ||
@@ -246,8 +243,40 @@ class ReasoningProbeClient {
     if (tokens >= ProbePlan.outputLimit) {
       return const ProbeSample.failure(ProbeIssue.truncated);
     }
-    final total = usage['total_tokens'];
-    if ((total is int && total < tokens) ||
+    // An explicit zero is evidence only when the counters are coherent.
+    // A gateway need not return every counter. Check each one it does send.
+    for (final name in const [
+      'prompt_tokens',
+      'input_tokens',
+      'completion_tokens',
+      'output_tokens',
+      'total_tokens',
+    ]) {
+      if (!usage.containsKey(name)) continue;
+      final value = usage[name];
+      if (value is! int || value < 0) {
+        return const ProbeSample.failure(ProbeIssue.inconsistentUsage);
+      }
+    }
+    final input = (usage['prompt_tokens'] ?? usage['input_tokens']) as int?;
+    final output =
+        (usage['completion_tokens'] ?? usage['output_tokens']) as int?;
+    final total = usage['total_tokens'] as int?;
+    if ((usage['output_tokens'] != null && usage['output_tokens'] != output) ||
+        (usage['input_tokens'] != null && usage['input_tokens'] != input) ||
+        // A non-empty answer requires some output. If all three counters
+        // exist, they must describe the same request.
+        output == 0 ||
+        total == 0 ||
+        (output != null && output < tokens) ||
+        (total != null &&
+            input != null &&
+            (total <= input || (output != null && total - input != output))) ||
+        (total != null &&
+            (total < tokens ||
+                total < (output ?? 0) ||
+                (input != null &&
+                    (input > total || total - input < (output ?? tokens))))) ||
         (tokens == 0 &&
             ['reasoning_content', 'reasoning'].any(
               (key) =>

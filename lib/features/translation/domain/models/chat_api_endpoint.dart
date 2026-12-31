@@ -1,3 +1,38 @@
+/// Only an unambiguous, valid web origin can carry a credential between edits.
+/// Do not put a path, user info or query string in a confirmation dialog.
+String? chatApiOrigin(String input) {
+  if (RegExp(
+    r'[\s\\：／。．\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]',
+  ).hasMatch(input.trim())) {
+    return null;
+  }
+  try {
+    final uri = normalizedChatApiBaseUri(input);
+    if (uri == null ||
+        !const {'http', 'https'}.contains(uri.scheme) ||
+        uri.host.isEmpty ||
+        uri.port < 1 ||
+        uri.port > 65535 ||
+        uri.userInfo.isNotEmpty) {
+      return null;
+    }
+    return uri.origin;
+  } on FormatException {
+    return null;
+  }
+}
+
+bool sameChatApiOrigin(String original, String next) {
+  final origin = chatApiOrigin(original);
+  return origin != null && origin == chatApiOrigin(next);
+}
+
+bool isLoopbackApi(String value) {
+  final origin = chatApiOrigin(value);
+  return origin != null &&
+      const {'localhost', '127.0.0.1', '::1'}.contains(Uri.parse(origin).host);
+}
+
 /// Canonical base URI used by the Chat Completions transport and its registry.
 Uri? normalizedChatApiBaseUri(String value) {
   final trimmed = value.trim();

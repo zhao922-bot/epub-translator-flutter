@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../shared/localization/app_strings.dart';
 import '../../../translation/application/translation_dashboard_controller.dart';
 import '../../../translation/domain/models/api_provider_preset.dart';
+import '../../../translation/domain/models/chat_api_endpoint.dart';
 import '../../../translation/domain/models/translation_config.dart';
 import '../../application/api_profile_service.dart';
 import '../../application/custom_endpoint_template.dart';
@@ -42,6 +43,59 @@ class SettingsApiSectionState extends ConsumerState<SettingsApiSection> {
           field.commitPending(),
     ]);
     return results.every((succeeded) => succeeded);
+  }
+
+  Future<bool> _commitBaseUrl(String value) async {
+    if (!mounted) return false;
+    final controller = ref.read(settingsProvider.notifier);
+    await controller.ready;
+    if (!mounted) return false;
+    final config = ref.read(settingsProvider);
+    final oldOrigin = chatApiOrigin(config.apiBaseUrl);
+    final nextOrigin = chatApiOrigin(value);
+    final changing = oldOrigin == null || oldOrigin != nextOrigin;
+    if (changing &&
+        (config.apiKey.isNotEmpty || config.customApiKey.isNotEmpty)) {
+      // Wait for a valid address before asking about an unfinished edit.
+      if (value.trim().isNotEmpty && nextOrigin == null) return false;
+      final strings = ref.read(appStringsProvider);
+      final field = _connectionFields[0].currentState;
+      final change = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: Text(strings.isChinese ? '更换接口地址？' : 'Change API endpoint?'),
+          content: Text(
+            strings.endpointChangeWithoutKey(oldOrigin, nextOrigin),
+          ),
+          actions: [
+            TextButton(
+              key: const ValueKey('endpoint-cancel'),
+              onPressed: () => Navigator.of(dialog).pop(false),
+              child: Text(strings.cancelRun),
+            ),
+            FilledButton(
+              key: const ValueKey('endpoint-without-key'),
+              onPressed: () => Navigator.of(dialog).pop(true),
+              child: Text(
+                strings.isChinese
+                    ? '切换并清空自定义密钥'
+                    : 'Switch and clear custom key',
+              ),
+            ),
+          ],
+        ),
+      );
+      if (!mounted) return false;
+      final current = ref.read(settingsProvider);
+      if (change != true ||
+          !config.sameModelConnection(current) ||
+          config.customApiKey != current.customApiKey ||
+          ref.read(translationDashboardProvider).isRunActive) {
+        field?.discardEdit(value);
+        return false;
+      }
+    }
+    return controller.setApiBaseUrl(value);
   }
 
   Future<void> _selectProvider(ApiProviderPreset preset) async {
@@ -328,12 +382,19 @@ class SettingsApiSectionState extends ConsumerState<SettingsApiSection> {
                 : null,
             readOnly: _committingConnectionFields,
             value: config.apiBaseUrl,
-            onChanged: controller.setApiBaseUrl,
-            onCommit: controller.setApiBaseUrl,
+            onChanged: _commitBaseUrl,
+            onCommit: _commitBaseUrl,
             resetKey: config.providerRevision,
             enabled: !isRunActive,
             decoration: InputDecoration(
               labelText: strings.baseUrl,
+              helperText:
+                  chatApiOrigin(config.apiBaseUrl)?.startsWith('http://') ==
+                          true &&
+                      !isLoopbackApi(config.apiBaseUrl)
+                  ? strings.insecureEndpointWarning
+                  : null,
+              helperMaxLines: 3,
               errorMaxLines: 4,
               prefixIcon: const Icon(Icons.cloud_outlined),
               isDense: true,
@@ -357,9 +418,7 @@ class SettingsApiSectionState extends ConsumerState<SettingsApiSection> {
               labelText: strings.apiKey,
               helperText: config.apiKeyReadFailed
                   ? strings.credentialReadFailed
-                  : config.apiBaseUrl ==
-                            CustomEndpointTemplate.ollama.baseUrl &&
-                        config.apiKey.isEmpty
+                  : isLoopbackApi(config.apiBaseUrl) && config.apiKey.isEmpty
                   ? strings.ollamaKeyHint
                   : null,
               prefixIcon: const Icon(Icons.key_outlined),

@@ -6,6 +6,25 @@ import 'package:dio/dio.dart';
 
 import 'cancellation_listener.dart';
 
+/// Incomplete replies must not enter the parse/split/retry fallback. A new
+/// request after a partial answer could charge the user for the same text.
+class IncompleteChatStreamException implements Exception {
+  const IncompleteChatStreamException({
+    this.interrupted = false,
+    this.chinese = false,
+  });
+  final bool interrupted;
+  final bool chinese;
+  @override
+  String toString() => chinese
+      ? interrupted
+            ? '流式传输中断，未保存不完整的回复。请检查网络或关闭流式传输。'
+            : '流式回复缺少 finish_reason 和 [DONE] 结束标记，未保存此回复。请检查接口或关闭流式传输。'
+      : interrupted
+      ? 'Chat stream interrupted. No partial answer was saved. Check the network or disable streaming.'
+      : 'Chat stream ended without finish_reason or [DONE]. No partial answer was saved. Check the endpoint or disable streaming.';
+}
+
 /// Accumulates OpenAI-compatible Server-Sent Events into a chat completion.
 /// A gateway that ignores `stream: true` may return a regular JSON object.
 Future<Map<String, dynamic>> decodeChatCompletionStream({
@@ -25,6 +44,7 @@ Future<Map<String, dynamic>> decodeChatCompletionStream({
   final StringBuffer contentBuffer = StringBuffer();
   final StringBuffer reasoningBuffer = StringBuffer();
   String? finishReason;
+  bool refused = false;
   String role = 'assistant';
   Map<String, dynamic>? usage;
   String? responseId;
@@ -75,10 +95,14 @@ Future<Map<String, dynamic>> decodeChatCompletionStream({
       final Map choice = rawChoices.first as Map;
       final Object? reason = choice['finish_reason'];
       if (reason is String && reason.isNotEmpty) {
+        if (finishReason != null && finishReason != reason) {
+          throw const IncompleteChatStreamException(interrupted: true);
+        }
         finishReason = reason;
       }
       final Object? delta = choice['delta'] ?? choice['message'];
       if (delta is Map) {
+        refused |= delta['refusal'] != null;
         final Object? dRole = delta['role'];
         if (dRole is String && dRole.isNotEmpty) {
           role = dRole;
@@ -173,8 +197,12 @@ Future<Map<String, dynamic>> decodeChatCompletionStream({
       );
     }
     // Some gateways close after the last data line without a blank separator.
-    dispatchEvent();
+    done = done || dispatchEvent();
+    if (!done && finishReason == null) {
+      throw const IncompleteChatStreamException();
+    }
     return _buildSynthesizedResponse(
+      refused: refused,
       id: responseId,
       model: responseModel,
       role: role,
@@ -195,6 +223,7 @@ Future<Map<String, dynamic>> decodeChatCompletionStream({
 }
 
 Map<String, dynamic> _buildSynthesizedResponse({
+  required bool refused,
   required String? id,
   required String? model,
   required String role,
@@ -212,6 +241,7 @@ Map<String, dynamic> _buildSynthesizedResponse({
         'finish_reason': ?finishReason,
         'message': <String, dynamic>{
           'role': role,
+          if (refused) 'refusal': true,
           'content': content,
           if (reasoningContent.isNotEmpty)
             'reasoning_content': reasoningContent,

@@ -65,6 +65,24 @@ class _ObservedController extends TranslationDashboardController {
 }
 
 void main() {
+  test('a replaced EPUB cannot be saved or shared from history', () async {
+    final dir = await Directory.systemTemp.createTemp('folio-changed-');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = await File(
+      '${dir.path}/book.epub',
+    ).writeAsString('other edition');
+    final c = _ObservedController(file.path);
+    addTearDown(c.dispose);
+    final job = TranslationJob.fromJson({
+      ...c.state.jobHistory.first.toJson(),
+      'outputSha256': 'a' * 64,
+    });
+    c.state = c.state.copyWith(job: job, jobHistory: [job]);
+    await c.saveTranslatedEpubToDownloads();
+    expect(c.state.savedDownload, isNull);
+    expect(c.state.outputError?.message, contains('changed'));
+    expect(await c.openJobOutput(job.id), contains('changed'));
+  });
   test(
     'a late save does not mark a different translation as downloaded',
     () async {
@@ -119,9 +137,7 @@ void main() {
     },
   );
 
-  testWidgets('successful save names the actual copy and offers opening it', (
-    tester,
-  ) async {
+  Future<_ObservedController> completedBook(WidgetTester tester) async {
     final temp = Directory.systemTemp.createTempSync('folio-download-');
     addTearDown(() => temp.deleteSync(recursive: true));
     final path = File('${temp.path}/first.epub')..writeAsStringSync('test');
@@ -142,6 +158,88 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    return c;
+  }
+
+  for (final mode in [
+    'save',
+    'permanent',
+    'open',
+    'fast retry',
+    'other message',
+  ]) {
+    testWidgets('a new save retires only the stale output notice ($mode)', (
+      tester,
+    ) async {
+      final c = await completedBook(tester);
+      if (mode == 'permanent') {
+        c.state = c.state.copyWith(
+          permissionNoticeId: c.state.permissionNoticeId + 1,
+        );
+      } else if (mode == 'other message') {
+        ScaffoldMessenger.of(
+          tester.element(find.byType(TranslationDashboardPage)),
+        ).showSnackBar(
+          const SnackBar(content: Text('unrelated notice'), persist: true),
+        );
+      } else {
+        c.state = c.state.copyWith(
+          outputError: (
+            message: 'permission denied',
+            missing: mode == 'open',
+            saving: mode != 'open',
+          ),
+        );
+      }
+      if (mode == 'fast retry') {
+        await tester.pump();
+      } else {
+        await tester.pumpAndSettle();
+        expect(find.byType(SnackBar), findsOneWidget);
+      }
+      await tester.runAsync(c.saveTranslatedEpubToDownloads);
+      await tester.pumpAndSettle();
+      // The platform write and resulting animation's completion run outside
+      // the fake frame clock. Flush them before disposing the messenger.
+      await tester.runAsync(() async {});
+      expect(
+        find.byKey(const ValueKey('open-downloaded-epub')),
+        findsOneWidget,
+      );
+      if (mode == 'other message') {
+        expect(find.text('unrelated notice'), findsOneWidget);
+      } else {
+        expect(find.byType(SnackBar), findsNothing);
+      }
+    });
+  }
+  testWidgets('a retired output notice cannot jump ahead of a queued message', (
+    tester,
+  ) async {
+    final c = await completedBook(tester);
+    final messenger = ScaffoldMessenger.of(
+      tester.element(find.byType(TranslationDashboardPage)),
+    );
+    messenger.showSnackBar(
+      const SnackBar(content: Text('unrelated'), persist: true),
+    );
+    await tester.pumpAndSettle();
+    c.state = c.state.copyWith(
+      outputError: (message: 'old error', missing: false, saving: true),
+    );
+    await tester.pumpAndSettle();
+    c.state = c.state.copyWith(job: null);
+    await tester.pumpAndSettle();
+    expect(find.text('unrelated'), findsOneWidget);
+    messenger.hideCurrentSnackBar();
+    await tester.pumpAndSettle();
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testWidgets('successful save names the actual copy and offers opening it', (
+    tester,
+  ) async {
+    final c = await completedBook(tester);
     await tester.runAsync(c.saveTranslatedEpubToDownloads);
     await tester.pumpAndSettle();
     expect(find.textContaining('first (1).epub').hitTestable(), findsWidgets);

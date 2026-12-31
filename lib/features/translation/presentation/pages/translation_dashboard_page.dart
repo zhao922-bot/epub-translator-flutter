@@ -45,8 +45,46 @@ class _TranslationDashboardPageState
   final _styleKey = GlobalKey();
   final _scrollController = ScrollController();
 
+  // Action snack bars can persist indefinitely. Only close our own notice,
+  // including when a retry starts while it is still queued or animating in.
+  VoidCallback? _dismissOutputNotice;
+
+  void _showOutputNotice(String message, SnackBarAction action) {
+    _dismissOutputNotice?.call();
+    final messenger = ScaffoldMessenger.of(context);
+    late final ScaffoldFeatureController<SnackBar, SnackBarClosedReason> handle;
+    var visible = false;
+    void dismiss() {
+      if (_dismissOutputNotice == dismiss) _dismissOutputNotice = null;
+      if (visible && messenger.mounted) {
+        visible = false;
+        handle.close();
+      }
+    }
+
+    _dismissOutputNotice = dismiss;
+    handle = messenger.showSnackBar(
+      SnackBar(
+        content: Text(message),
+        action: action,
+        onVisible: () {
+          visible = true;
+          if (!mounted || _dismissOutputNotice != dismiss) dismiss();
+        },
+      ),
+    );
+    handle.closed.then((_) {
+      visible = false;
+      if (_dismissOutputNotice == dismiss) _dismissOutputNotice = null;
+    });
+  }
+
   @override
   void dispose() {
+    final dismiss = _dismissOutputNotice;
+    if (dismiss != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => dismiss());
+    }
     _scrollController.dispose();
     super.dispose();
   }
@@ -66,41 +104,54 @@ class _TranslationDashboardPageState
   Widget build(BuildContext context) {
     final strings = ref.watch(appStringsProvider);
 
+    ref.listen(
+      translationDashboardProvider.select(
+        (s) => (
+          identity: s.outputIdentity,
+          saving: s.isSaving,
+          sharing: s.isSharing,
+        ),
+      ),
+      (previous, next) {
+        if (previous?.identity != next.identity ||
+            (next.saving && previous?.saving != true) ||
+            (next.sharing && previous?.sharing != true)) {
+          _dismissOutputNotice?.call();
+        }
+      },
+    );
     ref.listen(translationDashboardProvider.select((s) => s.outputError), (
       _,
       error,
     ) {
-      if (error == null) return;
-      final state = ref.read(translationDashboardProvider);
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(error.message),
-            action: SnackBarAction(
-              label: error.missing ? strings.editionsTitle : strings.retryJob,
-              onPressed: () {
-                if (!mounted) return;
-                if (error.missing) {
-                  showEditions(context, strings);
-                  return;
-                }
-                if (ref.read(translationDashboardProvider).outputIdentity !=
-                    state.outputIdentity) {
-                  return;
-                }
-                final controller = ref.read(
-                  translationDashboardProvider.notifier,
-                );
-                if (error.saving) {
-                  controller.saveTranslatedEpubToDownloads();
-                } else {
-                  controller.exportTranslatedEpub();
-                }
-              },
-            ),
-          ),
-        );
+      if (error == null) {
+        _dismissOutputNotice?.call();
+        return;
+      }
+      final identity = ref.read(translationDashboardProvider).outputIdentity;
+      _showOutputNotice(
+        error.message,
+        SnackBarAction(
+          label: error.missing ? strings.editionsTitle : strings.retryJob,
+          onPressed: () {
+            if (!mounted ||
+                ref.read(translationDashboardProvider).outputIdentity !=
+                    identity) {
+              return;
+            }
+            if (error.missing) {
+              showEditions(context, strings);
+              return;
+            }
+            final controller = ref.read(translationDashboardProvider.notifier);
+            if (error.saving) {
+              controller.saveTranslatedEpubToDownloads();
+            } else {
+              controller.exportTranslatedEpub();
+            }
+          },
+        ),
+      );
     });
 
     // Storage permission permanently denied (Android 6-9): guide the user to
@@ -110,13 +161,11 @@ class _TranslationDashboardPageState
       translationDashboardProvider.select((s) => s.permissionNoticeId),
       (previous, next) {
         if (next > (previous ?? 0)) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(strings.storagePermissionPermanentlyDenied),
-              action: SnackBarAction(
-                label: strings.openAppSettingsAction,
-                onPressed: () => AndroidServiceBridge.openAppSettings(),
-              ),
+          _showOutputNotice(
+            strings.storagePermissionPermanentlyDenied,
+            SnackBarAction(
+              label: strings.openAppSettingsAction,
+              onPressed: () => AndroidServiceBridge.openAppSettings(),
             ),
           );
         }

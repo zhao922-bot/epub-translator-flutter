@@ -1,5 +1,6 @@
 import '../../../shared/security/sensitive_text.dart';
 import '../../../shared/localization/app_strings.dart';
+import '../../translation/domain/models/api_billing.dart';
 import '../../translation/domain/models/translation_config.dart';
 import '../../translation/infrastructure/epub/translation_api_client.dart';
 
@@ -39,6 +40,13 @@ class ConnectionDiagnostic {
     }
 
     final int? statusCode = _httpStatusCode(raw);
+    if (isApiBillingFailure(statusCode, raw)) {
+      return ConnectionDiagnostic(
+        strings.isChinese
+            ? 'HTTP $statusCode，$host 的可用额度不足。请检查服务商的账户余额和账单。'
+            : 'HTTP $statusCode from $host. Insufficient credit. Check the provider’s billing and quota settings.',
+      );
+    }
     if (statusCode == 401) {
       return ConnectionDiagnostic(strings.connectionAuthError(host));
     }

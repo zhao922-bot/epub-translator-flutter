@@ -64,8 +64,7 @@ class ModelCatalog {
   }) async {
     final endpoint = endpointFor(config.apiBaseUrl);
     final key = config.apiKey.trim();
-    if (key.isEmpty &&
-        !const {'localhost', '127.0.0.1', '::1'}.contains(endpoint.host)) {
+    if (!config.hasApiCredential) {
       throw ModelCatalogError.missingKey;
     }
     if (TranslationApiClient.validateProxySetting(config.httpProxy) != null) {

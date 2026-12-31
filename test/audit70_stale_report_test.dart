@@ -189,7 +189,11 @@ void main() {
           () => FileSystemEntity.typeSync(name, followLinks: followLinks),
         ),
       );
-      expect(second.job.outputPath, first.job.outputPath);
+      expect(second.job.outputPath, isNot(first.job.outputPath));
+      expect(
+        await File(first.qualityReportPath!).readAsString(),
+        originalReport,
+      );
       expect(second.job.reviewSuggestionCount, 0);
       expect(second.qualityReportPath, isNull);
       expect(second.job.qualityReportPath, isNull);

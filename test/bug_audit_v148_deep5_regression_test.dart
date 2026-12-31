@@ -301,13 +301,13 @@ void main() {
       await settings.applyApiProviderPreset(ApiProviderPreset.deepseek);
       expect(secrets.legacy, 'deep-old');
       await settings.setApiBaseUrl('https://custom.example/v1');
-      expect(secrets.custom, 'deep-old');
+      expect(secrets.custom, isNull);
       expect(
         (await SettingsStore(
           settingsFileProvider: () async => file,
           secretStore: secrets,
         ).load()).apiKey,
-        'deep-old',
+        isEmpty,
       );
       expect(await settings.setApiKey(''), true);
       expect(secrets.legacy, isNull);

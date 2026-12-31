@@ -288,6 +288,9 @@ void main() {
       )!;
       await controller.setCustomReasoning(custom);
       await controller.applyApiProviderPreset(ApiProviderPreset.deepseek);
+      expect(store.saved.last.model, 'unseen');
+      expect(store.saved.last.reasoningEffort, ModelReasoningEffort.automatic);
+      await controller.setModel('deepseek-flash');
       expect(store.saved.last.reasoningEffort, ModelReasoningEffort.max);
       expect(store.saved.last.thinkingMode, ModelThinkingMode.enabled);
       final json = store.saved.last.toJson();
@@ -309,6 +312,73 @@ void main() {
       expect(loaded.saved.last.capabilities.reasoningParameters, {
         'thinking_budget': 2048,
       });
+    },
+  );
+
+  testWidgets(
+    'manual cross-origin change requires a choice and keeps keys off the new route',
+    (tester) async {
+      final store = _DelayedStore()
+        ..loading.complete(
+          TranslationConfig.defaults().copyWith(
+            apiKey: 'private-demo',
+            deepseekApiKey: 'private-demo',
+          ),
+        );
+      final catalog = _Catalog();
+      final container = _container(store, catalog: catalog);
+      await container.read(settingsProvider.notifier).ready;
+      await _page(tester, container);
+      await tester.pumpAndSettle();
+      final url = find.byKey(const ValueKey('settings-api-base-url'));
+      await tester.ensureVisible(url);
+      await tester.enterText(url, 'https://other.example/v1');
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.textContaining('https://other.example'), findsWidgets);
+      expect(catalog.requests, isEmpty);
+      await tester.tap(find.byKey(const ValueKey('endpoint-cancel')));
+      await tester.pumpAndSettle();
+      expect(
+        container.read(settingsProvider).apiBaseUrl,
+        'https://api.deepseek.com',
+      );
+      expect(container.read(settingsProvider).apiKey, 'private-demo');
+      await tester.enterText(url, 'https://other.example/v1');
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('endpoint-without-key')));
+      await tester.pumpAndSettle();
+      expect(container.read(settingsProvider).apiKey, isEmpty);
+      expect(container.read(settingsProvider).customApiKey, isEmpty);
+      expect(container.read(settingsProvider).deepseekApiKey, 'private-demo');
+      expect(catalog.requests, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  test(
+    'path changes preserve credentials but scheme, host and port changes detach them',
+    () async {
+      final store = _DelayedStore()
+        ..loading.complete(TranslationConfig.defaults());
+      final container = _container(store);
+      final settings = container.read(settingsProvider.notifier);
+      await settings.ready;
+      await settings.setApiBaseUrl('https://a.test:443/prefix');
+      await settings.setApiKey('demo');
+      await settings.setApiBaseUrl('https://A.test/other');
+      expect(settings.state.apiKey, 'demo');
+      for (final address in [
+        'http://a.test',
+        'http://a.test:8080',
+        'http://b.test:8080',
+      ]) {
+        await settings.setApiKey('demo');
+        await settings.setApiBaseUrl(address);
+        expect(settings.state.apiKey, isEmpty, reason: address);
+      }
     },
   );
 
@@ -413,7 +483,7 @@ void main() {
       expect(catalog.tokens.single!.isCancelled, isTrue);
       pending.complete([const AvailableModel('late')]);
       await tester.pumpAndSettle();
-      expect(container.read(settingsProvider).model, 'deepseek-v4-flash');
+      expect(container.read(settingsProvider).model, 'deepseek-flash');
       expect(find.text('late'), findsNothing);
       expect(tester.takeException(), isNull);
     },

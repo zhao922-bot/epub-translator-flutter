@@ -1,3 +1,5 @@
+import '../../translation/domain/models/chat_api_endpoint.dart';
+
 /// Quick-fill values for the app's single custom API profile.
 enum CustomEndpointTemplate {
   openAi('OpenAI', 'https://api.openai.com/v1', 'gpt-4o-mini'),
@@ -19,12 +21,6 @@ enum CustomEndpointTemplate {
   final String baseUrl;
   final String model;
 
-  bool changesOrigin(String currentBaseUrl) {
-    final current = Uri.tryParse(currentBaseUrl.trim());
-    final target = Uri.parse(baseUrl);
-    return current == null ||
-        current.scheme != target.scheme ||
-        current.host != target.host ||
-        current.port != target.port;
-  }
+  bool changesOrigin(String currentBaseUrl) =>
+      !sameChatApiOrigin(currentBaseUrl, baseUrl);
 }

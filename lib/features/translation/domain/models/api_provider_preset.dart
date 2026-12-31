@@ -21,7 +21,7 @@ extension ApiProviderPresetConfig on ApiProviderPreset {
   };
 
   String get model => switch (this) {
-    ApiProviderPreset.deepseek => 'deepseek-v4-flash',
+    ApiProviderPreset.deepseek => TranslationConfig.defaultDeepseekModel,
     ApiProviderPreset.custom => '',
   };
 
@@ -31,7 +31,7 @@ extension ApiProviderPresetConfig on ApiProviderPreset {
         apiProviderSelection: ApiProviderSelection.deepseek,
         apiBaseUrl: baseUrl,
         apiKey: config.deepseekApiKey,
-        model: model,
+        model: config.deepseekModel,
       ),
       ApiProviderPreset.custom => config.copyWith(
         apiProviderSelection: ApiProviderSelection.custom,

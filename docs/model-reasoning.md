@@ -39,7 +39,7 @@
 
 ### 从旧版本升级
 
-已有设置中的 `deepseek-v4-flash` 仍可用。需要改用官方推荐的 `deepseek-flash` 时，请在模型列表中选取新 ID 并检查思考设置。页渡不会擅自改写进行中任务的模型名。
+新配置采用 `deepseek-flash`，参见 [DeepSeek 模型与价格表](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)。已有配置继续保留 `deepseek-v4-flash` 或其他选定的模型 ID。切换到 Custom 后再返回 DeepSeek，页渡会恢复先前选择的模型。服务商当前可用的名称以接口返回为准。切换 ID 后请核对各自的思考设置。
 
 v1.9.1 对 `https://api.edgefn.net/v1` 上的 `DeepSeek-V4-Flash-0731` 有一条兼容规则。“自动”会请求关闭思考，选“服务商默认”可省略该请求。如果目录明确标为必须思考，兼容规则会停止生效。[白山智算文档](https://ai.baishan.com/documents/llm-api.html)展示了多种开关形式，这条历史规则不适用于其他模型或转发服务。
 
@@ -70,6 +70,8 @@ v1.9.1 对 `https://api.edgefn.net/v1` 上的 `DeepSeek-V4-Flash-0731` 有一条
 | 无法判断 | 未明确返回推理 Token、回复截断、对照不足、差异方向不一致、服务端响应模型变化或请求失败。不会根据响应耗时、答案长度、思考文本、总 Token 或请求成功推算推理用量。 |
 
 两题分别是乘客计数和简单整除题，使用相同的固定提示。各组按顺序逐次发送，第二题反向测试。没有自动重试、提高上限、切换流式模式或跟随重定向。某项已被拒绝、截断或没有用量时不再测该项。剩余可比较项不足两项时提前结束。关闭面板、停止检测、更换凭据或开始翻译都会中止后续请求，已经送达的请求仍可能计费。
+
+接受 `stop`、`end_turn` 和 `eos_token` 等正常结束信号。截断、拒答或过滤后的回答不能作为验证依据。推理用量不得大于输出用量，存在完整计数时输入与输出之和必须等于总数。别名字段冲突、有可见答案却上报零输出等情况也会使样本失效。用量缺失时不会拿预算估算值替代推理证据。
 
 只读取响应 `usage` 中明确给出的 `completion_tokens_details.reasoning_tokens`、`output_tokens_details.reasoning_tokens` 或 `reasoning_tokens`，以非负整数为准。可参考 [OpenAI 的 Chat Completions 用量说明](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)和 [OpenRouter 用量说明](https://openrouter.ai/docs/cookbook/administration/usage-accounting)。阈值是页渡的对照规则，不代表服务商保证的性能或统计显著性。
 

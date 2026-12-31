@@ -79,7 +79,7 @@ extension EpubTrialTranslation on EpubChapterTranslator {
       );
     }
     if (config.apiBaseUrl.trim().isEmpty ||
-        config.apiKey.trim().isEmpty ||
+        !config.hasApiCredential ||
         config.model.trim().isEmpty) {
       throw const FormatException(
         'API base URL, API key, and model are required.',

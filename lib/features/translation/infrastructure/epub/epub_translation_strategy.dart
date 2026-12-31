@@ -750,13 +750,14 @@ class _EpubTranslationStrategy {
     Object? lastError;
     String? lastLocked;
     int? retryOutput;
-    for (int attempt = 1; ; attempt += 1) {
+    final attempts = ChatRequestAttempts(config.maxRetries);
+    while (true) {
       try {
         if (cancelToken?.isCancelled ?? false) {
           throw const TranslationCancelledException();
         }
         String userContent = block.sourceHtml;
-        if (attempt > 1 && lastError != null) {
+        if (attempts.used > 1 && lastError != null) {
           // Tell the model why the previous attempt was rejected so a clean
           // retry has a concrete instruction instead of repeating the same
           // (often untranslated) output. Keep the reason lossy/safe — never
@@ -805,18 +806,20 @@ class _EpubTranslationStrategy {
           block.sourceHtml,
           reserveOutput: retryOutput,
         );
-        final Response<dynamic> response = await owner._postChatCompletions(
-          dio: dio,
-          data: requestData,
-          cancelToken: cancelToken,
+        final Response<dynamic> response = await attempts.run(
+          () => owner._postChatCompletions(
+            dio: dio,
+            data: requestData,
+            cancelToken: cancelToken,
+          ),
         );
 
         _observeBodyBudget(size, response.data);
         if (size != null &&
             _TokenSavingBodyStrategy._isTruncated(response.data) &&
             retryOutput == null &&
-            attempt < config.maxRetries &&
-            size.wireOutput < size.maximumOutput) {
+            size.wireOutput < size.maximumOutput &&
+            attempts.takeNext()) {
           retryOutput = min(
             size.maximumOutput,
             max(
@@ -888,10 +891,12 @@ class _EpubTranslationStrategy {
             error is DioException &&
             (error.response?.statusCode == 413 ||
                 TranslationApiClient.isContextOverflowError(error));
+        final attempt = attempts.used;
         if (error is TranslationParseException ||
             payloadTooLarge ||
             attempt >=
-                TranslationApiClient.maxAttemptsForError(config, error)) {
+                TranslationApiClient.maxAttemptsForError(config, error) ||
+            !attempts.takeNext()) {
           break;
         }
         await TranslationApiClient.delayUnlessCancelled(
@@ -929,7 +934,7 @@ class _EpubTranslationStrategy {
     if (lastError is FormatException &&
         _isEmptyTranslationResponse(lastError)) {
       throw StateError(
-        'Translation failed after ${config.maxRetries} attempts for block '
+        'Translation failed after ${attempts.used} attempts for block '
         '${block.id}: the translation API returned empty content.',
       );
     }
@@ -978,7 +983,7 @@ class _EpubTranslationStrategy {
       );
     }
     throw StateError(
-      'Translation failed after ${config.maxRetries} attempts: $lastError',
+      'Translation failed after ${attempts.used} attempts: $lastError',
     );
   }
 

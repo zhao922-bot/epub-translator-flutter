@@ -34,6 +34,44 @@ void main() {
       expect(error!.actionKind, ActionableErrorKind.retryInspection);
     });
 
+    test(
+      'billing denial and invalid parameters never offer a concurrency fix',
+      () {
+        final req = RequestOptions(path: '/chat/completions');
+        for (final status in [402, 422, 429]) {
+          final err = DioException(
+            requestOptions: req,
+            response: Response(
+              requestOptions: req,
+              statusCode: status,
+              data: status == 429
+                  ? {
+                      'error': {'code': 'insufficient_quota'},
+                    }
+                  : null,
+            ),
+          );
+          expect(
+            ActionableErrorFactory.fromError(
+              err,
+              message: 'HTTP $status',
+              fallbackKind: ActionableErrorKind.retryTranslation,
+            )?.actionKind,
+            ActionableErrorKind.openSettings,
+          );
+        }
+        for (final text in [
+          'HTTP 429 Insufficient balance or available credit.',
+          'HTTP 429，账户余额或可用额度不足。',
+          'HTTP 422 rejected parameters',
+        ]) {
+          expect(
+            ActionableErrorFactory.fromMessage(text)?.actionKind,
+            ActionableErrorKind.openSettings,
+          );
+        }
+      },
+    );
     for (final status in [401, 403, 429]) {
       test('structured HTTP $status overrides retry and misleading text', () {
         final request = RequestOptions(path: '/chat/completions');

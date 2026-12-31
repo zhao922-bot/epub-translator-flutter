@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:epub_translator_flutter/features/translation/presentation/widgets/translation_run_details.dart';
@@ -123,6 +124,71 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'indexed review asks for a chapter before loading manual paragraphs',
+    (tester) async {
+      final dir = Directory.systemTemp.createTempSync('review-chapters-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final output = '${dir.path}/book.epub';
+      final index = File('$output.quality.json');
+      final rendering = writeReviewBaselineFixture(output)
+        ..['completeSnapshot'] = true;
+      final snapshot = rendering['chapters']['story.xhtml'];
+      final bytes = utf8.encode(jsonEncode(snapshot));
+      File('${index.path}.bin').writeAsBytesSync(bytes);
+      rendering['chapters'] = {
+        'story.xhtml': {
+          'offset': 0,
+          'length': bytes.length,
+          'blocks': 1,
+          'sha256': sha256.convert(bytes).toString(),
+          'baseHtmlSha256': snapshot['baseHtmlSha256'],
+        },
+      };
+      index.writeAsStringSync(
+        jsonEncode({
+          'version': 3,
+          'outputPath': output,
+          'rendering': rendering,
+          'unreviewed': ['story.xhtml:p-1'],
+          'corrections': [],
+        }),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TranslationReviewPage(
+            reportPath: index.path,
+            outputPath: output,
+            isChinese: false,
+          ),
+        ),
+      );
+      Future<void> waitFor(Finder target) async {
+        for (
+          var attempt = 0;
+          attempt < 100 && target.evaluate().isEmpty;
+          attempt++
+        ) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await tester.pump(const Duration(milliseconds: 25));
+        }
+        expect(target, findsOneWidget);
+      }
+
+      final button = find.text('Review any paragraph');
+      await waitFor(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.text('Choose a chapter'), findsOneWidget);
+      await tester.tap(find.text('story.xhtml'));
+      await waitFor(find.text('Alas, she cried.'));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('routed manual review debounces search and returns its choices', (
     tester,

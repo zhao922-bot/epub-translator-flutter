@@ -249,6 +249,49 @@ void main() {
     tearDown(() => controller.dispose());
 
     test(
+      'keyless loopback profile survives activation and a relaunch',
+      () async {
+        const url = 'http://[::1]:11434/v1';
+        final local = b.copyWith(
+          apiBaseUrl: url,
+          customApiBaseUrl: url,
+          apiKey: '',
+          customApiKey: '',
+          clearCustomReasoning: true,
+          reasoningEffort: ModelReasoningEffort.automatic,
+        );
+        id = await profiles.save('Local', local);
+        confirmed = (await profiles.list())[id]!;
+        await activate();
+        final reloaded = await open().load();
+        expect(reloaded.hasApiCredential, isTrue);
+        expect(reloaded.apiKey, isEmpty);
+        expect(reloaded.customApiKey, isEmpty);
+        expect(reloaded.apiBaseUrl, url);
+        expect(reloaded.deepseekApiKey, deep.apiKey);
+      },
+    );
+
+    test(
+      'manual origin change clears the old custom key on disk and across restarts',
+      () async {
+        final stale = SettingsController(open());
+        await stale.ready;
+        addTearDown(stale.dispose);
+        expect(await controller.setApiBaseUrl(b.apiBaseUrl), isTrue);
+        final restored = await open().load();
+        expect(restored.apiBaseUrl, b.apiBaseUrl);
+        expect(restored.apiKey, isEmpty);
+        expect(restored.customApiKey, isEmpty);
+        expect(restored.deepseekApiKey, deep.apiKey);
+        await stale.setModel('other');
+        final latest = await open().load();
+        expect(latest.apiBaseUrl, b.apiBaseUrl);
+        expect(latest.apiKey, isEmpty);
+      },
+    );
+
+    test(
       'one complete publication, independent delete and relaunch, preserving budgets and proxy',
       () async {
         final events = <TranslationConfig>[];

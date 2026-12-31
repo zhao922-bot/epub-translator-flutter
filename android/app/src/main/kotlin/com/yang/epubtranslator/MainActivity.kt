@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.provider.MediaStore
@@ -29,7 +30,6 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.lang.ref.WeakReference
@@ -1475,9 +1475,13 @@ class MainActivity : FlutterActivity() {
                 contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             ) { "Unable to create Downloads entry." }
             try {
-                contentResolver.openOutputStream(uri).use { output ->
-                    requireNotNull(output) { "Unable to write Downloads entry." }
-                    FileInputStream(source).use { input -> input.copyTo(output) }
+                // Own the newly inserted pending row. "rw" requests a seekable
+                // file so we can check its length and sync it before publishing.
+                val descriptor = requireNotNull(contentResolver.openFileDescriptor(uri, "rw")) {
+                    "Unable to write Downloads entry."
+                }
+                ParcelFileDescriptor.AutoCloseOutputStream(descriptor).use { output ->
+                    writeDownload(source, sourceSize, output)
                 }
                 values.clear()
                 values.put(MediaStore.Downloads.IS_PENDING, 0)
@@ -1519,7 +1523,9 @@ class MainActivity : FlutterActivity() {
         // unique name atomically, same as the imports/ flow above.
         val target = claimUniqueImportTarget(downloads, safeName)
         try {
-            source.copyTo(target, overwrite = true)
+            FileOutputStream(target).use { output ->
+                writeDownload(source, sourceSize, output)
+            }
         } catch (error: Exception) {
             // Don't leave a truncated file in Downloads.
             target.delete()

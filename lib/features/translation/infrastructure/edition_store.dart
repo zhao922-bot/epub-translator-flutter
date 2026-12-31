@@ -190,6 +190,20 @@ class EditionStore {
     return Directory(path.join(root, 'editions'));
   }
 
+  /// New jobs bind actions to the exact bytes. Legacy history has no digest.
+  static Future<bool> matchesOutput(TranslationJob job) async {
+    final expected = job.outputSha256;
+    if (expected == null) return true;
+    if (expected.isEmpty) return false;
+    try {
+      return await FileSystemEntity.type(job.outputPath, followLinks: false) ==
+              FileSystemEntityType.file &&
+          await _digest(job.outputPath) == expected;
+    } on FileSystemException {
+      return false;
+    }
+  }
+
   Future<bool> recordTranslation(
     TranslationJob job, {
     required bool bilingual,
@@ -199,6 +213,7 @@ class EditionStore {
     return _record(
       sourcePath: job.inputPath,
       outputPath: job.outputPath,
+      expectedDigest: job.outputSha256,
       bilingual: bilingual,
       targetLanguage: targetLanguage,
     );
@@ -246,6 +261,7 @@ class EditionStore {
     required String outputPath,
     required bool bilingual,
     required String targetLanguage,
+    String? expectedDigest,
     bool localExport = false,
     int accepted = 0,
     int edited = 0,
@@ -261,6 +277,7 @@ class EditionStore {
       final file = File(outputPath);
       final before = await file.stat();
       final fingerprint = await _digest(outputPath);
+      if (expectedDigest != null && fingerprint != expectedDigest) return false;
       final after = await file.stat();
       if (before.size <= 0 ||
           before.size != after.size ||

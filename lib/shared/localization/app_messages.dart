@@ -390,8 +390,9 @@ class AppStrings {
       isChinese ? '并发：$value' : 'Concurrency: $value';
   String timeoutLabel(int value) =>
       isChinese ? '超时：$value 秒' : 'Timeout: ${value}s';
-  String maxRetriesLabel(int value) =>
-      isChinese ? '重试：$value' : 'Retries: $value';
+  String maxRetriesLabel(int value) => isChinese
+      ? '最多尝试 $value 次（含首次）'
+      : 'Up to $value attempts (including first)';
   String retryDelayLabel(int value) =>
       isChinese ? '重试间隔：$value 秒' : 'Retry delay: ${value}s';
   String get outputSuffix => isChinese ? '输出后缀' : 'Output suffix';

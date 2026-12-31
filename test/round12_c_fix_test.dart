@@ -234,7 +234,7 @@ void main() {
 
   group('P1-#5 setApiBaseUrl key handling', () {
     test(
-      'changing the endpoint copies the active key (N8/F3 behavior)',
+      'changing the origin keeps the original credential on its own provider',
       () async {
         final temp = await Directory.systemTemp.createTemp('c12_p15_');
         addTearDown(() => temp.delete(recursive: true));
@@ -250,26 +250,20 @@ void main() {
         // Start on DeepSeek with a key.
         await controller.applyApiProviderPreset(ApiProviderPreset.deepseek);
         await controller.setApiKey('ds-key-2');
-        // Change the URL: the active key moves to the custom slot (N8/F3).
+        // Direct manual edits must not copy another provider’s key.
         final ok = await controller.setApiBaseUrl('https://new.example/v1');
         expect(ok, isTrue);
-        expect(
-          controller.state.customApiKey,
-          'ds-key-2',
-          reason: 'setApiBaseUrl copies the active key to the custom slot',
-        );
-        expect(
-          controller.state.apiKey,
-          'ds-key-2',
-          reason: 'the active key follows the custom slot',
-        );
+        expect(controller.state.customApiKey, isEmpty);
+        expect(controller.state.apiKey, isEmpty);
+        expect(controller.state.deepseekApiKey, 'ds-key-2');
+        expect((await store.load()).apiKey, isEmpty);
         expect(controller.state.apiBaseUrl, 'https://new.example/v1');
         controller.dispose();
       },
     );
 
     test(
-      'replay uses the edit-time key, not another instance\'s key',
+      'replay never binds either instance’s key to a different origin',
       () async {
         final temp = await Directory.systemTemp.createTemp('c12_p15b_');
         addTearDown(() => temp.delete(recursive: true));
@@ -298,23 +292,11 @@ void main() {
         final ok = await controller2.setApiBaseUrl('https://new.example/v1');
         expect(ok, isFalse);
 
-        // Reload + replay: the closure must bind the edit-time key, not
-        // instance 1's newer key, to the new address. (P1-#5: binding another
-        // instance's key to the user-typed address would send it there.)
         await controller2.reloadSettings();
         expect(controller2.state.apiBaseUrl, 'https://new.example/v1');
-        expect(
-          controller2.state.apiKey,
-          'shared-key',
-          reason: 'replay must use the edit-time snapshot key',
-        );
-        expect(
-          controller2.state.customApiKey,
-          'shared-key',
-          reason:
-              'the URL edit carries the edit-time key, not the other '
-              'instance\'s newer key',
-        );
+        expect(controller2.state.apiKey, isEmpty);
+        expect(controller2.state.customApiKey, isEmpty);
+        expect((await makeStore().load()).apiKey, isEmpty);
         controller1.dispose();
         controller2.dispose();
       },

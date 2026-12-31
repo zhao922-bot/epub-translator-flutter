@@ -154,6 +154,137 @@ void main() {
     maxRetries: 1,
   );
 
+  Future<
+    ({
+      Directory temp,
+      File input,
+      InspectedChapter chapter,
+      String chapterPath,
+      String sourceHash,
+    })
+  >
+  fixture() async {
+    final temp = await Directory.systemTemp.createTemp('round12-c-p2-05-');
+    addTearDown(() => temp.delete(recursive: true));
+    final input = File('${temp.path}/book.epub');
+    const chapterPath = 'body.xhtml';
+    const chapterHtml = '<html><body>$_oldHtml</body></html>';
+    final archive = Archive();
+    for (final entry in {
+      'mimetype': 'application/epub+zip',
+      'META-INF/container.xml':
+          '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      'book.opf':
+          '<package xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>边界样本</dc:title></metadata></package>',
+      chapterPath: chapterHtml,
+    }.entries) {
+      archive.addFile(ArchiveFile.string(entry.key, entry.value));
+    }
+    await input.writeAsBytes(ZipEncoder().encodeBytes(archive));
+    final chapter = const EpubHtmlExtractor()
+        .inspectChapterBytes(
+          chapterPath: chapterPath,
+          bytes: utf8.encode(chapterHtml),
+        )
+        .copyWith(
+          category: ChapterCategory.content,
+          includeInTranslation: true,
+        );
+    final sourceHash = sha256.convert(await input.readAsBytes()).toString();
+    return (
+      temp: temp,
+      input: input,
+      chapter: chapter,
+      chapterPath: chapterPath,
+      sourceHash: sourceHash,
+    );
+  }
+
+  test(
+    'a book renamed before upgrade finds compatible paid rows without migrating during preview',
+    () async {
+      final (:temp, :input, :chapter, :chapterPath, :sourceHash) =
+          await fixture();
+      final root = Directory('${temp.path}/real-cache');
+      final store = TranslationCacheStore(cacheRoot: root);
+      const schema = EpubChapterTranslator.qualityCacheSchemaVersion;
+      final original = _hash(
+        [
+          _blockSchema,
+          schema,
+          EpubChapterTranslator.normalizeInputPathForCacheForTest(input.path),
+          sourceHash,
+        ].join('|'),
+      );
+      final jobKey = EpubChapterTranslator.jobKeyForTest(
+        inputFingerprint: original,
+        config: config,
+        chapters: [chapter],
+      );
+      final key = _cacheKey(
+        config: config,
+        block: chapter.blocks.single,
+        chapterPath: chapterPath,
+        fingerprint: original,
+        qualitySchema: schema,
+        contextIdentity: _hash(jsonEncode([chapterPath])),
+      );
+      await store.putBlockTranslation(key, _translatedHtml);
+      await store.saveJobState(
+        JobResumeState(
+          jobKey: jobKey,
+          inputFingerprint: original,
+          inputPath: input.path,
+          outputPath: '',
+          status: 'completed',
+          completedFiles: 1,
+          totalFiles: 1,
+          completedBlocks: 1,
+          totalBlocks: 1,
+          cachedBlocks: 0,
+          resumedBlocks: 0,
+          currentChapter: '',
+          updatedAtIso8601: DateTime.now().toIso8601String(),
+        ),
+      );
+      await store.waitForMaintenanceForTest();
+      final renamed = await input.rename('${temp.path}/renamed.epub');
+      Future<int> count(TranslationConfig settings) => countReusableBlocks(
+        cacheStore: store,
+        inputPath: renamed.path,
+        chapters: [chapter],
+        config: settings,
+      );
+      Map<String, String> snapshot() => {
+        for (final f in root.listSync(recursive: true).whereType<File>())
+          f.path: base64Encode(f.readAsBytesSync()),
+      };
+      final before = snapshot();
+      expect(await count(config), 1);
+      expect(await count(config.copyWith(model: 'unrelated')), 0);
+      expect(snapshot(), before);
+      final api = _Api();
+      final result =
+          await EpubChapterTranslator(
+            cacheStore: store,
+            apiClient: api,
+            repacker: _Repacker(),
+          ).translateChapters(
+            inputPath: renamed.path,
+            outputDirectory: temp.path,
+            config: config,
+            chapters: [chapter],
+            cancelToken: CancelToken(),
+          );
+      expect(result.job.cachedBlocks, 1);
+      expect(api.blockCalls, 0);
+      expect(await count(config), 1);
+      await renamed.writeAsString('changed bytes', mode: FileMode.append);
+      expect(await count(config), 0);
+      await store.waitForMaintenanceForTest();
+    },
+  );
+
   test('P2-05 质量身份更新与块结构身份的一致性验证', () {
     const block = ExtractedBlock(
       id: 'p-1',
@@ -191,38 +322,14 @@ void main() {
   });
 
   test('P2-05 旧版缓存边界样本与当前缓存命中路径一致性验证', () async {
-    final temp = await Directory.systemTemp.createTemp('round12-c-p2-05-');
-    addTearDown(() => temp.delete(recursive: true));
-    final input = File('${temp.path}/book.epub');
-    const chapterPath = 'body.xhtml';
-    const chapterHtml = '<html><body>$_oldHtml</body></html>';
-    final archive = Archive();
-    for (final entry in {
-      'mimetype': 'application/epub+zip',
-      'META-INF/container.xml':
-          '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
-      'book.opf':
-          '<package xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>边界样本</dc:title></metadata></package>',
-      chapterPath: chapterHtml,
-    }.entries) {
-      archive.addFile(ArchiveFile.string(entry.key, entry.value));
-    }
-    await input.writeAsBytes(ZipEncoder().encodeBytes(archive));
-    final chapter = const EpubHtmlExtractor()
-        .inspectChapterBytes(
-          chapterPath: chapterPath,
-          bytes: utf8.encode(chapterHtml),
-        )
-        .copyWith(
-          category: ChapterCategory.content,
-          includeInTranslation: true,
-        );
-    final sourceHash = sha256.convert(await input.readAsBytes()).toString();
+    final (:temp, :input, :chapter, :chapterPath, :sourceHash) =
+        await fixture();
     String fingerprint(String qualitySchema) => _hash(
       [
         _blockSchema,
         qualitySchema,
-        EpubChapterTranslator.normalizeInputPathForCacheForTest(input.path),
+        if (qualitySchema == _oldQualitySchema)
+          EpubChapterTranslator.normalizeInputPathForCacheForTest(input.path),
         sourceHash,
       ].join('|'),
     );

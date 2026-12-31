@@ -1,6 +1,10 @@
 part of 'translation_dashboard_controller.dart';
 
 extension _DashboardExportActions on TranslationDashboardController {
+  String get _editionChanged => _s.isChinese
+      ? '译本文件内容已更改。请在译本列表中确认要打开的版本。'
+      : 'The exported EPUB has changed. Check the edition before opening it.';
+
   Future<void> _exportTranslatedEpubImpl() => _useOutput(saving: false);
 
   Future<void> _saveTranslatedEpubToDownloadsImpl() => _useOutput(saving: true);
@@ -38,6 +42,10 @@ extension _DashboardExportActions on TranslationDashboardController {
       final output = job.outputPath;
       if (!await File(output).exists()) {
         if (current()) failure(_s.logOutputNotFound(output), missing: true);
+        return;
+      }
+      if (!await EditionStore.matchesOutput(job)) {
+        failure(_editionChanged, missing: true);
         return;
       }
       if (!current()) return;
@@ -155,6 +163,9 @@ extension _DashboardExportActions on TranslationDashboardController {
       if (type != FileSystemEntityType.file || !await outputFile.exists()) {
         if (!mounted) return null;
         return failure(_s.logOutputNotFound(outputPath));
+      }
+      if (!await EditionStore.matchesOutput(job)) {
+        return failure(_editionChanged);
       }
       if (!mounted) return null;
       if (PlatformUtils.isAndroid) {

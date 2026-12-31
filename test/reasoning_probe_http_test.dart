@@ -237,6 +237,85 @@ void main() {
     },
   );
 
+  test('a visible answer with zero output usage cannot verify off', () async {
+    respond = (r, data) => r.response.write(
+      jsonEncode(
+        data['enable_thinking'] == false
+            ? _reply(
+                null,
+                usage: {
+                  'completion_tokens': 0,
+                  'total_tokens': 0,
+                  'reasoning_tokens': 0,
+                },
+              )
+            : _reply(24),
+      ),
+    );
+    expect(
+      (await run(trial: ProbeDialect.enableThinking))!.status,
+      ProbeStatus.unknown,
+    );
+  });
+  for (final usage in [
+    {
+      'input_tokens': 100,
+      'output_tokens': 12,
+      'total_tokens': 150,
+      'output_tokens_details': {'reasoning_tokens': 8},
+    },
+    {
+      'prompt_tokens': 100,
+      'completion_tokens': 2,
+      'total_tokens': 102,
+      'completion_tokens_details': {'reasoning_tokens': 80},
+    },
+    {
+      'input_tokens': 100,
+      'output_tokens': 2,
+      'total_tokens': 102,
+      'output_tokens_details': {'reasoning_tokens': 80},
+    },
+    {
+      'completion_tokens': -3,
+      'completion_tokens_details': {'reasoning_tokens': 1},
+    },
+    {
+      'completion_tokens': 2,
+      'total_tokens': 1,
+      'completion_tokens_details': {'reasoning_tokens': 1},
+    },
+  ]) {
+    test('conflicting usage cannot verify a reasoning switch $usage', () async {
+      respond = (r, data) => r.response.write(
+        jsonEncode(
+          data['enable_thinking'] == false
+              ? _reply(0)
+              : _reply(null, usage: usage),
+        ),
+      );
+      final report = (await run(trial: ProbeDialect.enableThinking))!;
+      expect(report.status, ProbeStatus.unknown);
+    });
+  }
+  for (final end in ['end_turn', 'eos_token']) {
+    test('probe and connection agree on normal $end completion', () async {
+      respond = (r, data) => r.response.write(
+        jsonEncode(
+          _reply(data['enable_thinking'] == false ? 0 : 24, finish: end),
+        ),
+      );
+      expect(
+        (await run(trial: ProbeDialect.enableThinking))!.status,
+        ProbeStatus.verified,
+      );
+      expect(
+        await const TranslationApiClient().testConnection(config: config),
+        contains('31'),
+      );
+    });
+  }
+
   test(
     'a zero must be explicit. Text, a reasoning block, totals, bad counts and truncation prove nothing',
     () async {

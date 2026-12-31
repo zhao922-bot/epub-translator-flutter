@@ -274,6 +274,8 @@ void main() {
       final initialStore = _ReplayStore()
         ..persisted = TranslationConfig.defaults().copyWith(
           apiProviderSelection: ApiProviderSelection.custom,
+          apiBaseUrl: 'https://custom.example/old',
+          customApiBaseUrl: 'https://custom.example/old',
           apiKey: 'saved-custom-key',
           customApiKey: 'saved-custom-key',
           model: 'saved-model',
@@ -1237,7 +1239,7 @@ void main() {
               '分块大小 1000 字符',
               '并发数 2',
               '超时 120 秒',
-              '最多重试 3 次',
+              '最多尝试 3 次（含首次）',
               '重试间隔 4 秒',
             ]
           : [
@@ -1247,7 +1249,7 @@ void main() {
               'Chunk size 1000 characters',
               'Concurrency 2',
               'Timeout 120 seconds',
-              'Maximum retries 3',
+              'Up to 3 attempts (including first)',
               'Retry delay 4 seconds',
             ];
       final samples = [8192.0, 64000.0, 8.0, 1000.0, 2.0, 120.0, 3.0, 4.0];

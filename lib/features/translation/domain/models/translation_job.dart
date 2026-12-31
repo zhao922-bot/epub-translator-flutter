@@ -30,6 +30,7 @@ class TranslationJob {
     required this.id,
     required this.inputPath,
     required this.outputPath,
+    this.outputSha256,
     required this.status,
     required this.progress,
     this.outputDirectory = '',
@@ -74,6 +75,11 @@ class TranslationJob {
   final String id;
   final String inputPath;
   final String outputPath;
+
+  /// Null for legacy history and jobs that have not committed. The empty
+  /// string marks a committed file whose identity could not be established,
+  /// so actions cannot later open a different edition at the same path.
+  final String? outputSha256;
 
   /// Destination directory, independent of the (possibly not yet created) EPUB.
   final String outputDirectory;
@@ -167,6 +173,7 @@ class TranslationJob {
       id: id,
       inputPath: _readString(json['inputPath']),
       outputPath: _readString(json['outputPath']),
+      outputSha256: _readNullableString(json['outputSha256']),
       outputDirectory: _readString(json['outputDirectory']),
       runStartedAt: _readNonNegativeInt(json['runStartedAt']),
       recordRevision: _readNonNegativeInt(json['recordRevision']),
@@ -215,6 +222,7 @@ class TranslationJob {
     String? id,
     String? inputPath,
     String? outputPath,
+    String? outputSha256,
     String? outputDirectory,
     int? runStartedAt,
     int? recordRevision,
@@ -256,6 +264,11 @@ class TranslationJob {
       id: id ?? this.id,
       inputPath: inputPath ?? this.inputPath,
       outputPath: outputPath ?? this.outputPath,
+      outputSha256:
+          outputSha256 ??
+          (outputPath == null || outputPath == this.outputPath
+              ? this.outputSha256
+              : null),
       outputDirectory: outputDirectory ?? this.outputDirectory,
       runStartedAt: runStartedAt ?? this.runStartedAt,
       recordRevision: recordRevision ?? this.recordRevision,
@@ -311,6 +324,7 @@ class TranslationJob {
       'id': id,
       'inputPath': inputPath,
       'outputPath': outputPath,
+      if (outputSha256 != null) 'outputSha256': outputSha256,
       'outputDirectory': outputDirectory,
       'runStartedAt': runStartedAt,
       'recordRevision': recordRevision,

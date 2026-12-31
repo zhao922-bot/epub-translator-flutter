@@ -20,6 +20,19 @@ void main() {
     expect(diagnostic.message, contains('401'));
   });
 
+  test(
+    'quota errors carry billing guidance without a concurrency suggestion',
+    () {
+      for (final status in [402, 403, 429]) {
+        final result = ConnectionDiagnostic.fromError(
+          StateError('HTTP $status Insufficient balance.'),
+          config: config,
+        );
+        expect(result.message.toLowerCase(), contains('billing'));
+        expect(result.message.toLowerCase(), isNot(contains('concurrency')));
+      }
+    },
+  );
   test('explains rate limits with a concurrency or quota action', () {
     final ConnectionDiagnostic diagnostic = ConnectionDiagnostic.fromError(
       StateError(

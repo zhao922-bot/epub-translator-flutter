@@ -176,6 +176,15 @@ class TranslationApiMetrics {
           outputDetails is Map ? outputDetails['reasoning_tokens'] : null,
         ) ??
         _tokenCount(usage?['reasoning_tokens']);
+    // Some gateways synthesize zero counts even for non-empty replies and
+    // omit total_tokens. Treat that placeholder like missing usage.
+    final reportedInput = max(input ?? 0, cached ?? 0);
+    final reportedOutput = max(output ?? 0, reasoning ?? 0);
+    final zeroPlaceholder =
+        (total ?? 0) == 0 &&
+        reportedInput == 0 &&
+        reportedOutput == 0 &&
+        (estimate.input > 0 || estimate.output > 0);
     if (input != null) {
       promptTokens = _satAdd(promptTokens, input);
       _increment(promptTokensByKind, kind, input);
@@ -192,23 +201,14 @@ class TranslationApiMetrics {
       reasoningReportedRequests = _satAdd(reasoningReportedRequests, 1);
       reasoningTokens = _satAdd(reasoningTokens, reasoning);
     }
-    if (input != null && output != null) {
+    if (!zeroPlaceholder && input != null && output != null) {
       usageReportedRequests = _satAdd(usageReportedRequests, 1);
     }
-    if (total != null) {
+    if (!zeroPlaceholder && total != null) {
       totalUsageReportedRequests = _satAdd(totalUsageReportedRequests, 1);
       reportedTotalTokens = _satAdd(reportedTotalTokens, total);
     }
 
-    final reportedInput = max(input ?? 0, cached ?? 0);
-    final reportedOutput = max(output ?? 0, reasoning ?? 0);
-    final bool zeroPlaceholder =
-        total == 0 &&
-        (input == null || input == 0) &&
-        (output == null || output == 0) &&
-        (cached == null || cached == 0) &&
-        (reasoning == null || reasoning == 0) &&
-        (estimate.input + estimate.output > 0);
     if (total != null && !zeroPlaceholder) {
       _recordCharge(kind, max(total, _satAdd(reportedInput, reportedOutput)));
       return;

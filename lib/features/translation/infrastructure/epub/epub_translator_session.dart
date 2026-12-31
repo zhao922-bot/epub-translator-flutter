@@ -38,6 +38,7 @@ class _EpubTranslationSession {
   bool dioReady = false;
   TranslationBookBudget? bookBudget;
   TranslationJob? lastProgressJob;
+  final unchangedProse = UnchangedProseCheck();
   final ChapterSourceSpool sourceSpool = ChapterSourceSpool();
   final CacheRestorationSpool cacheSpool = CacheRestorationSpool();
   final Map<String, int> chapterIndexByPath = <String, int>{};
@@ -100,16 +101,6 @@ class _EpubTranslationSession {
     TranslationConfig config,
     List<InspectedChapter> chapters,
   ) => translator._openBookBudget(config, chapters);
-
-  Future<String> _inputFingerprint(
-    String inputPath, {
-    String? expectedSourceFingerprint,
-    required CancelToken cancelToken,
-  }) => translator._inputFingerprint(
-    inputPath,
-    expectedSourceFingerprint: expectedSourceFingerprint,
-    cancelToken: cancelToken,
-  );
 
   String _jobKey({
     required String inputFingerprint,
@@ -462,47 +453,12 @@ class _EpubTranslationSession {
         );
       }
       jobId = DateTime.now().millisecondsSinceEpoch.toString();
-      outputFilePath = EpubChapterTranslator.outputFilePath(
+      outputFilePath = await _EpubTranslatorPaths.nextEdition(
         inputPath: inputPath,
         outputDirectory: outputDirectory,
         suffix: config.outputSuffix,
       );
-      // Windows: a reader holding the previous output file open (no share
-      // access) would make the final commit fail at ~98% after every API
-      // call was already billed. Probe for an exclusive-access lock now so
-      // the user can close the file before any paid work starts. Opening
-      // in append mode never truncates; a locked file throws
-      // FileSystemException here.
-      //
-      // This probe is deliberately best-effort: it cannot close the TOCTOU
-      // window (the user may open the file mid-run), and append mode only
-      // checks WRITE access while the commit rename needs DELETE. The
-      // commit path itself is recoverable instead: EpubIsolateWorker
-      // preserves the translated temp file and throws a localized
-      // OutputFileLockedException when the rename hits a sharing
-      // violation, so a late lock no longer destroys paid work.
       if (Platform.isWindows) {
-        final File outputFile = File(outputFilePath);
-        if (await outputFile.exists()) {
-          try {
-            final RandomAccessFile probe = await outputFile.open(
-              mode: FileMode.append,
-            );
-            await probe.close();
-          } on FileSystemException catch (probeError) {
-            // Classify: a real sharing/lock violation (osError 32/33)
-            // means another program has the file open; anything else
-            // (e.g. ERROR_ACCESS_DENIED = 5 on a read-only file) is an
-            // access problem and must not be misreported as "locked".
-            throw StateError(
-              EpubChapterTranslator.preRunProbeErrorMessage(
-                probeError,
-                AppStrings(config.uiLanguage),
-                outputFilePath,
-              ),
-            );
-          }
-        }
         // Windows: the lock-conflict recovery path keeps
         // `<output>.recovery.<16 digits>` (+26) beside the output, and the
         // repack commit writes `<output>.tmp.<16 digits>` (+21) before
@@ -541,7 +497,7 @@ class _EpubTranslationSession {
         );
       }
       if (config.apiBaseUrl.trim().isEmpty ||
-          config.apiKey.trim().isEmpty ||
+          !config.hasApiCredential ||
           config.model.trim().isEmpty) {
         throw const FormatException(
           'API base URL, API key, and model are required before translation can start.',
@@ -557,8 +513,11 @@ class _EpubTranslationSession {
       final TranslationStyleProfile? confirmedProfile =
           config.styleProfileEnabled ? confirmedStyleProfile : null;
       userStyleProfile = confirmedProfile;
-      inputFingerprint = await _inputFingerprint(
+      inputFingerprint = await translator._inputFingerprint(
         inputPath,
+        config: config,
+        selection: selectedChapters,
+        style: userStyleProfile,
         expectedSourceFingerprint: sourceIdentityForChapters(chapters)?.sha256,
         cancelToken: cancelToken,
       );

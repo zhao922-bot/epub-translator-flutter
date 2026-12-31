@@ -162,9 +162,21 @@ extension SettingsCopy on AppStrings {
 
   String get useEndpoint => isChinese ? '使用此接口' : 'Use endpoint';
 
+  String endpointChangeWithoutKey(String? previous, String? next) {
+    final empty = isChinese ? '未设置' : 'Unset';
+    final change = '${previous ?? empty} → ${next ?? empty}';
+    return isChinese
+        ? '$change\n\n新地址不会沿用旧密钥。切换后请重新输入自定义密钥。'
+        : '$change\n\nThe previous key will not be sent to the new endpoint. Enter a new custom key after switching.';
+  }
+
+  String get insecureEndpointWarning => isChinese
+      ? '此远程地址使用未加密的 HTTP，密钥和书籍内容可能暴露。建议使用 HTTPS。'
+      : 'This remote HTTP address sends the key and book without encryption. Use HTTPS.';
+
   String get ollamaKeyHint => isChinese
-      ? '本地 Ollama 可在密钥栏填写 ollama。'
-      : 'Enter ollama as the API key for a local Ollama server.';
+      ? '连接本机免认证服务时可留空。'
+      : 'Leave blank for a local server that does not require a key.';
 
   String get tokenSavingMode => isChinese ? '节省 Token 模式' : 'Token-saving mode';
 

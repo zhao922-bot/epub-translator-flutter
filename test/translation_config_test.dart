@@ -2,11 +2,11 @@ import 'package:epub_translator_flutter/features/translation/domain/models/trans
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('uses deepseek-v4-flash as the default model', () {
-    expect(TranslationConfig.defaults().model, 'deepseek-v4-flash');
+  test('uses deepseek-flash as the default model', () {
+    expect(TranslationConfig.defaults().model, 'deepseek-flash');
     expect(
       TranslationConfig.fromJson(<String, dynamic>{}).model,
-      'deepseek-v4-flash',
+      'deepseek-flash',
     );
   });
 

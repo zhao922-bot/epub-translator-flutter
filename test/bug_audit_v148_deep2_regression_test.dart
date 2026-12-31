@@ -232,7 +232,8 @@ void main() {
         controller.state.apiProviderSelection,
         ApiProviderSelection.custom,
       );
-      expect(controller.state.apiKey, 'deepseek-new');
+      expect(controller.state.apiKey, isEmpty);
+      expect(controller.state.customApiKey, isEmpty);
     },
   );
   test('N6 failed pending settings save is safe after disposal', () async {

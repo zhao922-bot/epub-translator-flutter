@@ -303,7 +303,7 @@ void main() {
       await openSettings(tester);
 
       expect(find.text('OpenAI-compatible'), findsNothing);
-      expect(find.text('deepseek-v4-flash'), findsOneWidget);
+      expect(find.text('deepseek-flash'), findsOneWidget);
 
       final Finder baseUrlField = find.descendant(
         of: find.byKey(const ValueKey<String>('settings-api-base-url')),
@@ -336,7 +336,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('https://api.deepseek.com'), findsOneWidget);
-      expect(find.text('deepseek-v4-flash'), findsOneWidget);
+      expect(find.text('deepseek-flash'), findsOneWidget);
 
       await tester.tap(customChip);
       await tester.pumpAndSettle();

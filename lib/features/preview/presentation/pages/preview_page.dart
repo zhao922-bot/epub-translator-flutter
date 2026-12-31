@@ -7,6 +7,7 @@ import '../../../translation/application/translation_dashboard_controller.dart';
 import '../../../translation/domain/models/inspected_chapter.dart';
 import '../../application/preview_provider.dart';
 import '../../application/preview_reading_store.dart';
+import '../preview_strings.dart';
 import '../widgets/chapter_block_dialog.dart';
 import '../widgets/chapter_checklist.dart';
 import '../widgets/chapter_preview_content.dart';
@@ -155,6 +156,7 @@ class _PreviewPageState extends ConsumerState<PreviewPage> {
         (s) => (
           inspectedChapters: s.inspectedChapters,
           isRunActive: s.isRunActive,
+          hasInput: s.inputPath.trim().isNotEmpty,
         ),
       ),
     );
@@ -192,40 +194,80 @@ class _PreviewPageState extends ConsumerState<PreviewPage> {
     final sidebarWidth = windowWidth >= 760 ? 72.0 : 0.0;
     final contentAreaWidth = windowWidth - sidebarWidth;
     final horizontalPadding = contentAreaWidth < 600 ? 32.0 : 64.0;
-    final compact =
-        !empty &&
-        (contentAreaWidth - horizontalPadding) < 800 * headerTextScale;
+    // The navigation bar already identifies this tab. On short screens keep
+    // the action in the initial viewport, also with a large system font.
+    final compact = empty
+        ? MediaQuery.sizeOf(context).height < 240 + 104 * headerTextScale
+        : (contentAreaWidth - horizontalPadding) < 800 * headerTextScale;
+    final returnToBook = previewState.hasInput || previewState.isRunActive;
     return PageScaffold(
       title: compact ? '' : strings.previewTitle,
       subtitle: compact ? '' : strings.previewSubtitle,
       scrollBody: false,
       child: empty
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.auto_stories_outlined,
-                      size: 38,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ? LayoutBuilder(
+              builder: (context, box) {
+                final short = compact || box.maxHeight < 240;
+                return SingleChildScrollView(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: box.maxHeight),
+                    child: Center(
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: short ? 8 : 20,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (!short) ...[
+                              Icon(
+                                Icons.auto_stories_outlined,
+                                size: 38,
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.onSurfaceVariant,
+                              ),
+                              const SizedBox(height: 18),
+                            ],
+                            Text(
+                              returnToBook
+                                  ? strings.pendingPreview
+                                  : strings.noPreviewYet,
+                              textAlign: TextAlign.center,
+                              style: Theme.of(context).textTheme.bodyMedium,
+                            ),
+                            SizedBox(height: short ? 10 : 18),
+                            FilledButton.icon(
+                              onPressed: () async {
+                                final current = ref.read(
+                                  translationDashboardProvider,
+                                );
+                                context.go('/');
+                                if (!current.isRunActive &&
+                                    current.inputPath.trim().isEmpty) {
+                                  await controller.pickInputPath();
+                                }
+                              },
+                              icon: Icon(
+                                returnToBook
+                                    ? Icons.arrow_back
+                                    : Icons.upload_file_outlined,
+                                size: 18,
+                              ),
+                              label: Text(
+                                returnToBook
+                                    ? strings.returnToBook
+                                    : strings.chooseEpub,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
-                    const SizedBox(height: 18),
-                    Text(
-                      strings.noPreviewYet,
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.bodyMedium,
-                    ),
-                    const SizedBox(height: 18),
-                    FilledButton.icon(
-                      onPressed: () => context.go('/'),
-                      icon: const Icon(Icons.upload_file_outlined, size: 18),
-                      label: Text(strings.chooseEpub),
-                    ),
-                  ],
-                ),
-              ),
+                  ),
+                );
+              },
             )
           : Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

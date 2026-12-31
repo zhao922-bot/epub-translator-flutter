@@ -6,8 +6,10 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:epub_translator_flutter/features/translation/domain/models/job_resume_state.dart';
+import 'package:epub_translator_flutter/features/translation/domain/models/translation_run_result.dart';
 import 'package:epub_translator_flutter/features/translation/domain/models/translation_config.dart';
 import 'package:epub_translator_flutter/features/translation/domain/models/translation_job.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/epub/epub_chapter_translator.dart';
@@ -77,6 +79,52 @@ void main() {
     },
   );
 
+  test(
+    'the default repository preserves an edition appearing after output planning',
+    () async {
+      final dir = await Directory.systemTemp.createTemp(
+        'repository_early_commit_',
+      );
+      addTearDown(() => dir.delete(recursive: true));
+      final book = File('${dir.path}/book.epub');
+      await _writeTestEpub(
+        book,
+        chapters: const {
+          'OPS/Text/cover.xhtml': '<img src="cover.jpg" alt=""/>',
+        },
+      );
+      final repo = EpubTranslationRepository();
+      final config = TranslationConfig.defaults();
+      final result = await repo.startJob(
+        inputPath: book.path,
+        outputDirectory: dir.path,
+        config: config,
+      );
+      File? winner;
+      final run = repo.translateChapters(
+        inputPath: book.path,
+        outputDirectory: dir.path,
+        config: config,
+        chapters: [
+          for (final chapter in result.chapters)
+            chapter.copyWith(includeInTranslation: true),
+        ],
+        onProgress: (job, _) {
+          if (winner == null && job.outputPath.isNotEmpty) {
+            winner = File(job.outputPath)..writeAsStringSync('earlier edition');
+          }
+        },
+      );
+      await expectLater(run, throwsA(isA<FileSystemException>()));
+      expect(await winner!.readAsString(), 'earlier edition');
+      expect(
+        dir.listSync().whereType<File>().where(
+          (f) => f.path.contains('.recovery.'),
+        ),
+        hasLength(1),
+      );
+    },
+  );
   test('repackages selected chapters with zero translatable blocks', () async {
     final Directory temp = await Directory.systemTemp.createTemp(
       'epub_repository_zero_blocks_test_',
@@ -375,6 +423,188 @@ void main() {
     },
   );
 
+  test(
+    'an unchanged book renamed by the importer reuses bodies and preflight estimates',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('cache-alias-');
+      final store = TranslationCacheStore(
+        cacheRoot: Directory('${dir.path}/cache'),
+      );
+      addTearDown(() async {
+        await store.waitForMaintenanceForTest();
+        await dir.delete(recursive: true);
+      });
+      final requests = <String>[];
+      final server = await _startFakeTranslationServer(requests);
+      addTearDown(() => server.close(force: true));
+      final source = File('${dir.path}/book.epub');
+      await _writeTestEpub(
+        source,
+        chapters: const {
+          'OPS/Text/one.xhtml': '<p>First sentence.</p><p>Second sentence.</p>',
+        },
+      );
+      final repo = EpubTranslationRepository(cacheStore: store);
+      final cfg = TranslationConfig.defaults().copyWith(
+        apiBaseUrl: 'http://127.0.0.1:${server.port}',
+        apiKey: '',
+        model: 'book-cache',
+        styleProfileEnabled: false,
+      );
+      final inspected = await repo.startJob(
+        inputPath: source.path,
+        outputDirectory: dir.path,
+        config: cfg,
+      );
+      await repo.translateChapters(
+        inputPath: source.path,
+        outputDirectory: dir.path,
+        config: cfg,
+        chapters: inspected.chapters,
+      );
+      expect(requests, contains('blocks'));
+      final copy = await source.copy('${dir.path}/book (2).epub');
+      final other = await repo.startJob(
+        inputPath: copy.path,
+        outputDirectory: dir.path,
+        config: cfg,
+      );
+      requests.clear();
+      Future<int> hits(TranslationConfig c) => countReusableBlocks(
+        cacheStore: store,
+        inputPath: copy.path,
+        chapters: other.chapters,
+        config: c,
+      );
+      expect(await hits(cfg), 2);
+      expect(await hits(cfg.copyWith(model: 'different')), 0);
+      expect(await hits(cfg.copyWith(lockedGlossary: 'word=literal')), 0);
+      expect(await hits(cfg.copyWith(targetLanguage: 'German')), 0);
+      final run = await repo.translateChapters(
+        inputPath: copy.path,
+        outputDirectory: dir.path,
+        config: cfg,
+        chapters: other.chapters,
+      );
+      expect(run.job.cachedBlocks, 2);
+      expect(requests, isEmpty);
+    },
+  );
+
+  for (final target in ['French', 'German', 'Spanish']) {
+    test(
+      'unchanged prose gets a visible warning without paid retries in $target',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('repeated-prose-');
+        addTearDown(() => dir.delete(recursive: true));
+        final requests = <String>[];
+        final server = await _startFakeTranslationServer(requests, echo: true);
+        addTearDown(() => server.close(force: true));
+        final book = File('${dir.path}/novel.epub');
+        await _writeTestEpub(
+          book,
+          chapters: {
+            for (int i = 0; i < 3; i++)
+              'OPS/Text/c$i.xhtml': List.generate(
+                4,
+                (n) => '<p>The ferry arrived at port ${4 * i + n}.</p>',
+              ).join(),
+          },
+        );
+        final cfg = TranslationConfig.defaults().copyWith(
+          apiBaseUrl: 'http://127.0.0.1:${server.port}',
+          apiKey: '',
+          model: 'echo-${server.port}',
+          targetLanguage: target,
+          styleProfileEnabled: false,
+        );
+        final repo = EpubTranslationRepository();
+        final inspected = await repo.startJob(
+          inputPath: book.path,
+          outputDirectory: dir.path,
+          config: cfg,
+        );
+        Future<TranslationRunResult> run() => repo.translateChapters(
+          inputPath: book.path,
+          outputDirectory: dir.path,
+          config: cfg,
+          chapters: inspected.chapters,
+        );
+        final result = await run();
+        expect(result.job.status, TranslationJobStatus.completedWithWarnings);
+        expect(result.job.warningBlockCount, 12);
+        expect(result.job.hasExportableEpub, isTrue);
+        expect(requests.where((r) => r == 'blocks'), hasLength(3));
+        requests.clear();
+        expect((await run()).job.warningBlockCount, 12);
+        expect(requests, isEmpty);
+      },
+    );
+  }
+
+  test(
+    'selective retranslation keeps full edition, report and output identity',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('edition-version-');
+      addTearDown(() => dir.delete(recursive: true));
+      final server = await _startFakeTranslationServer([]);
+      addTearDown(() => server.close(force: true));
+      final book = File('${dir.path}/book.epub');
+      await _writeTestEpub(
+        book,
+        chapters: const {
+          'OPS/Text/first.xhtml': '<p>The first chapter.</p>',
+          'OPS/Text/second.xhtml': '<p>The second chapter.</p>',
+        },
+      );
+      final config = TranslationConfig.defaults().copyWith(
+        apiBaseUrl: 'http://127.0.0.1:${server.port}',
+        apiKey: 'test',
+        model: 'editions-${server.port}',
+        styleProfileEnabled: false,
+      );
+      final repo = EpubTranslationRepository();
+      final inspected = await repo.startJob(
+        inputPath: book.path,
+        outputDirectory: dir.path,
+        config: config,
+      );
+      final first = await repo.translateChapters(
+        inputPath: book.path,
+        outputDirectory: dir.path,
+        config: config,
+        chapters: inspected.chapters,
+      );
+      final original = File(first.job.outputPath);
+      final bytes = await original.readAsBytes();
+      final report = File('${original.path}.quality.json');
+      await report.writeAsString('first report');
+      final second = await repo.translateChapters(
+        inputPath: book.path,
+        outputDirectory: dir.path,
+        config: config,
+        chapters: [
+          for (final c in inspected.chapters)
+            c.copyWith(includeInTranslation: c == inspected.chapters.first),
+        ],
+      );
+      expect(second.job.hasExportableEpub, isTrue);
+      expect(second.job.outputPath, isNot(first.job.outputPath));
+      expect(await original.readAsBytes(), bytes);
+      expect(await report.readAsString(), 'first report');
+      expect(
+        await File('${second.job.outputPath}.quality.json').exists(),
+        isFalse,
+      );
+      expect(
+        TranslationJob.fromJson(
+          first.job.toJson(),
+        ).copyWith(progress: 1).toJson()['outputSha256'],
+        sha256.convert(bytes).toString(),
+      );
+    },
+  );
+
   test('all degraded blocks produce a non-exportable failed job', () async {
     final Directory temp = await Directory.systemTemp.createTemp(
       'epub_repository_all_degraded_test_',
@@ -435,6 +665,28 @@ void main() {
     expect(result.job.degradedBlockCount, result.job.totalBlocks);
     expect(result.job.hasExportableEpub, isFalse);
     expect(cacheStore.translations, isEmpty);
+    expect(
+      await File(result.job.outputPath).exists(),
+      isFalse,
+      reason: 'A failed run must not publish a fallback EPUB',
+    );
+    final existing = File(result.job.outputPath);
+    await existing.writeAsString('prior successful edition');
+    final report = File('${existing.path}.quality.json');
+    await report.writeAsString('prior report');
+    final retry = await repository.translateChapters(
+      inputPath: epubFile.path,
+      outputDirectory: temp.path,
+      config: config,
+      chapters: inspection.chapters,
+    );
+    expect(retry.job.status, TranslationJobStatus.failed);
+    expect(await existing.readAsString(), 'prior successful edition');
+    expect(await report.readAsString(), 'prior report');
+    expect(
+      temp.listSync().whereType<File>().where((f) => f.path.endsWith('.epub')),
+      hasLength(2),
+    );
   });
 
   test(
@@ -1343,6 +1595,7 @@ class _FootnoteFakeServer {
 
 Future<HttpServer> _startFakeTranslationServer(
   List<String> requestKinds, {
+  bool echo = false,
   List<Map<String, dynamic>>? payloads,
 }) async {
   final HttpServer server = await HttpServer.bind(
@@ -1381,7 +1634,9 @@ Future<HttpServer> _startFakeTranslationServer(
             .map(
               (Map<String, dynamic> block) => <String, Object?>{
                 'id': block['id'],
-                'html': '<p>Translated ${block['id']}</p>',
+                'html': echo
+                    ? block['html']
+                    : '<p>Translated ${block['id']}</p>',
               },
             )
             .toList(),

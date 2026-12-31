@@ -63,6 +63,36 @@ void main() {
         usage: {'prompt_tokens': input, 'completion_tokens': output},
       );
 
+  for (final includeTotal in [false, true]) {
+    test(
+      'all-zero response is estimated and pauses the book (total present: $includeTotal)',
+      () async {
+        final budget = await open(150);
+        try {
+          final metrics = TranslationApiMetrics()
+            ..recordAttempt(
+              kind: 'blocks',
+              estimate: estimate,
+              usage: {
+                'prompt_tokens': 0,
+                'completion_tokens': 0,
+                if (includeTotal) 'total_tokens': 0,
+              },
+            );
+          await budget.settle(await reserve(budget), metrics);
+          expect(budget.apiUsage['chargedTokensEstimate'], 100);
+          expect(budget.apiUsage['estimatedUnreportedTokens'], 100);
+          expect(budget.apiUsage['usageReportedRequests'], 0);
+          await expectLater(
+            reserve(budget),
+            throwsA(isA<TranslationBudgetPausedException>()),
+          );
+        } finally {
+          await budget.close();
+        }
+      },
+    );
+  }
   test(
     'contending attempts recheck settled usage and retain an overage',
     () async {

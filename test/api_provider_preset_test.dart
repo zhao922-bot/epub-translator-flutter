@@ -23,10 +23,34 @@ void main() {
     );
 
     expect(configured.apiBaseUrl, 'https://api.deepseek.com');
-    expect(configured.model, 'deepseek-v4-flash');
+    expect(configured.model, 'deepseek-flash');
     expect(ApiProviderPreset.deepseek.matches(configured), isTrue);
   });
 
+  for (final chosen in [
+    'deepseek-v4-flash',
+    'deepseek-v4-pro',
+    'my-future-model',
+  ]) {
+    test(
+      'saved DeepSeek model survives a profile switch and restart ($chosen)',
+      () {
+        final previous = TranslationConfig.fromJson({
+          'apiBaseUrl': 'https://api.deepseek.com',
+          'model': chosen,
+          'customApiBaseUrl': 'https://vendor.example',
+          'customModel': 'vendor-model',
+        });
+        final custom = ApiProviderPreset.custom.applyTo(previous);
+        expect(custom.model, 'vendor-model');
+        final restored = ApiProviderPreset.deepseek.applyTo(
+          TranslationConfig.fromJson(custom.toJson()),
+        );
+        expect(restored.model, chosen);
+        expect(restored.customModel, 'vendor-model');
+      },
+    );
+  }
   test('Custom restores its saved API settings after using DeepSeek', () {
     final TranslationConfig original = TranslationConfig.defaults().copyWith(
       apiProviderSelection: ApiProviderSelection.custom,

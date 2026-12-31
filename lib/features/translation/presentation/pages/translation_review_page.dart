@@ -291,11 +291,62 @@ class _TranslationReviewPageState extends State<TranslationReviewPage> {
     }
   }
 
+  Future<String?> _chooseReviewChapter(Map chapters) {
+    final entries = chapters.entries
+        .where((e) => e.value['blocks'] > 0)
+        .toList();
+    return showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(widget.isChinese ? '选择复核章节' : 'Choose a chapter'),
+        content: SizedBox(
+          width: 480,
+          height: 360,
+          child: ListView.builder(
+            itemCount: entries.length,
+            itemBuilder: (context, i) {
+              final e = entries[i];
+              final count = e.value['blocks'];
+              return ListTile(
+                title: Text(
+                  e.key as String,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(
+                  widget.isChinese ? '$count 段' : '$count paragraphs',
+                ),
+                onTap: () => Navigator.pop(context, e.key as String),
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(widget.isChinese ? '取消' : 'Cancel'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _manualReview() async {
     final version = _loadVersion;
     setState(() => _busy = true);
     try {
-      final blocks = await _store.manualBlocks(_report!);
+      final report = _report!;
+      String? chapterPath;
+      if (report['version'] == 3) {
+        chapterPath = await _chooseReviewChapter(
+          report['rendering']['chapters'] as Map,
+        );
+        if (!mounted || version != _loadVersion || chapterPath == null) return;
+      }
+      final blocks = await _store.manualBlocks(
+        report,
+        chapterPath: chapterPath,
+      );
       if (!mounted || version != _loadVersion) return;
       final acceptedMarkup = {
         for (final item in _suggestions)
@@ -305,20 +356,24 @@ class _TranslationReviewPageState extends State<TranslationReviewPage> {
         final proposed = acceptedMarkup[block['key']];
         if (proposed != null) block['proposedHtml'] = proposed;
       }
+      final pageKeys = {for (final block in blocks) block['key']!};
       final choices = await TranslationManualReviewPage.open(
         context,
         blocks: blocks,
-        edits: _manualEdits,
-        reviewed: _manuallyReviewed,
+        edits: {
+          for (final key in pageKeys)
+            if (_manualEdits.containsKey(key)) key: _manualEdits[key]!,
+        },
+        reviewed: _manuallyReviewed.intersection(pageKeys),
         isChinese: widget.isChinese,
       );
       if (!mounted || version != _loadVersion || choices == null) return;
       setState(() {
         _manualEdits
-          ..clear()
+          ..removeWhere((key, _) => pageKeys.contains(key))
           ..addAll(choices.edits);
         _manuallyReviewed
-          ..clear()
+          ..removeAll(pageKeys)
           ..addAll(choices.reviewed);
         _accepted.removeAll(_manualEdits.keys);
         _countRemaining();

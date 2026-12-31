@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:epub_translator_flutter/features/translation/infrastructure/epub/translation_api_client.dart';
+import 'package:epub_translator_flutter/features/translation/presentation/widgets/workbench_actions.dart';
 import 'package:epub_translator_flutter/features/settings/infrastructure/model_catalog.dart';
 import 'package:epub_translator_flutter/features/translation/domain/models/translation_config.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -90,6 +92,43 @@ void main() {
         throwsA(ModelCatalogError.missingKey),
       );
       expect(received, hasLength(1));
+    },
+  );
+
+  test(
+    'a keyless loopback service can be tested and used without a bearer header',
+    () async {
+      handle = (request) async {
+        await request.drain<void>();
+        request.response.write(
+          '{"choices":[{"finish_reason":"stop","message":{"content":"OK"}}]}',
+        );
+      };
+      final local = config.copyWith(apiKey: '', model: 'local');
+      expect(
+        await const TranslationApiClient().testConnection(config: local),
+        contains('OK'),
+      );
+      expect(received.single.headers.value('authorization'), isNull);
+      for (final host in ['127.0.0.1', 'localhost', '[::1]']) {
+        expect(
+          hasTranslationApi(
+            local.copyWith(apiBaseUrl: 'http://$host:11434/v1'),
+          ),
+          isTrue,
+        );
+      }
+      for (final host in [
+        'localhost.evil.example',
+        '192.168.1.2',
+        '127.0.0.1.example',
+        'example.invalid',
+      ]) {
+        expect(
+          hasTranslationApi(local.copyWith(apiBaseUrl: 'http://$host/v1')),
+          isFalse,
+        );
+      }
     },
   );
 

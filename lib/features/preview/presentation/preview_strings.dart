@@ -2,6 +2,10 @@ import '../../../shared/localization/app_strings.dart';
 import '../../translation/domain/models/inspected_chapter.dart';
 
 extension PreviewStrings on AppStrings {
+  String get pendingPreview => isChinese
+      ? '检查完成后，可以在这里选择章节、预览正文。'
+      : 'Once inspection finishes, select chapters and preview text here.';
+  String get returnToBook => isChinese ? '返回翻译页' : 'Back to Translate';
   String get previousChapter => isChinese ? '上一章' : 'Previous chapter';
   String get nextChapter => isChinese ? '下一章' : 'Next chapter';
   String get previousPassage => isChinese ? '上一段' : 'Previous passage';
@@ -33,6 +37,10 @@ extension PreviewStrings on AppStrings {
       isChinese
           ? '一致性检查发现差异，请核对前后文。'
           : 'Check consistency with the surrounding text.',
+    BlockWarningReason.unchanged =>
+      isChinese
+          ? '这段和多处正文与原文完全相同，请核对是否漏译。'
+          : 'This and other passages match the source exactly. Check for missing translations.',
     BlockWarningReason.suggestion =>
       isChinese
           ? '这段有修改建议，可在“查看全部建议”中逐条处理。'

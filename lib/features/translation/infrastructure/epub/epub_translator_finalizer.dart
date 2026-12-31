@@ -57,6 +57,8 @@ extension _EpubSessionFinalizer on _EpubTranslationSession {
       );
     }
     final int degradedBlockCount = _degradedBlocks.length;
+    final allBlocksDegraded =
+        totalBlocks > 0 && degradedBlockCount >= totalBlocks;
     final degradedDetails = [
       for (final key in _degradedBlocks)
         {
@@ -92,7 +94,7 @@ extension _EpubSessionFinalizer on _EpubTranslationSession {
     // Fail-safe: null keeps the original title.
     String? translatedTitle;
     bool titleTranslationFailed = false;
-    if (dioReady) {
+    if (!allBlocksDegraded && dioReady) {
       final String? originalTitle = await EpubIsolateWorker.readBookTitle(
         inputPath,
         expectedSourceFingerprint: sourceIdentityForChapters(chapters)?.sha256,
@@ -131,7 +133,10 @@ extension _EpubSessionFinalizer on _EpubTranslationSession {
       }
     }
     final reviewSnapshots = <String, Object?>{};
-    final sourceLanguages = config.semanticQualityCheck
+    final suspectedEcho = unchangedProse.suspiciousKeys;
+    final sourceLanguages =
+        !allBlocksDegraded &&
+            (config.semanticQualityCheck || suspectedEcho.isNotEmpty)
         ? await EpubIsolateWorker.readBookLanguages(
             inputPath,
             expectedSourceFingerprint: sourceIdentityForChapters(
@@ -139,34 +144,65 @@ extension _EpubSessionFinalizer on _EpubTranslationSession {
             )?.sha256,
           )
         : null;
+    String? primaryLanguage(String? tag) =>
+        tag?.trim().toLowerCase().split(RegExp('[-_]')).first;
+    final target = primaryLanguage(
+      EpubRepacker.languageTagForTarget(config.targetLanguage),
+    );
+    final sameLanguage =
+        target != null &&
+        sourceLanguages != null &&
+        sourceLanguages.isNotEmpty &&
+        sourceLanguages.every((tag) => primaryLanguage(tag) == target);
+    final echoKeys = sameLanguage ? const <String>{} : suspectedEcho;
+    if (echoKeys.isNotEmpty) {
+      final detail = s.isChinese
+          ? '大量正文与原文完全相同，请核对是否漏译。'
+          : 'Much of the prose is identical to the source. Check for untranslated passages.';
+      for (final key in echoKeys) {
+        _run.consistencyFindings[key] = [
+          ...?_run.consistencyFindings[key],
+          {'code': 'unchangedProse', 'detail': detail},
+        ];
+      }
+      emit(
+        currentJob,
+        s.isChinese
+            ? '$detail 可在预览中查看 ${echoKeys.length} 个标记段落。'
+            : '$detail See ${echoKeys.length} flagged passages in Preview.',
+      );
+    }
     await TranslationPause.current?.wait();
     throwIfCancelled();
     bookBudget!.throwIfAccountingFailed();
-    await _repacker.writeTranslatedEpub(
-      reviewSnapshots: reviewSnapshots,
-      reviewChapterPaths: {
-        if (config.semanticQualityCheck) ...selectedChapters.map((c) => c.path),
-        ..._degradedBlocks.map((key) => key.split('\u0000').first),
-      },
-      inputPath: inputPath,
-      outputFilePath: outputFilePath,
-      config: config,
-      chapters: updatedChapters,
-      cancelToken: cancelToken,
-      isCancelled: isCancelled,
-      degradedBlockIds: _degradedBlocks,
-      translatedTitle: translatedTitle,
-      onProgress: (done, total) {
-        if (done % 20 != 0 && done != total) return;
-        emit(
-          currentJob.copyWith(
-            currentChapter: '${s.runProgressRepacking} ($done/$total)',
-            currentBlock: null,
-          ),
-          s.runLogRepacking,
-        );
-      },
-    );
+    if (!allBlocksDegraded) {
+      await _repacker.writeTranslatedEpub(
+        reviewSnapshots: reviewSnapshots,
+        reviewChapterPaths: {
+          if (config.semanticQualityCheck)
+            ...selectedChapters.map((c) => c.path),
+          ..._degradedBlocks.map((key) => key.split('\u0000').first),
+        },
+        inputPath: inputPath,
+        outputFilePath: outputFilePath,
+        config: config,
+        chapters: updatedChapters,
+        cancelToken: cancelToken,
+        isCancelled: isCancelled,
+        degradedBlockIds: _degradedBlocks,
+        translatedTitle: translatedTitle,
+        onProgress: (done, total) {
+          if (done % 20 != 0 && done != total) return;
+          emit(
+            currentJob.copyWith(
+              currentChapter: '${s.runProgressRepacking} ($done/$total)',
+              currentBlock: null,
+            ),
+            s.runLogRepacking,
+          );
+        },
+      );
+    }
     repackStopwatch.stop();
     for (final detail in degradedDetails) {
       final scoped = _degradedBlocks.firstWhere(
@@ -181,9 +217,11 @@ extension _EpubSessionFinalizer on _EpubTranslationSession {
           : 'unknown';
     }
 
-    final bool allBlocksDegraded =
-        totalBlocks > 0 && degradedBlockCount >= totalBlocks;
+    final digest = allBlocksDegraded
+        ? null
+        : await _editionDigest(outputFilePath);
     final bool hasWarnings =
+        digest == '' ||
         degradedBlockCount > 0 ||
         titleTranslationFailed ||
         _run.semanticUnreviewed.isNotEmpty ||
@@ -196,6 +234,7 @@ extension _EpubSessionFinalizer on _EpubTranslationSession {
         : TranslationJobStatus.completed;
     final apiUsage = bookBudget!.apiUsage;
     TranslationJob terminalJob = currentJob.copyWith(
+      outputSha256: digest,
       apiUsage: apiUsage,
       elapsedMilliseconds: translationStopwatch.elapsedMilliseconds,
       qualityReportPath: null,
@@ -222,7 +261,7 @@ extension _EpubSessionFinalizer on _EpubTranslationSession {
       errorMessage: allBlocksDegraded ? s.runErrorAllBlocksDegraded : null,
     );
     translationStopwatch.stop();
-    // The EPUB file is committed from here on. Capture the terminal result
+    // No file is published for an all-fallback run. Capture the terminal result
     // now so a late error or cancellation below still reports the finished
     // output instead of an aborted translation.
     final degradedByChapter = EpubChapterTranslator._countBlocksByChapter(
@@ -258,7 +297,9 @@ extension _EpubSessionFinalizer on _EpubTranslationSession {
             if (_degradedBlocks.contains(key)) BlockWarningReason.fallback,
             if (_run.semanticUnreviewed.contains(key))
               BlockWarningReason.unreviewed,
-            if (_run.consistencyFindings.containsKey(key))
+            if (echoKeys.contains(key)) BlockWarningReason.unchanged,
+            if ((_run.consistencyFindings[key]?.length ?? 0) >
+                (echoKeys.contains(key) ? 1 : 0))
               BlockWarningReason.consistency,
             if (suggestionKeys.contains(key)) BlockWarningReason.suggestion,
           };
@@ -294,23 +335,21 @@ extension _EpubSessionFinalizer on _EpubTranslationSession {
       s.runLogRepackPerformance(_formatDuration(repackStopwatch.elapsed)),
     );
     final usage = committedResult!.apiUsage;
-    try {
-      final diagnostics = File('$outputFilePath.diagnostics.json');
-      // A successful retry can overwrite the same EPUB. Clear old warning
-      // records too, so its sidecar cannot describe the previous run.
-      if (degradedDetails.isNotEmpty || await diagnostics.exists()) {
+    if (!allBlocksDegraded && degradedDetails.isNotEmpty) {
+      try {
+        final diagnostics = File('$outputFilePath.diagnostics.json');
         await writeFileAtomically(
           diagnostics,
           const JsonEncoder.withIndent(
             '  ',
           ).convert({'version': 2, 'degradedBlocks': degradedDetails}),
         );
+      } catch (error) {
+        AppLogger.warn(
+          'Translation diagnostics write failed (${error.runtimeType}).',
+          tag: 'translate',
+        );
       }
-    } catch (error) {
-      AppLogger.warn(
-        'Translation diagnostics write failed (${error.runtimeType}).',
-        tag: 'translate',
-      );
     }
     emit(
       terminalJob,
@@ -318,12 +357,15 @@ extension _EpubSessionFinalizer on _EpubTranslationSession {
           ? 'API 全流程统计：${usage['requests']} 次请求，${EpubChapterTranslator._apiRequestBreakdown(usage)}；输入 ${usage['promptTokens']} / 输出 ${usage['completionTokens']} tokens；累计请求耗时 ${usage['elapsedMs']}ms（含风格、记忆、正文、复核、书名及重试）。'
           : 'API totals: ${jsonEncode(usage)} (style, memory, body, review, title and retries).',
     );
-    if (config.semanticQualityCheck) {
+    if (digest == '') {
+      emit(terminalJob, _missingDigestWarning(s));
+    } else if (!allBlocksDegraded && config.semanticQualityCheck) {
       try {
-        await writeFileAtomically(
+        await ReviewReportFiles.writeInitial(
           File('$outputFilePath.quality.json'),
-          const JsonEncoder.withIndent('  ').convert({
+          {
             'version': 2,
+            'outputSha256': terminalJob.outputSha256,
             'outputPath': outputFilePath,
             'reviewScope': config.semanticReviewScope.name,
             'reservedTokens': _run.semanticReservedTokens,
@@ -373,7 +415,7 @@ extension _EpubSessionFinalizer on _EpubTranslationSession {
                 .map((id) => id.replaceAll('\u0000', ':'))
                 .toList(),
             'apiUsage': usage,
-          }),
+          },
         );
         terminalJob = terminalJob.copyWith(
           qualityReportPath: '$outputFilePath.quality.json',
@@ -391,6 +433,16 @@ extension _EpubSessionFinalizer on _EpubTranslationSession {
               : 'Semantic review: ${_run.semanticRequests} requests, ${_run.semanticCorrections.length} suggestions awaiting approval, ${_run.semanticUnreviewed.length} unreviewed blocks. Report: $outputFilePath.quality.json',
         );
       } catch (error) {
+        terminalJob = terminalJob.copyWith(
+          status: TranslationJobStatus.completedWithWarnings,
+          currentChapter: s.runProgressEpubReadyWithWarnings,
+        );
+        committedResult = TranslationRunResult(
+          job: terminalJob,
+          chapters: updatedChapters,
+          apiUsage: apiUsage,
+          qualityReportPath: null,
+        );
         emit(
           terminalJob,
           s.isChinese
@@ -443,7 +495,7 @@ extension _EpubSessionFinalizer on _EpubTranslationSession {
           jobKey: jobKey,
           inputFingerprint: inputFingerprint,
           job: terminalJob,
-          status: terminalStatus.name,
+          status: terminalJob.status.name,
         ),
       );
     } catch (error) {
@@ -454,6 +506,24 @@ extension _EpubSessionFinalizer on _EpubTranslationSession {
       );
     }
     return committedResult!;
+  }
+}
+
+String _missingDigestWarning(AppStrings s) => s.isChinese
+    ? '译本写入后无法核对文件。请在输出目录中检查该文件，本次不会关联复核报告。'
+    : 'The exported EPUB could not be verified. Check the file in the output folder. No review report was attached.';
+
+Future<String> _editionDigest(String output) async {
+  // The EPUB has already committed. A failed fingerprint must not cause a
+  // paid retry, even on a removable volume or a just-disconnected share.
+  try {
+    return await Isolate.run(() => FileFingerprint.digestFile(File(output)));
+  } catch (error) {
+    AppLogger.warn(
+      'Could not fingerprint exported EPUB (${error.runtimeType}).',
+      tag: 'translate',
+    );
+    return '';
   }
 }
 
@@ -532,14 +602,22 @@ extension _EpubZeroBlockRepacker on EpubChapterTranslator {
       },
     );
 
+    final digest = await _editionDigest(outputFilePath);
+    final strings = AppStrings(config.uiLanguage);
     final TranslationJob completedJob = repackingJob.copyWith(
-      status: TranslationJobStatus.completed,
+      outputSha256: digest,
+      status: digest.isEmpty
+          ? TranslationJobStatus.completedWithWarnings
+          : TranslationJobStatus.completed,
       progress: 1,
-      currentChapter: 'EPUB ready',
+      currentChapter: digest.isEmpty
+          ? strings.runProgressEpubReadyWithWarnings
+          : strings.runProgressEpubReady,
       completedFiles: selectedChapterCount,
     );
-    final String completedLog =
-        'Translation complete. Wrote EPUB with no translatable text blocks to $outputFilePath';
+    final String completedLog = digest.isEmpty
+        ? _missingDigestWarning(strings)
+        : 'Translation complete. Wrote EPUB with no translatable text blocks to $outputFilePath';
     try {
       onProgress?.call(completedJob, completedLog);
     } catch (error) {

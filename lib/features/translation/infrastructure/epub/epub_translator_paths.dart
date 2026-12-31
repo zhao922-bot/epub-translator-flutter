@@ -25,6 +25,32 @@ class _EpubTranslatorPaths {
     return candidate;
   }
 
+  /// Use the same name budget for later editions, including the ordinal.
+  /// Recheck under the output lock at promotion to guard concurrent exports.
+  static Future<String> nextEdition({
+    required String inputPath,
+    required String outputDirectory,
+    required String suffix,
+  }) async {
+    final base = path.basenameWithoutExtension(inputPath);
+    final safe = TranslationApiClient.sanitizeOutputSuffix(suffix);
+    for (int n = 1; n <= 10000; n++) {
+      final candidate = n == 1
+          ? outputFilePath(
+              inputPath: inputPath,
+              outputDirectory: outputDirectory,
+              suffix: suffix,
+            )
+          : path.join(outputDirectory, outputFileName(base, '$safe ($n)'));
+      if (_sameFilesystemPath(candidate, inputPath)) continue;
+      if (!await EpubOutputRecovery.editionExists(candidate)) return candidate;
+    }
+    throw FileSystemException(
+      'Too many editions in this directory.',
+      outputDirectory,
+    );
+  }
+
   /// Reports append at most `.diagnostics.json` and then the shared atomic
   /// write suffix. This also covers EPUB temp/backup/recovery suffixes.
   static const int outputPathSuffixBudget = 17 + atomicWriteSuffixBudget;
@@ -195,7 +221,8 @@ class _EpubTranslatorPaths {
     return normalized;
   }
 
-  static Future<String> inputFingerprint(
+  static Future<({String content, String legacy, String contentHash})>
+  inputFingerprints(
     String inputPath, {
     String? expectedSourceFingerprint,
     required CancelToken cancelToken,
@@ -209,21 +236,26 @@ class _EpubTranslatorPaths {
       throwIfCancelled: throwIfCancelled,
     );
     checkEpubSourceHash(contentHash, expectedSourceFingerprint);
-    final String normalizedPath = _normalizeInputPathForCache(inputPath);
-    return sha256
-        .convert(
-          utf8.encode(
-            <Object>[
-              EpubChapterTranslator._cacheSchemaVersion,
-              EpubChapterTranslator.qualityCacheSchemaVersion,
-              normalizedPath,
-              contentHash,
-            ].join('|'),
-          ),
-        )
-        .toString();
+    return (
+      content: sourceFingerprint(contentHash),
+      legacy: sourceFingerprint(contentHash, legacyPath: inputPath),
+      contentHash: contentHash,
+    );
   }
 
+  static String sourceFingerprint(String contentHash, {String? legacyPath}) =>
+      sha256
+          .convert(
+            utf8.encode(
+              [
+                EpubChapterTranslator._cacheSchemaVersion,
+                EpubChapterTranslator.qualityCacheSchemaVersion,
+                if (legacyPath != null) _normalizeInputPathForCache(legacyPath),
+                contentHash,
+              ].join('|'),
+            ),
+          )
+          .toString();
   static String jobKey({
     required TranslationApiClient apiClient,
     required String inputFingerprint,

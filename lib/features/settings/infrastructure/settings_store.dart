@@ -931,6 +931,9 @@ class SettingsStore {
               // could land "endpoint A + key A + model B" on disk, and the
               // next launch would request a model the old endpoint rejects.
               model: providerFailed ? previous.model : config.model,
+              deepseekModel: providerFailed
+                  ? previous.deepseekModel
+                  : config.deepseekModel,
               customModel: customFailed
                   ? previous.customModel
                   : config.customModel,

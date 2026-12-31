@@ -61,7 +61,7 @@ class TrialTranslationButton extends ConsumerWidget {
         state.requiresStyleProfileConfirmation ||
         state.job?.isBudgetPaused == true ||
         state.config.apiBaseUrl.trim().isEmpty ||
-        state.config.apiKey.trim().isEmpty ||
+        !state.config.hasApiCredential ||
         state.config.model.trim().isEmpty) {
       return const SizedBox.shrink();
     }

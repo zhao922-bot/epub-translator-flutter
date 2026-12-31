@@ -161,10 +161,16 @@ void main() {
       expect(second.job.blocksToReview, 0);
       expect(second.chapters.single.warningReasons, isEmpty);
       expect(api.bodyBlocks, 2);
-      final refreshed =
-          jsonDecode(await File('$output.diagnostics.json').readAsString())
-              as Map;
-      expect(refreshed['degradedBlocks'], isEmpty);
+      expect(second.job.outputPath, isNot(output));
+      expect(
+        await File('${second.job.outputPath}.diagnostics.json').exists(),
+        isFalse,
+      );
+      expect(
+        jsonDecode(await File('$output.diagnostics.json').readAsString()),
+        report,
+        reason: 'Each edition keeps its own diagnostic history',
+      );
 
       cache.injectBad = false;
       api.bodyBlocks = 0;

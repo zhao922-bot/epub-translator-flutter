@@ -396,9 +396,7 @@ class _AdvancedTuningState extends ConsumerState<_AdvancedTuning> {
         SettingsSlider(
           select: (c) => c.maxRetries.toDouble(),
           label: (v) => strings.maxRetriesLabel(v.round()),
-          semanticFormatterCallback: (v) => strings.isChinese
-              ? '最多重试 ${v.round()} 次'
-              : 'Maximum retries ${v.round()}',
+          semanticFormatterCallback: (v) => strings.maxRetriesLabel(v.round()),
           min: 1,
           max: 6,
           divisions: 5,

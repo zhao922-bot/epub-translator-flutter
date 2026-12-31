@@ -26,10 +26,13 @@ import 'xhtml_html_compatibility.dart';
 
 /// Renders translated chapters and writes a new EPUB via isolate ZIP work.
 class EpubRepacker {
-  EpubRepacker({EpubHtmlExtractor? extractor})
+  EpubRepacker({EpubHtmlExtractor? extractor, this.requireNewOutput = true})
     : _extractor = extractor ?? const EpubHtmlExtractor();
 
   final EpubHtmlExtractor _extractor;
+
+  /// Protect editions created between path selection and the final commit.
+  final bool requireNewOutput;
 
   static const String _xhtmlNamespace = 'http://www.w3.org/1999/xhtml';
   static final RegExp _possibleHeading = RegExp(
@@ -181,6 +184,7 @@ body.epub-translator-cjk .epub-translator-translation {
         expectedSourceFingerprint: sourceIdentityForChapters(chapters)?.sha256,
         translatedTitle: translatedTitle,
         outputHtmlHashes: outputHashes,
+        requireNewOutput: requireNewOutput,
         shouldCommit: () =>
             !(cancelToken?.isCancelled == true ||
                 (isCancelled?.call() ?? false)),
@@ -1291,6 +1295,10 @@ body.epub-translator-cjk .epub-translator-translation {
   /// Test-only: the quote-aware class-token check behind [_isTocLikeChapter].
   @visibleForTesting
   bool debugHasTocClassToken(String html) => _hasTocClassToken(html);
+
+  /// Review export only retains source documents used to synchronize the TOC.
+  bool needsReviewNavigation(InspectedChapter chapter) =>
+      _isTocLikeChapter(chapter);
 
   bool _isTocLikeChapter(InspectedChapter chapter) {
     // A real TOC stylesheet hook is a whole `toc` class token; keep the

@@ -12,7 +12,7 @@ import 'workbench_chapters.dart';
 
 bool hasTranslationApi(TranslationConfig config) =>
     config.apiBaseUrl.trim().isNotEmpty &&
-    config.apiKey.trim().isNotEmpty &&
+    config.hasApiCredential &&
     config.model.trim().isNotEmpty;
 
 /// One action surface, shared by the desktop rail and the phone footer.

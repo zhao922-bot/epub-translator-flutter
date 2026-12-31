@@ -1,4 +1,5 @@
 import '../../../../shared/logging/app_logger.dart';
+import 'chat_api_endpoint.dart';
 import 'model_capability_profile.dart';
 import 'model_pricing.dart';
 
@@ -24,12 +25,14 @@ enum TranslationTuningPreset { stable, balanced, fast }
 enum SemanticReviewScope { risksOnly, all }
 
 class TranslationConfig {
+  static const defaultDeepseekModel = 'deepseek-flash';
   const TranslationConfig({
     required this.apiBaseUrl,
     required this.apiKey,
     required this.model,
     required this.apiProviderSelection,
     required this.deepseekApiKey,
+    this.deepseekModel = defaultDeepseekModel,
     required this.customApiBaseUrl,
     required this.customApiKey,
     required this.customModel,
@@ -68,6 +71,8 @@ class TranslationConfig {
   });
 
   final String apiBaseUrl;
+  bool get hasApiCredential =>
+      apiKey.trim().isNotEmpty || isLoopbackApi(apiBaseUrl);
   final String apiKey;
   final String model;
   final ApiProviderSelection apiProviderSelection;
@@ -75,6 +80,7 @@ class TranslationConfig {
   /// Provider-specific values retained when the user temporarily switches
   /// between the built-in DeepSeek profile and Custom.
   final String deepseekApiKey;
+  final String deepseekModel;
   final String customApiBaseUrl;
   final String customApiKey;
   final String customModel;
@@ -87,6 +93,9 @@ class TranslationConfig {
   final int chunkSize;
   final int maxConcurrent;
   final int timeoutSeconds;
+
+  /// Maximum attempts for the same request, including the first. The persisted
+  /// key is kept for compatibility with existing installations.
   final int maxRetries;
   final int retryDelaySeconds;
   final String outputSuffix;
@@ -201,7 +210,7 @@ class TranslationConfig {
     return const TranslationConfig(
       apiBaseUrl: 'https://api.deepseek.com',
       apiKey: '',
-      model: 'deepseek-v4-flash',
+      model: defaultDeepseekModel,
       apiProviderSelection: ApiProviderSelection.deepseek,
       deepseekApiKey: '',
       customApiBaseUrl: '',
@@ -233,6 +242,7 @@ class TranslationConfig {
     String? model,
     ApiProviderSelection? apiProviderSelection,
     String? deepseekApiKey,
+    String? deepseekModel,
     String? customApiBaseUrl,
     String? customApiKey,
     String? customModel,
@@ -283,6 +293,15 @@ class TranslationConfig {
       model: model ?? this.model,
       apiProviderSelection: apiProviderSelection ?? this.apiProviderSelection,
       deepseekApiKey: deepseekApiKey ?? this.deepseekApiKey,
+      deepseekModel:
+          deepseekModel ??
+          ((apiProviderSelection ?? this.apiProviderSelection) ==
+                      ApiProviderSelection.deepseek &&
+                  _looksLikeDeepSeekProvider(apiBaseUrl ?? this.apiBaseUrl) &&
+                  model != null &&
+                  model.trim().isNotEmpty
+              ? model
+              : this.deepseekModel),
       customApiBaseUrl: customApiBaseUrl ?? this.customApiBaseUrl,
       customApiKey: customApiKey ?? this.customApiKey,
       customModel: customModel ?? this.customModel,
@@ -340,6 +359,7 @@ class TranslationConfig {
       'apiProviderSelection': apiProviderSelection.name,
       'customApiBaseUrl': customApiBaseUrl,
       'customModel': customModel,
+      'deepseekModel': deepseekModel,
       'uiLanguage': uiLanguage.name,
       'followSystemLanguage': followSystemLanguage,
       'followSystemTextScale': followSystemTextScale,
@@ -473,7 +493,7 @@ class TranslationConfig {
           );
     final String model = explicitlyCustom
         ? _readTrimmedStringAllowEmpty(json['model'])
-        : _readTrimmedString(json['model'], fallback: 'deepseek-v4-flash');
+        : _readTrimmedString(json['model'], fallback: defaultDeepseekModel);
     final ApiProviderSelection providerSelection = ApiProviderSelection.values
         .firstWhere(
           (ApiProviderSelection value) =>
@@ -538,6 +558,14 @@ class TranslationConfig {
       model: model,
       apiProviderSelection: providerSelection,
       deepseekApiKey: _readTrimmedString(json['deepseekApiKey']),
+      deepseekModel:
+          providerSelection == ApiProviderSelection.deepseek &&
+              _looksLikeDeepSeekProvider(apiBaseUrl)
+          ? model
+          : _readTrimmedString(
+              json['deepseekModel'],
+              fallback: defaultDeepseekModel,
+            ),
       customApiBaseUrl: json['customApiBaseUrl'] is String
           ? _readTrimmedStringAllowEmpty(json['customApiBaseUrl'])
           : providerSelection == ApiProviderSelection.custom

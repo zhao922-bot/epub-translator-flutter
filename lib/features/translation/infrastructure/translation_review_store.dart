@@ -2,11 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
-import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as path;
 import 'package:html/parser.dart' as html;
 
-import '../../../shared/io/atomic_file_writer.dart';
+import 'review_report_files.dart';
 import '../domain/models/translation_config.dart';
 import '../domain/models/inspected_chapter.dart';
 import 'edition_store.dart';
@@ -53,32 +52,36 @@ class TranslationReviewStore {
       ]);
 
   /// Expose every translated block, including errors the model never flagged.
-  Future<List<Map<String, String>>> manualBlocks(Map<String, dynamic> report) =>
-      Isolate.run(() {
-        final result = <Map<String, String>>[];
-        final snapshots = (report['rendering'] as Map)['chapters'];
-        if (snapshots is! Map) return result;
-        for (final e in snapshots.entries) {
-          final snapshot = e.value as Map;
-          final chapter = const EpubHtmlExtractor().inspectChapterBytes(
-            chapterPath: e.key as String,
-            bytes: utf8.encode(snapshot['originalHtml'] as String),
-          );
-          final translations = snapshot['translations'] as Map;
-          for (final block in chapter.blocks) {
-            final draft = translations[block.id];
-            if (draft is! String) continue;
-            result.add({
-              'chapter': e.key as String,
-              'id': block.id,
-              'key': '${e.key}\u0000${block.id}',
-              'sourceHtml': block.sourceHtml,
-              'beforeHtml': draft,
-            });
-          }
-        }
-        return result;
-      });
+  Future<List<Map<String, String>>> manualBlocks(
+    Map<String, dynamic> report, {
+    String? chapterPath,
+  }) => Isolate.run(() {
+    final result = <Map<String, String>>[];
+    final snapshots = (report['rendering'] as Map)['chapters'];
+    if (snapshots is! Map) return result;
+    for (final e in snapshots.entries) {
+      if (chapterPath != null && e.key != chapterPath) continue;
+      final snapshot = ReviewReportFiles.readChapter(report, e.value as Map);
+      _validateSnapshot(snapshot);
+      final chapter = const EpubHtmlExtractor().inspectChapterBytes(
+        chapterPath: e.key as String,
+        bytes: utf8.encode(snapshot['originalHtml'] as String),
+      );
+      final translations = snapshot['translations'] as Map;
+      for (final block in chapter.blocks) {
+        final draft = translations[block.id];
+        if (draft is! String) continue;
+        result.add({
+          'chapter': e.key as String,
+          'id': block.id,
+          'key': '${e.key}\u0000${block.id}',
+          'sourceHtml': block.sourceHtml,
+          'beforeHtml': draft,
+        });
+      }
+    }
+    return result;
+  });
 
   Future<Map<String, dynamic>> load(
     String reportPath, {
@@ -96,12 +99,14 @@ class TranslationReviewStore {
     String? expectedOutputPath,
   }) => Isolate.run(() async {
     final file = File(reportPath);
-    if (await file.length() > 64 * 1024 * 1024) {
+    if (await file.length() > ReviewReportFiles.maxRecordBytes) {
       throw const FormatException('Review report exceeds the size limit.');
     }
     final decoded = jsonDecode(await file.readAsString());
     if (decoded is! Map<String, dynamic> ||
-        decoded['version'] != 2 ||
+        (decoded['version'] != 2 && decoded['version'] != 3) ||
+        (decoded.containsKey('outputSha256') &&
+            !ReviewReportFiles.validDigest(decoded['outputSha256'])) ||
         decoded['outputPath'] is! String ||
         decoded['corrections'] is! List ||
         decoded['rendering'] is! Map) {
@@ -193,6 +198,12 @@ class TranslationReviewStore {
         (last is! String || path.extension(last).toLowerCase() != '.epub')) {
       throw const FormatException('Invalid reviewed output path.');
     }
+    final report = OpenedReview(reportPath, decoded);
+    if (report['version'] == 3) {
+      final index = report['rendering']['chapters'];
+      if (index is! Map) throw const FormatException('Missing review index.');
+      ReviewReportFiles.validateIndex(reportPath, index);
+    }
     if (expectedOutputPath != null) {
       String identity(String p) => Platform.isWindows
           ? path.normalize(path.absolute(p)).toLowerCase()
@@ -204,28 +215,55 @@ class TranslationReviewStore {
       final rendering = decoded['rendering'] as Map;
       // Partial/legacy reports also carry baseline hashes. Their format flag
       // only controls whole-book conversion; it must not bypass identity checks.
-      final snapshots = _validatedSnapshots(decoded, rendering);
-      final baseline = await EpubIsolateWorker.loadInspectionSnapshot(
-        expectedOutputPath,
-        selectEntries: (_, _) => snapshots.keys.toSet(),
-      );
-      for (final entry in snapshots.entries) {
-        final bytes = baseline.files[entry.key];
-        if (bytes == null ||
-            sha256.convert(bytes).toString() !=
-                (entry.value as Map)['baseHtmlSha256']) {
-          throw const FormatException(
-            'The review report belongs to an older EPUB.',
-          );
-        }
-      }
+      final snapshots = _validatedSnapshots(report, rendering, overview: true);
+      await _verifyBaseline(expectedOutputPath, snapshots, report);
     }
-    return prepare(decoded);
+    return prepare(report);
   });
+
+  static Future<String> _verifyBaseline(
+    String outputPath,
+    Map<String, dynamic> snapshots,
+    Map report,
+  ) async {
+    final fingerprint =
+        await EpubIsolateWorker.verifyReviewBaseline(outputPath, {
+          for (final e in snapshots.entries)
+            e.key: (e.value as Map)['baseHtmlSha256'] as String,
+        });
+    if (report['outputSha256'] != null &&
+        report['outputSha256'] != fingerprint) {
+      throw const FormatException(
+        'The review report belongs to an older EPUB.',
+      );
+    }
+    return fingerprint;
+  }
+
+  static void _validateSnapshot(Map snapshot) {
+    bool strings(Object? value) =>
+        value is List && value.every((v) => v is String);
+    if (snapshot['originalHtml'] is! String ||
+        snapshot['translations'] is! Map ||
+        (snapshot['translations'] as Map).entries.any(
+          (e) => e.key is! String || e.value is! String,
+        ) ||
+        !strings(snapshot['countedNames']) ||
+        !strings(snapshot['degraded']) ||
+        (snapshot['includeInTranslation'] != null &&
+            snapshot['includeInTranslation'] is! bool) ||
+        !ReviewReportFiles.validDigest(snapshot['baseHtmlSha256'])) {
+      throw const FormatException('Invalid review baseline snapshot.');
+    }
+  }
 
   /// Every displayed/exported suggestion must belong to a hashed chapter.
   /// A partial report may omit unrelated chapters, but never its own evidence.
-  static Map<String, dynamic> _validatedSnapshots(Map report, Map rendering) {
+  static Map<String, dynamic> _validatedSnapshots(
+    Map report,
+    Map rendering, {
+    bool overview = false,
+  }) {
     bool strings(Object? value) =>
         value is List && value.every((v) => v is String);
     if (rendering['targetLanguage'] is! String ||
@@ -248,81 +286,59 @@ class TranslationReviewStore {
     if (chapters is! Map || chapters.isEmpty) {
       throw const FormatException('Review baseline snapshots are missing.');
     }
+    // At overview time only chapters containing visible suggestions need
+    // their drafts. Validate every chapter before any new export.
+    final evidence = <String, List<({Map item, bool automatic})>>{};
+    void collect(List items, bool automatic) {
+      for (final item in items.cast<Map>()) {
+        final path = item['chapter'] as String;
+        if (!chapters.containsKey(path)) {
+          throw const FormatException(
+            'Review suggestion has no baseline chapter.',
+          );
+        }
+        (evidence[path] ??= []).add((item: item, automatic: automatic));
+      }
+    }
+
+    collect(report['corrections'] as List, false);
+    collect(report['automaticCorrections'] as List? ?? [], true);
     for (final entry in chapters.entries) {
-      final snapshot = entry.value;
-      if (entry.key is! String ||
-          snapshot is! Map ||
-          snapshot['originalHtml'] is! String ||
-          snapshot['translations'] is! Map ||
-          (snapshot['translations'] as Map).entries.any(
-            (e) => e.key is! String || e.value is! String,
-          ) ||
-          !strings(snapshot['countedNames']) ||
-          !strings(snapshot['degraded']) ||
-          (snapshot['includeInTranslation'] != null &&
-              snapshot['includeInTranslation'] is! bool) ||
-          snapshot['baseHtmlSha256'] is! String ||
-          !RegExp(
-            r'^[a-f0-9]{64}$',
-          ).hasMatch(snapshot['baseHtmlSha256'] as String)) {
+      if (entry.key is! String || entry.value is! Map) {
         throw const FormatException('Invalid review baseline snapshot.');
       }
-    }
-    final sourceBlocks = <String, Map<String, String>>{};
-    Map<String, String> blocksFor(String chapterPath) =>
-        sourceBlocks.putIfAbsent(
-          chapterPath,
-          () => {
-            for (final block
-                in const EpubHtmlExtractor()
-                    .inspectChapterBytes(
-                      chapterPath: chapterPath,
-                      bytes: utf8.encode(
-                        chapters[chapterPath]['originalHtml'] as String,
-                      ),
-                    )
-                    .blocks)
-              block.id: block.sourceHtml,
-          },
-        );
-    // Manual review and export also consume drafts with no model suggestion.
-    // An unknown ID would be silently skipped and could restore source text.
-    for (final entry in chapters.entries) {
-      final translations = (entry.value as Map)['translations'] as Map;
-      if (translations.isEmpty) continue;
-      final blocks = blocksFor(entry.key as String);
-      if (translations.keys.any((id) => !blocks.containsKey(id))) {
+      final path = entry.key as String;
+      final suggestions = evidence[path];
+      if (overview && report['version'] == 3 && suggestions == null) continue;
+      final snapshot = ReviewReportFiles.readChapter(
+        report,
+        entry.value as Map,
+      );
+      _validateSnapshot(snapshot);
+      final drafts = snapshot['translations'] as Map;
+      if (drafts.isEmpty && suggestions == null) continue;
+      final source = const EpubHtmlExtractor().inspectChapterBytes(
+        chapterPath: path,
+        bytes: utf8.encode(snapshot['originalHtml'] as String),
+      );
+      final blocks = {
+        for (final block in source.blocks) block.id: block.sourceHtml,
+      };
+      if (drafts.keys.any((key) => !blocks.containsKey(key))) {
         throw const FormatException('Review draft has no baseline block.');
       }
-    }
-    for (final item in (report['corrections'] as List).cast<Map>()) {
-      if (!chapters.containsKey(item['chapter'])) {
-        throw const FormatException(
-          'Review suggestion has no baseline chapter.',
-        );
-      }
-      final chapterPath = item['chapter'] as String;
-      final snapshot = chapters[chapterPath] as Map;
-      final blocks = blocksFor(chapterPath);
-      // Chapter hashes alone do not establish that a suggestion's block
-      // exists. Otherwise export could silently ignore it yet mark it accepted.
-      if (blocks[item['id']] != item['sourceHtml'] ||
-          (snapshot['translations'] as Map)[item['id']] != item['beforeHtml']) {
-        throw const FormatException(
-          'Suggestion does not match the baseline block.',
-        );
-      }
-    }
-    for (final item
-        in (report['automaticCorrections'] as List? ?? []).cast<Map>()) {
-      final chapterPath = item['chapter'] as String;
-      if (!chapters.containsKey(chapterPath) ||
-          blocksFor(chapterPath)[item['id']] != item['sourceHtml'] ||
-          (chapters[chapterPath]['translations'] as Map)[item['id']] !=
-              item['afterHtml']) {
-        throw const FormatException(
-          'Automatic correction does not match the baseline block.',
-        );
+      if (suggestions == null) continue;
+      for (final suggestion in suggestions) {
+        final item = suggestion.item;
+        if (blocks[item['id']] != item['sourceHtml'] ||
+            drafts[item['id']] !=
+                item[suggestion.automatic ? 'afterHtml' : 'beforeHtml']) {
+          throw FormatException(
+            suggestion.automatic
+                ? 'Automatic correction does not match the baseline block.'
+                : 'Suggestion does not match the baseline block.',
+          );
+        }
       }
     }
     return Map<String, dynamic>.from(chapters);
@@ -379,23 +395,11 @@ class TranslationReviewStore {
     final snapshots = await Isolate.run(
       () => _validatedSnapshots(report, rendering),
     );
-    final paths = snapshots.keys.toSet();
-    final baseline = await EpubIsolateWorker.loadInspectionSnapshot(
+    final fingerprint = await _verifyBaseline(
       baseOutputPath,
-      selectEntries: (_, _) => paths,
+      snapshots,
+      report,
     );
-    // Bind every snapshot to the actual exported chapter. A changed/missing
-    // baseline must not silently apply suggestions to another edition.
-    for (final e in snapshots.entries) {
-      final bytes = baseline.files[e.key];
-      if (bytes == null ||
-          sha256.convert(bytes).toString() !=
-              (e.value as Map)['baseHtmlSha256']) {
-        throw const FormatException(
-          'The baseline EPUB changed. Run translation again before reviewing.',
-        );
-      }
-    }
     final prepared = await Isolate.run(
       () => _render(
         report,
@@ -419,7 +423,8 @@ class TranslationReviewStore {
         // must not become a source book language. Never guess from prose.
         final seen = <String>{};
         sourceLanguages = [];
-        for (final snapshot in snapshots.values.cast<Map>()) {
+        for (final descriptor in snapshots.values.cast<Map>()) {
+          final snapshot = ReviewReportFiles.readChapter(report, descriptor);
           final document = html.parse(snapshot['originalHtml'] as String);
           final root = document.documentElement;
           final body = document.body;
@@ -461,13 +466,14 @@ class TranslationReviewStore {
       navigationLanguageTag: targetTag,
       sourceLanguageTags: sourceLanguages,
       bilingual: outputBilingual,
-      expectedSourceFingerprint: baseline.fingerprint,
+      expectedSourceFingerprint: fingerprint,
+      requireNewOutput: true,
     );
     // The EPUB exists even if persisting the user's choices below fails.
     if (editionStore != null) {
       final recorded = await editionStore.recordReview(
         baseOutputPath: baseOutputPath,
-        baseFingerprint: baseline.fingerprint,
+        baseFingerprint: fingerprint,
         sourcePath: sourcePath,
         outputPath: output,
         bilingual: outputBilingual,
@@ -495,10 +501,7 @@ class TranslationReviewStore {
     report['lastExportBilingual'] = outputBilingual;
     report['lastExportAt'] = DateTime.now().toIso8601String();
     try {
-      await writeFileAtomically(
-        File(reportPath),
-        const JsonEncoder.withIndent('  ').convert(report),
-      );
+      await ReviewReportFiles.saveChoices(File(reportPath), report);
     } catch (_) {
       throw ReviewChoicesSaveException(output);
     }
@@ -540,7 +543,7 @@ class TranslationReviewStore {
     final chapters = <InspectedChapter>[];
     for (final e in snapshots.entries) {
       final chapterPath = e.key as String;
-      final snapshot = e.value as Map;
+      final snapshot = ReviewReportFiles.readChapter(report, e.value as Map);
       final inspected = const EpubHtmlExtractor().inspectChapterBytes(
         chapterPath: chapterPath,
         bytes: utf8.encode(snapshot['originalHtml'] as String),
@@ -588,7 +591,9 @@ class TranslationReviewStore {
             ),
         ],
       );
-      chapters.add(chapter);
+      if (repacker.needsReviewNavigation(chapter)) {
+        chapters.add(chapter.copyWith(blocks: const []));
+      }
       final names = ProperNameBookState()
         ..countedNames.addAll(
           (snapshot['countedNames'] as List).cast<String>(),

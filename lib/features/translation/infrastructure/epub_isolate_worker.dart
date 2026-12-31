@@ -421,6 +421,25 @@ class EpubIsolateWorker {
     );
   }
 
+  /// Validate baseline entries in the archive worker, releasing each one
+  /// immediately. Returning all inflated XHTML to the review UI can double
+  /// the memory footprint of a large book.
+  static Future<String> verifyReviewBaseline(
+    String inputPath,
+    Map<String, String> hashes,
+  ) async {
+    final snapshot = await _prepareWithCooperativeCancel(
+      operation: _inspectionOperation(
+        inputPath,
+        (_, _) => hashes.keys.toSet(),
+        null,
+        hashes,
+      ),
+      isCancelled: () => false,
+    );
+    return snapshot.fingerprint;
+  }
+
   // Build sendable closures in scopes containing only worker data, never UI
   // cancellation callbacks/tokens (which can capture unsendable state).
   static Future<({Map<String, Uint8List> files, String fingerprint})> Function(
@@ -435,8 +454,9 @@ class EpubIsolateWorker {
     // A positional (not optional-named) parameter: this signature's
     // function-typed parameter trips a Dart parser quirk when `{` follows
     // it and the body is a block.
-    int? totalInflatedLimitOverride,
-  ) {
+    int? totalInflatedLimitOverride, [
+    Map<String, String>? reviewHashes,
+  ]) {
     return (
       void Function(int, int) emitProgress,
       bool Function() workerCancelled,
@@ -520,6 +540,15 @@ class EpubIsolateWorker {
         for (final name in selected) {
           if (workerCancelled()) throw const TranslationCancelledException();
           read(name);
+          if (reviewHashes != null) {
+            final bytes = files.remove(name);
+            if (bytes == null ||
+                sha256.convert(bytes).toString() != reviewHashes[name]) {
+              throw const FormatException(
+                'The review report belongs to an older EPUB.',
+              );
+            }
+          }
           if (slice.elapsedMilliseconds >= 8) {
             await Future<void>.delayed(Duration.zero);
             slice.reset();
@@ -771,6 +800,7 @@ class EpubIsolateWorker {
     String? expectedSourceFingerprint,
     String? translatedTitle,
     Map<String, String>? outputHtmlHashes,
+    bool requireNewOutput = false,
   }) async {
     // Reserve a unique path in the parent before spawning. A killed worker
     // cannot report its path or run finally; parent ownership enables cleanup.
@@ -807,6 +837,7 @@ class EpubIsolateWorker {
       final committed = await commitTempFile(
         tempFile,
         File(outputFilePath),
+        requireNewOutput: requireNewOutput,
         shouldCommit: () =>
             !(isCancelled?.call() ?? false) && (shouldCommit?.call() ?? true),
         lockedMessage: lockedMessage,
@@ -1296,12 +1327,14 @@ class EpubIsolateWorker {
     bool Function()? shouldCommit,
     String Function(String outputPath, String tempPath)? lockedMessage,
     Duration lockTimeout = const Duration(seconds: 45),
+    bool requireNewOutput = false,
   }) => EpubOutputRecovery.commitTempFile(
     tempFile,
     finalFile,
     shouldCommit: shouldCommit,
     lockedMessage: lockedMessage,
     lockTimeout: lockTimeout,
+    requireNewOutput: requireNewOutput,
   );
 
   static bool isFileLockError(FileSystemException error) =>

@@ -1647,10 +1647,10 @@ void main() {
     });
 
     test(
-      'keeps retrying rate-limited batches beyond normal retry count',
+      'retries temporary throttling within the configured attempt limit',
       () async {
         final _RateLimitThenSuccessBatchAdapter adapter =
-            _RateLimitThenSuccessBatchAdapter(rateLimitResponses: 4);
+            _RateLimitThenSuccessBatchAdapter(rateLimitResponses: 2);
         final Dio dio = Dio(BaseOptions(baseUrl: 'https://api.example.test/v1'))
           ..httpClientAdapter = adapter;
 
@@ -1672,7 +1672,7 @@ void main() {
               ],
             );
 
-        expect(adapter.fetchCount, 5);
+        expect(adapter.fetchCount, 3);
         expect(translated, <String>['<p>Translated after rate limit.</p>']);
       },
     );

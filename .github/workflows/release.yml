@@ -53,6 +53,12 @@ jobs:
             echo "sha=$(git rev-parse HEAD)"
           } >> "$GITHUB_OUTPUT"
 
+  verify:
+    needs: prepare
+    uses: ./.github/workflows/ci.yml
+    with:
+      source_sha: ${{ needs.prepare.outputs.sha }}
+
   release-windows:
     needs: prepare
     runs-on: windows-latest
@@ -192,6 +198,11 @@ jobs:
             grep -Fx "lib/$abi/libfolio_cache.so" "$RUNNER_TEMP/apk-entries.txt"
           done
           "$BUILD_TOOLS/zipalign" -c -P 16 4 "$APK"
+          "$BUILD_TOOLS/aapt2" dump permissions "$APK" > "$RUNNER_TEMP/permissions.txt"
+          if grep -Eq 'android\.permission\.READ_MEDIA_(IMAGES|VIDEO|AUDIO)' "$RUNNER_TEMP/permissions.txt"; then
+            echo 'Unexpected media library permission in release APK' >&2
+            exit 1
+          fi
           "$BUILD_TOOLS/aapt2" dump badging "$APK" > "$RUNNER_TEMP/badging.txt"
           grep -F "package: name='com.yang.epubtranslator' versionCode='${VERSION_CODE}' versionName='${VERSION_NAME}'" "$RUNNER_TEMP/badging.txt"
           "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK" > "$RUNNER_TEMP/certs.txt"
@@ -210,7 +221,7 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: [prepare, release-android, release-windows]
+    needs: [prepare, verify, release-android, release-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -268,6 +279,18 @@ jobs:
           """
           pathlib.Path("release_notes.md").write_text(notes, encoding="utf-8")
           PY
+
+      - name: Require both CI jobs for the exact commit and recheck the tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_RESULT: ${{ needs.verify.result }}
+          CI_WINDOWS_SHA: ${{ needs.verify.outputs.windows_sha }}
+          CI_ANDROID_SHA: ${{ needs.verify.outputs.android_sha }}
+        run: |
+          LIVE_TAG_SHA=$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq '.sha')
+          export LIVE_TAG_SHA
+          node .github/scripts/verify-release-ci.cjs
 
       - name: Publish a single release with all packages
         env:

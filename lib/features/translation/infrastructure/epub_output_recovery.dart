@@ -161,10 +161,26 @@ class OutputFileRecoveryTimeoutException extends OutputFileRecoveryException
 /// Handles atomic output EPUB promotion, Windows sharing-violation lock
 /// classification, and `.recovery.*` / backup budget enforcement.
 abstract final class EpubOutputRecovery {
+  static Future<bool> editionExists(String output) async {
+    for (final suffix in const [
+      '',
+      '.quality.json',
+      '.quality.json.bin',
+      '.diagnostics.json',
+    ]) {
+      if (await FileSystemEntity.type('$output$suffix', followLinks: false) !=
+          FileSystemEntityType.notFound) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   static Future<bool> commitTempFile(
     File tempFile,
     File finalFile, {
     bool Function()? shouldCommit,
+    bool requireNewOutput = false,
     String Function(String outputPath, String tempPath)? lockedMessage,
     Duration lockTimeout = const Duration(seconds: 45),
   }) async {
@@ -175,6 +191,7 @@ abstract final class EpubOutputRecovery {
           tempFile,
           finalFile,
           shouldCommit: shouldCommit,
+          requireNewOutput: requireNewOutput,
           lockedMessage: lockedMessage,
         ),
         isCancelled: () => shouldCommit != null && !shouldCommit(),
@@ -210,6 +227,7 @@ abstract final class EpubOutputRecovery {
     File tempFile,
     File finalFile, {
     bool Function()? shouldCommit,
+    bool requireNewOutput = false,
     String Function(String outputPath, String tempPath)? lockedMessage,
   }) async {
     bool allowCommit() => shouldCommit == null || shouldCommit();
@@ -225,6 +243,11 @@ abstract final class EpubOutputRecovery {
     // the temp path and the commit running, leaving `.tmp.*` orphans
     // behind (unlike `.bak.*` files, nothing reclaimed these until now).
     await reclaimStaleTempFiles(finalFile, tempFile);
+    if (requireNewOutput && await editionExists(finalFile.path)) {
+      // Another export won while this run was translating. The caller
+      // preserves this payload as a recovery file rather than replacing it.
+      throw FileSystemException('Output already exists', finalFile.path);
+    }
 
     try {
       if (!await finalFile.exists()) {

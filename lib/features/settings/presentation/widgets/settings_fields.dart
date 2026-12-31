@@ -171,6 +171,18 @@ class SettingsTextFieldState extends State<SettingsTextField> {
     unawaited(commitPending());
   }
 
+  /// Restore the last persisted route only if the user has not typed again
+  /// while the confirmation was open. Do not queue another save on blur.
+  void discardEdit(String expected) {
+    if (!mounted || _controller.text != expected) return;
+    _commitTimer?.cancel();
+    _commitSequence++;
+    _pendingCommit = null;
+    _pendingText = null;
+    _lastCommitted = widget.value;
+    _controller.text = widget.value;
+  }
+
   /// Commit the displayed value before an action consumes settings. Await
   /// the controller so its asynchronous initial-load gate has also completed.
   Future<bool> commitPending() async {
