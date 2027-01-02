@@ -544,7 +544,7 @@ void main() {
             config: config,
             chapters: [_chapter('Body', 'body.xhtml')],
           );
-      final terms = (memory['glossary'] as List).cast<Map>();
+      final terms = (memory['glossary'] as List).cast<Map<dynamic, dynamic>>();
       final prose = terms.singleWhere((t) => t['source'] == 'prose');
       expect(prose['target'], '散文');
       expect(prose.containsKey('locked'), isFalse);
@@ -574,7 +574,7 @@ void main() {
         trustedMemoryLocks: true,
         trustedChapterLocks: true,
       );
-      final terms = (merged['glossary'] as List).cast<Map>();
+      final terms = (merged['glossary'] as List).cast<Map<dynamic, dynamic>>();
       expect(
         terms.singleWhere((t) => t['source'] == 'Macbeth')['target'],
         '麦克白',
@@ -605,7 +605,7 @@ void main() {
         trustedMemoryLocks: true,
         trustedChapterLocks: true,
       );
-      final terms = (merged['glossary'] as List).cast<Map>();
+      final terms = (merged['glossary'] as List).cast<Map<dynamic, dynamic>>();
       expect(
         terms.singleWhere((t) => t['source'] == 'Macbeth')['target'],
         '麦克白',

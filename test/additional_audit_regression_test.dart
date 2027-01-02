@@ -204,7 +204,7 @@ void main() {
     expect(report(result)['reservedTokens'], wire);
     expect(wire, lessThanOrEqualTo(30000));
     expect(
-      (report(result)['corrections'] as List).cast<Map>().map(
+      (report(result)['corrections'] as List).cast<Map<dynamic, dynamic>>().map(
         (r) => r['autoApplication'],
       ),
       everyElement('verificationBudgetLimit'),
@@ -347,7 +347,8 @@ void main() {
         final field = approve ? 'automaticCorrections' : 'corrections';
         for (var attempt = 0; attempt < 2; attempt++) {
           final result = await helpers.run(f, config: config);
-          final records = (report(result)[field] as List).cast<Map>();
+          final records = (report(result)[field] as List)
+              .cast<Map<dynamic, dynamic>>();
           expect(records, hasLength(2));
           for (final record in records) {
             final reason = record['verificationReason'] as String;

@@ -6,7 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../shared/localization/app_strings.dart';
 import '../../../translation/domain/models/translation_config.dart';
 import '../../application/settings_controller.dart';
-import 'settings_copy.dart';
+import 'settings_strings.dart';
 
 class SettingsSlider extends ConsumerWidget {
   const SettingsSlider({

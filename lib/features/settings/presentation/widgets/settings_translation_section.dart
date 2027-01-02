@@ -8,11 +8,12 @@ import '../../../translation/domain/models/translation_config.dart';
 import '../../../translation/presentation/widgets/book_token_budget_field.dart';
 import '../../application/settings_controller.dart';
 import 'glossary_library_dialog.dart';
-import 'settings_copy.dart';
+import 'settings_strings.dart';
 import 'settings_fields.dart';
 import 'settings_sections.dart';
 import 'settings_slider.dart';
 import 'translation_profile_selector.dart';
+import '../../../../shared/localization/settings_options_strings.dart';
 
 class SettingsTranslationSection extends ConsumerWidget {
   const SettingsTranslationSection({super.key});
@@ -220,12 +221,11 @@ class _AdvancedTuningState extends ConsumerState<_AdvancedTuning> {
         SettingsSlider(
           inputKey: const ValueKey('settings-maxOutputTokens'),
           select: (c) => c.maxOutputTokens.toDouble(),
-          semanticFormatterCallback: (v) => strings.isChinese
-              ? '单次输出上限 ${v.round()} tokens'
-              : 'Output limit ${v.round()} tokens',
-          label: (v) => strings.isChinese
-              ? '单次输出上限：${v.round()} tokens'
-              : 'Output limit: ${v.round()} tokens',
+          semanticFormatterCallback: (v) =>
+              SettingsOptionsStrings(strings.isChinese).outputLimit(v.round()),
+          label: (v) => SettingsOptionsStrings(
+            strings.isChinese,
+          ).outputLimitValue(v.round()),
           min: 512,
           max: 32768,
           divisions: 63,
@@ -236,28 +236,18 @@ class _AdvancedTuningState extends ConsumerState<_AdvancedTuning> {
         ),
         SwitchListTile.adaptive(
           contentPadding: EdgeInsets.zero,
-          title: Text(
-            strings.isChinese ? '译文语义复核' : 'Semantic translation review',
-          ),
+          title: Text(SettingsOptionsStrings(strings.isChinese).semanticReview),
           subtitle: Text(
-            strings.isChinese
-                ? '检查事实、数字、币种与术语，再请求模型复核。默认仅提出建议；可在下方开启自动修正。额外请求会产生 API 费用。'
-                : 'Check facts, numbers, currencies and terms, then request model review. Suggestions only by default; automatic correction can be enabled below. Additional API calls incur costs.',
+            SettingsOptionsStrings(strings.isChinese).semanticReviewHint,
           ),
           value: config.semanticQualityCheck,
           onChanged: isRunActive ? null : controller.setSemanticQualityCheck,
         ),
         SwitchListTile.adaptive(
           contentPadding: EdgeInsets.zero,
-          title: Text(
-            strings.isChinese
-                ? '自动应用已验证的修正'
-                : 'Automatically apply verified corrections',
-          ),
+          title: Text(SettingsOptionsStrings(strings.isChinese).applyVerified),
           subtitle: Text(
-            strings.isChinese
-                ? '仅应用有原文证据、通过结构检查且经另一独立请求复核确认的修正；保留修改记录，其余留为建议。需要开启语义复核，会增加 API 请求。'
-                : 'Apply only source-supported, structurally valid corrections approved by a separate model review. Retain an audit trail and leave other proposals as suggestions. Requires semantic review and additional API calls.',
+            SettingsOptionsStrings(strings.isChinese).applyVerifiedHint,
           ),
           value: config.autoApplyVerifiedCorrections,
           onChanged: isRunActive || !config.semanticQualityCheck
@@ -266,15 +256,9 @@ class _AdvancedTuningState extends ConsumerState<_AdvancedTuning> {
         ),
         SwitchListTile.adaptive(
           contentPadding: EdgeInsets.zero,
-          title: Text(
-            strings.isChinese
-                ? '重试上次未通过的复核'
-                : 'Retry previously rejected reviews',
-          ),
+          title: Text(SettingsOptionsStrings(strings.isChinese).retryRejected),
           subtitle: Text(
-            strings.isChinese
-                ? '默认保留结果和原因，不重复请求。开启后下次翻译会补审，可能增加 API 费用；仅导出已有译文请使用结果页的本地导出。'
-                : 'Normally retain rejected results and reasons. Enable to retry on the next run; additional API costs may apply. Use local export to reuse existing text.',
+            SettingsOptionsStrings(strings.isChinese).retryRejectedHint,
           ),
           value: config.retryIncompleteReviews,
           onChanged: isRunActive ? null : controller.setRetryIncompleteReviews,
@@ -284,24 +268,16 @@ class _AdvancedTuningState extends ConsumerState<_AdvancedTuning> {
           initialValue: config.semanticReviewScope,
           isExpanded: true,
           decoration: InputDecoration(
-            labelText: strings.isChinese ? '复核范围' : 'Review scope',
+            labelText: SettingsOptionsStrings(strings.isChinese).reviewScope,
           ),
           items: [
             DropdownMenuItem(
               value: SemanticReviewScope.risksOnly,
-              child: Text(
-                strings.isChinese
-                    ? '风险段落与少量抽查（推荐）'
-                    : 'Risks and spot checks (recommended)',
-              ),
+              child: Text(SettingsOptionsStrings(strings.isChinese).riskScope),
             ),
             DropdownMenuItem(
               value: SemanticReviewScope.all,
-              child: Text(
-                strings.isChinese
-                    ? '全部段落（受预算限制）'
-                    : 'All paragraphs (within budget)',
-              ),
+              child: Text(SettingsOptionsStrings(strings.isChinese).fullScope),
             ),
           ],
           onChanged: isRunActive
@@ -315,9 +291,8 @@ class _AdvancedTuningState extends ConsumerState<_AdvancedTuning> {
         SettingsSlider(
           inputKey: const ValueKey('settings-maxSemanticReviewTokens'),
           select: (c) => c.maxSemanticReviewTokens.toDouble(),
-          label: (v) => strings.isChinese
-              ? '复核预估 token 预算：${v.round()}'
-              : 'Estimated review token budget: ${v.round()}',
+          label: (v) =>
+              SettingsOptionsStrings(strings.isChinese).reviewBudget(v.round()),
           min: 4000,
           max: 1024000,
           divisions: 255,
@@ -326,19 +301,15 @@ class _AdvancedTuningState extends ConsumerState<_AdvancedTuning> {
               ? null
               : (_) => controller.flushSliderChanges(),
         ),
-        Text(
-          strings.isChinese
-              ? '按输入字节和最大输出保守预留预算；达到任一上限即停止新增复核，保留原译文。实际账单由服务商计费。'
-              : 'Conservatively reserves input bytes and maximum output. Either limit stops new reviews and keeps drafts. Provider billing may differ.',
-        ),
+        Text(SettingsOptionsStrings(strings.isChinese).reviewBudgetHint),
         SettingsSlider(
           select: (c) => c.maxSemanticReviewRequests.toDouble(),
-          semanticFormatterCallback: (v) => strings.isChinese
-              ? '语义复核最多 ${v.round()} 次请求'
-              : 'Maximum semantic review requests ${v.round()}',
-          label: (v) => strings.isChinese
-              ? '语义复核最多额外请求：${v.round()} 次'
-              : 'Maximum extra review requests: ${v.round()}',
+          semanticFormatterCallback: (v) => SettingsOptionsStrings(
+            strings.isChinese,
+          ).reviewRequests(v.round()),
+          label: (v) => SettingsOptionsStrings(
+            strings.isChinese,
+          ).extraRequests(v.round()),
           min: 1,
           max: 64,
           divisions: 63,
@@ -353,9 +324,8 @@ class _AdvancedTuningState extends ConsumerState<_AdvancedTuning> {
           inputKey: const ValueKey('settings-chunkSize'),
           select: (c) => c.chunkSize.toDouble(),
           label: (v) => strings.chunkSizeLabel(v.round()),
-          semanticFormatterCallback: (v) => strings.isChinese
-              ? '分块大小 ${v.round()} 字符'
-              : 'Chunk size ${v.round()} characters',
+          semanticFormatterCallback: (v) =>
+              SettingsOptionsStrings(strings.isChinese).chunkSize(v.round()),
           min: 1000,
           max: 12000,
           divisions: 11,
@@ -367,9 +337,8 @@ class _AdvancedTuningState extends ConsumerState<_AdvancedTuning> {
         SettingsSlider(
           select: (c) => c.maxConcurrent.toDouble(),
           label: (v) => strings.maxConcurrentLabel(v.round()),
-          semanticFormatterCallback: (v) => strings.isChinese
-              ? '并发数 ${v.round()}'
-              : 'Concurrency ${v.round()}',
+          semanticFormatterCallback: (v) =>
+              SettingsOptionsStrings(strings.isChinese).concurrency(v.round()),
           min: 1,
           max: 8,
           divisions: 7,
@@ -382,9 +351,8 @@ class _AdvancedTuningState extends ConsumerState<_AdvancedTuning> {
           inputKey: const ValueKey('settings-timeoutSeconds'),
           select: (c) => c.timeoutSeconds.toDouble(),
           label: (v) => strings.timeoutLabel(v.round()),
-          semanticFormatterCallback: (v) => strings.isChinese
-              ? '超时 ${v.round()} 秒'
-              : 'Timeout ${v.round()} seconds',
+          semanticFormatterCallback: (v) =>
+              SettingsOptionsStrings(strings.isChinese).timeout(v.round()),
           min: 30,
           max: 300,
           divisions: 9,
@@ -408,9 +376,8 @@ class _AdvancedTuningState extends ConsumerState<_AdvancedTuning> {
         SettingsSlider(
           select: (c) => c.retryDelaySeconds.toDouble(),
           label: (v) => strings.retryDelayLabel(v.round()),
-          semanticFormatterCallback: (v) => strings.isChinese
-              ? '重试间隔 ${v.round()} 秒'
-              : 'Retry delay ${v.round()} seconds',
+          semanticFormatterCallback: (v) =>
+              SettingsOptionsStrings(strings.isChinese).retryDelay(v.round()),
           min: 1,
           max: 15,
           divisions: 14,
@@ -458,7 +425,9 @@ class _AdvancedTuningState extends ConsumerState<_AdvancedTuning> {
                 ? null
                 : _openGlossaryLibraries,
             icon: const Icon(Icons.menu_book_outlined, size: 18),
-            label: Text(strings.isChinese ? '管理跨书术语库' : 'Glossary libraries'),
+            label: Text(
+              SettingsOptionsStrings(strings.isChinese).glossaryLibraries,
+            ),
           ),
         ),
         const SizedBox(height: 8),

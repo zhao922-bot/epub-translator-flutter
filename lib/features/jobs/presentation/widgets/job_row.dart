@@ -7,6 +7,7 @@ import '../../../../shared/localization/book_budget_strings.dart';
 import '../../domain/models/job_summary.dart';
 import '../jobs_strings.dart';
 import '../../../translation/domain/models/translation_job.dart';
+import '../../../../shared/localization/queue_action_strings.dart';
 
 /// Responsive row: status and actions never consume the title's entire width.
 class JobRow extends StatelessWidget {
@@ -32,7 +33,7 @@ class JobRow extends StatelessWidget {
     final scheme = theme.colorScheme;
     final String? reportPath = job.qualityReportPath;
     final paused = job.status == TranslationJobStatus.budgetPaused;
-    final batchPaused = paused && job.apiUsage['batchBudgetPaused'] == true;
+    final batchPaused = paused && job.apiUsage.batchBudgetPaused;
     final color = job.hasWarnings || paused
         ? scheme.tertiary
         : job.status == TranslationJobStatus.failed
@@ -86,9 +87,7 @@ class JobRow extends StatelessWidget {
             tooltip: job.retryBlocked
                 ? strings.retryBlockedByActiveRun
                 : batchPaused
-                ? (strings.isChinese
-                      ? '加入批量队列以调整上限'
-                      : 'Add to batch queue to adjust limit')
+                ? (QueueActionStrings(strings.isChinese).addToQueueForBudget)
                 : paused
                 ? strings.adjustBudgetAndResume
                 : strings.retryJob,

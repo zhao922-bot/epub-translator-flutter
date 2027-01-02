@@ -8,7 +8,7 @@ import '../../../shared/io/atomic_file_writer.dart';
 import '../../../shared/io/settings_file_lock.dart';
 import '../../../shared/io/strip_bom.dart';
 import '../../../shared/platform/platform_utils.dart';
-import '../../translation/infrastructure/epub/translation_batch_planner.dart';
+import '../../translation/domain/planning/translation_batch_planner.dart';
 
 enum GlossaryLibraryError { invalid, duplicate, notFound, unavailable }
 

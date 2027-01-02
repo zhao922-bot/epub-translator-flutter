@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../../shared/localization/app_strings.dart';
 import '../../../../shared/localization/review_strings.dart';
 import '../../application/review_service.dart';
+import '../../../../shared/localization/review_action_strings.dart';
 
 class ReviewTextDialog extends StatefulWidget {
   const ReviewTextDialog({
@@ -74,7 +75,7 @@ class _ReviewTextDialogState extends State<ReviewTextDialog> {
 
 Widget _saveAndNext(AppStrings strings, VoidCallback save) => FilledButton(
   onPressed: save,
-  child: Text(strings.isChinese ? '保存并核对下一段' : 'Save & next pending'),
+  child: Text(ReviewActionStrings(strings.isChinese).saveNext),
 );
 
 class ReviewReplaceDialog extends StatefulWidget {

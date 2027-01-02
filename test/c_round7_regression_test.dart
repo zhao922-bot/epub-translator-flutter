@@ -8,8 +8,8 @@ import 'package:epub_translator_flutter/features/translation/domain/models/job_r
 import 'package:epub_translator_flutter/features/translation/domain/models/translation_config.dart';
 import 'package:epub_translator_flutter/features/translation/domain/models/translation_job.dart';
 import 'package:epub_translator_flutter/features/translation/domain/models/translation_run_estimate.dart';
-import 'package:epub_translator_flutter/features/translation/infrastructure/epub/footnote_batch_planner.dart';
-import 'package:epub_translator_flutter/features/translation/infrastructure/epub/translation_batch_planner.dart';
+import 'package:epub_translator_flutter/features/translation/domain/planning/footnote_batch_planner.dart';
+import 'package:epub_translator_flutter/features/translation/domain/planning/translation_batch_planner.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/translation_cache_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;

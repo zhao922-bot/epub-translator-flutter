@@ -918,9 +918,7 @@ class _EpubTranslationSession {
         try {
           onProgress?.call(
             paused,
-            s.isChinese
-                ? '已达到整本令牌预算，已保存完成的工作。'
-                : 'Paused at the whole-book token budget. Completed work was saved.',
+            TranslationReportStrings(s.isChinese).bookLimitReached,
           );
         } catch (callbackError) {
           AppLogger.warn(

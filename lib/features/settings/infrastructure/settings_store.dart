@@ -228,6 +228,10 @@ class SettingsStore {
     }
     final targets = (slots ?? _unversionedLegacySlotsPresent.toList()).toList();
     for (final slot in targets) {
+      if (slot == SettingsSecretSlot.proxy &&
+          !_committedCredentialVersions.containsKey(slot.name)) {
+        continue;
+      }
       if (!_unversionedLegacySlotsPresent.remove(slot)) continue;
       unawaited(
         Future<void>.sync(
@@ -276,6 +280,14 @@ class SettingsStore {
     );
     try {
       await operation.timeout(_secretOpTimeout);
+      if (slot == SettingsSecretSlot.proxy &&
+          value.isNotEmpty &&
+          await store
+                  .readCredential(_versionedName(slot, version))
+                  .timeout(_secretOpTimeout) !=
+              value) {
+        throw StateError('Proxy migration could not be verified');
+      }
       if (generation != _credentialGeneration) {
         _discardCredentialVersion(slot, version, store);
         return false;
@@ -440,9 +452,18 @@ class SettingsStore {
                     : storedCustomKey)
                 .status ==
             _SecretReadStatus.missing;
+    // Older schema-2 snapshots can still have an unversioned proxy. Only
+    // promote authentication bound to this exact, successfully parsed route.
+    final migrateProxy =
+        providerTrusted &&
+        _secretStore is VersionedSettingsSecretStore &&
+        _unversionedLegacySlotsPresent.contains(SettingsSecretSlot.proxy) &&
+        resolvedConfig.httpProxyAuthentication.isNotEmpty &&
+        _proxySecret(resolvedConfig) == storedKeys[3].value;
     final bool legacyMigrationNeeded =
-        _allowLegacyMigration &&
-        (_pendingPlaintextKeys.isNotEmpty || needsSecureAllocation);
+        migrateProxy ||
+        (_allowLegacyMigration &&
+            (_pendingPlaintextKeys.isNotEmpty || needsSecureAllocation));
     if (!legacyMigrationNeeded) {
       // Schema already migrated, or no legacy key material at all:
       // provider slots (or their absence) are authoritative from here on,
@@ -456,6 +477,7 @@ class SettingsStore {
       try {
         final Set<SettingsSecretSlot> migrationSlots = <SettingsSecretSlot>{
           if (config.apiKey.isNotEmpty) SettingsSecretSlot.legacy,
+          if (migrateProxy) SettingsSecretSlot.proxy,
           ..._pendingPlaintextKeys.keys,
           if (needsSecureAllocation) providerSlot,
         };

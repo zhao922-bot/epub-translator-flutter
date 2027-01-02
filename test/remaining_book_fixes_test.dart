@@ -221,7 +221,7 @@ void main() {
     );
     expect(
       (BookSourceIndex.build([chapter])['recurringNames'] as List)
-          .cast<Map>()
+          .cast<Map<dynamic, dynamic>>()
           .map((e) => e['source']),
       contains('Pinkerton'),
     );
@@ -244,7 +244,7 @@ void main() {
       bytes: utf8.encode('<html><body>${paragraphs.join()}</body></html>'),
     );
     final names = (BookSourceIndex.build([chapter])['recurringNames'] as List)
-        .cast<Map>();
+        .cast<Map<dynamic, dynamic>>();
     expect(names.length, lessThanOrEqualTo(32));
     expect(names.map((e) => e['source']), contains('Asterford'));
   });

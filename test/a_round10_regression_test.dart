@@ -10,7 +10,7 @@ import 'package:epub_translator_flutter/features/translation/domain/models/trans
 import 'package:epub_translator_flutter/features/translation/domain/models/translation_run_estimate.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/epub/epub_chapter_translator.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/epub/epub_html_extractor.dart';
-import 'package:epub_translator_flutter/features/translation/infrastructure/epub/footnote_batch_planner.dart';
+import 'package:epub_translator_flutter/features/translation/domain/planning/footnote_batch_planner.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/epub/protected_anchor_text_slots.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/epub/translation_api_client.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/epub_isolate_worker.dart';

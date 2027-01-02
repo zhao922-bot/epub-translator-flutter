@@ -1,6 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../infrastructure/glossary_library_store.dart';
+import '../infrastructure/glossary_files.dart';
+export '../infrastructure/glossary_files.dart'
+    show GlossaryFormat, ImportedGlossary;
 
 export '../infrastructure/glossary_library_store.dart'
     show
@@ -14,3 +17,5 @@ export '../infrastructure/glossary_library_store.dart'
         mergeLockedGlossary;
 
 final glossaryLibraryStoreProvider = Provider((ref) => GlossaryLibraryStore());
+
+final glossaryFilesProvider = Provider((ref) => const GlossaryFiles());

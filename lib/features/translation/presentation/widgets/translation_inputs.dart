@@ -9,6 +9,7 @@ import '../../../../shared/widgets/app_shell.dart';
 import '../../../../shared/widgets/section_card.dart';
 import '../workbench_strings.dart';
 import 'translation_preferences.dart';
+import '../../../../shared/localization/translation_progress_strings.dart';
 
 class TranslationInputs extends StatefulWidget {
   const TranslationInputs({
@@ -267,7 +268,9 @@ class _TranslationInputsState extends State<TranslationInputs> {
                                 : () =>
                                       _unfocusAndRun(widget.onPickInputPressed),
                             child: Text(
-                              widget.strings.isChinese ? '换书' : 'Change',
+                              TranslationProgressStrings(
+                                widget.strings.isChinese,
+                              ).change,
                             ),
                           ),
                       ],
@@ -395,9 +398,9 @@ class _TranslationInputsState extends State<TranslationInputs> {
                 message: widget.outputDirectory,
                 child: Text(
                   PlatformUtils.isAndroid
-                      ? (widget.strings.isChinese
-                            ? '先保存在应用内，完成后可另存到下载'
-                            : 'Saved in the app. Copy to Downloads after export.')
+                      ? (TranslationProgressStrings(
+                          widget.strings.isChinese,
+                        ).downloadsHint)
                       : widget.outputDirectory.isEmpty
                       ? widget.strings.outputDirectoryHint
                       : widget.outputDirectory,

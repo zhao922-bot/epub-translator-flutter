@@ -7,7 +7,7 @@ import '../../translation/domain/models/translation_config.dart';
 import '../../translation/infrastructure/epub/translation_api_client.dart';
 import '../application/reasoning_probe.dart';
 
-enum ProbeInputProblem { address, key, model, proxy }
+export '../application/reasoning_probe.dart' show ProbeInputProblem;
 
 /// Explicit one-shot measurements, intentionally outside the normal translation
 /// retry, streaming fallback, prompt, history and token accounting paths.

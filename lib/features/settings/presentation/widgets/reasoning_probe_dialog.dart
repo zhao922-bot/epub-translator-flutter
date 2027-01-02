@@ -9,8 +9,8 @@ import '../../../translation/domain/models/chat_api_endpoint.dart';
 import '../../../translation/domain/models/translation_config.dart';
 import '../../application/reasoning_probe.dart';
 import '../../application/settings_controller.dart';
-import '../../infrastructure/reasoning_probe_client.dart';
-import 'reasoning_probe_copy.dart';
+import 'reasoning_probe_strings.dart';
+import '../../../../shared/localization/probe_dialog_strings.dart';
 
 /// Opening, rebuilding, reading a previous check and retrying a save are all
 /// offline. The only path to a paid call is the explicit confirmation below.
@@ -97,12 +97,8 @@ class _ReasoningProbeDialogState extends ConsumerState<ReasoningProbeDialog> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(s.isChinese ? '清除本次检测记录？' : 'Clear this result?'),
-        content: Text(
-          s.isChinese
-              ? '只删除此接口和模型的本地记录，翻译设置保持不变。'
-              : 'Only the local result for this endpoint and model will be deleted. Translation settings are unchanged.',
-        ),
+        title: Text(ProbeDialogStrings(s.isChinese).clearProbeTitle),
+        content: Text(ProbeDialogStrings(s.isChinese).clearProbeHint),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -111,7 +107,7 @@ class _ReasoningProbeDialogState extends ConsumerState<ReasoningProbeDialog> {
           FilledButton(
             key: const ValueKey('probe-clear-confirm'),
             onPressed: () => Navigator.pop(context, true),
-            child: Text(s.isChinese ? '清除' : 'Clear'),
+            child: Text(ProbeDialogStrings(s.isChinese).clear),
           ),
         ],
       ),
@@ -241,7 +237,7 @@ class _ReasoningProbeDialogState extends ConsumerState<ReasoningProbeDialog> {
     });
     final theme = Theme.of(context);
     final uri = normalizedChatApiBaseUri(widget.config.apiBaseUrl);
-    final problem = ReasoningProbeClient.problem(widget.config);
+    final problem = validateProbeInput(widget.config);
     final where = problem == ProbeInputProblem.address ? '' : uri?.origin ?? '';
     final target = SensitiveText.redact(
       [
@@ -309,46 +305,38 @@ class _ReasoningProbeDialogState extends ConsumerState<ReasoningProbeDialog> {
                           const LinearProgressIndicator()
                         else if (running) ...[
                           Text(
-                            s.isChinese
-                                ? '检测中 · 已完成 $_done / $_total 次'
-                                : 'Checking · $_done of $_total completed',
+                            ProbeDialogStrings(
+                              s.isChinese,
+                            ).probeProgress(_done, _total),
                           ),
                           const SizedBox(height: 10),
                           LinearProgressIndicator(value: _done / _total),
                           const SizedBox(height: 12),
-                          Text(
-                            s.isChinese
-                                ? '停止后不再发送请求，已发出的请求仍可能计费。'
-                                : 'Stopping prevents more requests. Requests already sent may still be billed.',
-                          ),
+                          Text(ProbeDialogStrings(s.isChinese).probeStopHint),
                         ] else if (_showResult) ...[
                           _ProbeResult(report: _report!),
                           if (_saving) const LinearProgressIndicator(),
                           if (_saveFailed) ...[
                             Text(
-                              s.isChinese
-                                  ? '结果尚未保存。重试保存不会发送 API 请求。'
-                                  : 'Result not saved. Retrying the save sends no API requests.',
+                              ProbeDialogStrings(s.isChinese).probeSaveFailed,
                               style: TextStyle(color: theme.colorScheme.error),
                             ),
                             TextButton(
                               key: const ValueKey('probe-save'),
                               onPressed: _save,
-                              child: Text(s.isChinese ? '重试保存' : 'Retry save'),
+                              child: Text(
+                                ProbeDialogStrings(s.isChinese).retrySave,
+                              ),
                             ),
                           ],
                         ] else ...[
                           if (_readFailed)
                             Text(
-                              s.isChinese
-                                  ? '无法读取检测记录。'
-                                  : 'Could not read the saved result.',
+                              ProbeDialogStrings(s.isChinese).probeReadFailed,
                             ),
                           if (_failed)
                             Text(
-                              s.isChinese
-                                  ? '检测未完成。请检查设置后再试。'
-                                  : 'Check did not finish. Review your settings.',
+                              ProbeDialogStrings(s.isChinese).probeIncomplete,
                             ),
                           if (problem != null)
                             Text(s.probeInputProblem(problem))
@@ -359,7 +347,7 @@ class _ReasoningProbeDialogState extends ConsumerState<ReasoningProbeDialog> {
                               onPressed: () =>
                                   setState(() => _showResult = true),
                               child: Text(
-                                s.isChinese ? '查看上次结果' : 'View previous result',
+                                ProbeDialogStrings(s.isChinese).previousResult,
                               ),
                             ),
                         ],
@@ -368,7 +356,9 @@ class _ReasoningProbeDialogState extends ConsumerState<ReasoningProbeDialog> {
                           OutlinedButton(
                             key: const ValueKey('probe-cancel'),
                             onPressed: _close,
-                            child: Text(s.isChinese ? '停止检测' : 'Stop check'),
+                            child: Text(
+                              ProbeDialogStrings(s.isChinese).stopProbe,
+                            ),
                           ),
                         ] else if (!_stale && _showResult) ...[
                           const SizedBox(height: 12),
@@ -378,9 +368,9 @@ class _ReasoningProbeDialogState extends ConsumerState<ReasoningProbeDialog> {
                                 ? null
                                 : () => setState(() => _showResult = false),
                             child: Text(
-                              s.isChinese
-                                  ? '重新选择检测项'
-                                  : 'Choose settings to test again',
+                              ProbeDialogStrings(
+                                s.isChinese,
+                              ).chooseProbeSettings,
                             ),
                           ),
 
@@ -389,14 +379,12 @@ class _ReasoningProbeDialogState extends ConsumerState<ReasoningProbeDialog> {
                               key: const ValueKey('probe-clear'),
                               onPressed: _saving ? null : () => _clear(s),
                               child: Text(
-                                s.isChinese ? '清除此条记录' : 'Clear this result',
+                                ProbeDialogStrings(s.isChinese).clearResult,
                               ),
                             ),
                           if (_clearFailed)
                             Text(
-                              s.isChinese
-                                  ? '清除失败，记录已保留。'
-                                  : 'Could not clear the saved result.',
+                              ProbeDialogStrings(s.isChinese).probeClearFailed,
                             ),
                         ] else if (confirm) ...[
                           if (uri?.scheme == 'http' &&
@@ -407,9 +395,7 @@ class _ReasoningProbeDialogState extends ConsumerState<ReasoningProbeDialog> {
                                 '::1',
                               }.contains(uri?.host))
                             Text(
-                              s.isChinese
-                                  ? '当前接口使用 HTTP，密钥将通过未加密的连接发送。'
-                                  : 'This HTTP endpoint sends your key over an unencrypted connection.',
+                              ProbeDialogStrings(s.isChinese).insecureProbe,
                               style: theme.textTheme.bodyMedium?.copyWith(
                                 color: theme.colorScheme.error,
                               ),
@@ -429,9 +415,9 @@ class _ReasoningProbeDialogState extends ConsumerState<ReasoningProbeDialog> {
                               child: Text(
                                 _valid
                                     ? s.probeCost(_total)
-                                    : (s.isChinese
-                                          ? '请选择至少两项进行对照。'
-                                          : 'Select at least two options to compare.'),
+                                    : (ProbeDialogStrings(
+                                        s.isChinese,
+                                      ).selectOptions),
                                 style: theme.textTheme.bodySmall?.copyWith(
                                   color: theme.colorScheme.onSurface,
                                 ),
@@ -443,7 +429,7 @@ class _ReasoningProbeDialogState extends ConsumerState<ReasoningProbeDialog> {
                             key: const ValueKey('probe-confirm'),
                             onPressed: _valid ? _confirm : null,
                             child: Text(
-                              s.isChinese ? '确认并开始检测' : 'Confirm and run check',
+                              ProbeDialogStrings(s.isChinese).confirmProbe,
                             ),
                           ),
                         ],
@@ -475,7 +461,7 @@ class _ReasoningProbeDialogState extends ConsumerState<ReasoningProbeDialog> {
           isExpanded: true,
           decoration: InputDecoration(
             isDense: true,
-            labelText: s.isChinese ? '本次试用参数' : 'Fields for this check',
+            labelText: ProbeDialogStrings(s.isChinese).probeFields,
           ),
           items: [
             for (final trial in ProbeDialect.values)
@@ -493,14 +479,12 @@ class _ReasoningProbeDialogState extends ConsumerState<ReasoningProbeDialog> {
       if (_plan.choices.isNotEmpty) ...[
         const SizedBox(height: 16),
         Text(
-          s.isChinese ? '选择 2 至 3 项对照' : 'Compare 2 or 3 settings',
+          ProbeDialogStrings(s.isChinese).compareSettings,
           style: theme.textTheme.titleSmall,
         ),
         if (_plan.choices.length > ProbePlan.maxChoices)
           Text(
-            s.isChinese
-                ? '选满后，先取消一项再更换档位。'
-                : 'Deselect an option to swap in another level.',
+            ProbeDialogStrings(s.isChinese).swapSetting,
             style: theme.textTheme.bodySmall,
           ),
         const SizedBox(height: 6),
@@ -532,7 +516,7 @@ class _ReasoningProbeDialogState extends ConsumerState<ReasoningProbeDialog> {
             ),
             subtitle: Text(
               choice.wire.isEmpty
-                  ? (s.isChinese ? '省略思考参数' : 'Omit reasoning fields')
+                  ? (ProbeDialogStrings(s.isChinese).omitReasoning)
                   : choice.wire,
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
@@ -603,9 +587,7 @@ class _ProbeResult extends ConsumerWidget {
           children: [
             badge(report.status),
             Text(
-              s.isChinese
-                  ? '上次检测 $date · $n 次请求'
-                  : 'Last check $date · $n requests',
+              ProbeDialogStrings(s.isChinese).previousCheck(date, n),
               style: theme.textTheme.bodySmall,
             ),
           ],
@@ -622,9 +604,7 @@ class _ProbeResult extends ConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  s.isChinese
-                      ? '推理 Token · 第一题 / 第二题'
-                      : 'Reasoning tokens · Task 1 / Task 2',
+                  ProbeDialogStrings(s.isChinese).reasoningByTask,
                   style: theme.textTheme.titleSmall,
                 ),
                 for (final row in report.rows) ...[
@@ -667,7 +647,7 @@ class _ProbeResult extends ConsumerWidget {
             runSpacing: 4,
             children: [
               Text(
-                entry.value.join(s.isChinese ? '、' : ', '),
+                entry.value.join(ProbeDialogStrings(s.isChinese).separator),
                 style: theme.textTheme.titleSmall,
               ),
               badge(entry.key.$1),
@@ -681,7 +661,7 @@ class _ProbeResult extends ConsumerWidget {
         ExpansionTile(
           tilePadding: EdgeInsets.zero,
           title: Text(
-            s.isChinese ? '判定依据' : 'How results are evaluated',
+            ProbeDialogStrings(s.isChinese).evaluation,
             style: theme.textTheme.labelLarge,
           ),
           children: [Text(s.probeThresholds, style: theme.textTheme.bodySmall)],

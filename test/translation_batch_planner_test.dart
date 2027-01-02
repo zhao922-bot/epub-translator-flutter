@@ -1,7 +1,7 @@
 import 'dart:collection';
 
 import 'package:epub_translator_flutter/features/translation/domain/models/inspected_chapter.dart';
-import 'package:epub_translator_flutter/features/translation/infrastructure/epub/translation_batch_planner.dart';
+import 'package:epub_translator_flutter/features/translation/domain/planning/translation_batch_planner.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 ExtractedBlock block(String id, [String? text]) => ExtractedBlock(

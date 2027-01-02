@@ -10,15 +10,16 @@ import '../../../translation/domain/models/translation_config.dart';
 import '../../application/api_profile_service.dart';
 import '../../application/custom_endpoint_template.dart';
 import '../../application/settings_controller.dart';
-import '../../infrastructure/model_catalog.dart';
+import '../../application/model_catalog_models.dart';
 import 'api_profiles_dialog.dart';
 import 'model_picker_dialog.dart';
 import 'reasoning_probe_dialog.dart';
-import 'reasoning_probe_copy.dart';
+import 'reasoning_probe_strings.dart';
 import 'settings_reasoning_controls.dart';
-import 'settings_copy.dart';
+import 'settings_strings.dart';
 import 'settings_fields.dart';
 import 'settings_sections.dart';
+import '../../../../shared/localization/settings_options_strings.dart';
 
 class SettingsApiSection extends ConsumerStatefulWidget {
   const SettingsApiSection({super.key});
@@ -63,7 +64,7 @@ class SettingsApiSectionState extends ConsumerState<SettingsApiSection> {
       final change = await showDialog<bool>(
         context: context,
         builder: (dialog) => AlertDialog(
-          title: Text(strings.isChinese ? '更换接口地址？' : 'Change API endpoint?'),
+          title: Text(SettingsOptionsStrings(strings.isChinese).changeEndpoint),
           content: Text(
             strings.endpointChangeWithoutKey(oldOrigin, nextOrigin),
           ),
@@ -77,9 +78,7 @@ class SettingsApiSectionState extends ConsumerState<SettingsApiSection> {
               key: const ValueKey('endpoint-without-key'),
               onPressed: () => Navigator.of(dialog).pop(true),
               child: Text(
-                strings.isChinese
-                    ? '切换并清空自定义密钥'
-                    : 'Switch and clear custom key',
+                SettingsOptionsStrings(strings.isChinese).clearCustomKey,
               ),
             ),
           ],
@@ -338,7 +337,7 @@ class SettingsApiSectionState extends ConsumerState<SettingsApiSection> {
                     ? _manageProfiles
                     : null,
                 icon: const Icon(Icons.bookmarks_outlined, size: 18),
-                label: Text(strings.isChinese ? '模型配置' : 'Model profiles'),
+                label: Text(SettingsOptionsStrings(strings.isChinese).profiles),
               ),
               if (selectedPreset == ApiProviderPreset.custom)
                 PopupMenuButton<CustomEndpointTemplate>(
@@ -376,9 +375,9 @@ class SettingsApiSectionState extends ConsumerState<SettingsApiSection> {
             fieldKey: const ValueKey<String>('settings-api-base-url'),
             keyboardType: TextInputType.url,
             validator: (value) => RegExp(r'[：／。．]').hasMatch(value ?? '')
-                ? (strings.isChinese
-                      ? '地址中有全角标点，请改用半角的 : / .'
-                      : 'This address contains full-width punctuation. Use : / . instead.')
+                ? (SettingsOptionsStrings(
+                    strings.isChinese,
+                  ).fullWidthCharacters)
                 : null,
             readOnly: _committingConnectionFields,
             value: config.apiBaseUrl,

@@ -1,4 +1,5 @@
 import 'translation_style_profile.dart';
+import 'translation_token_usage.dart';
 
 enum TranslationJobStatus {
   idle,
@@ -57,15 +58,16 @@ class TranslationJob {
     this.styleProfileEnabled,
     this.selectedChapterPaths,
     this.archiveDigest,
-    this.apiUsage = const {},
+    Map<String, Object> apiUsage = const {},
     this.qualityReportPath,
     this.elapsedMilliseconds = 0,
     this.reviewSuggestionCount = 0,
     this.consistencyWarningCount = 0,
     this.unreviewedBlockCount = 0,
-  });
+  }) : _usageRecord = apiUsage;
 
-  final Map<String, Object> apiUsage;
+  final Map<String, Object> _usageRecord;
+  ApiUsage get apiUsage => ApiUsage(_usageRecord);
   final String? qualityReportPath;
   final int elapsedMilliseconds;
   final int reviewSuggestionCount;

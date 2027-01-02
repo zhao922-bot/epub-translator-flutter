@@ -25,7 +25,7 @@ class _ReviewText {
 }
 
 class ReviewSuggestion {
-  ReviewSuggestion(Map item)
+  ReviewSuggestion(Map<dynamic, dynamic> item)
     : key = TranslationReviewStore.suggestionKey(item),
       title = '${item['chapter']} · ${item['id']}',
       source = _plainText(item['sourceHtml'] as String),
@@ -60,7 +60,7 @@ class ReviewSuggestion {
 }
 
 class AutomaticReviewCorrection {
-  AutomaticReviewCorrection(Map item)
+  AutomaticReviewCorrection(Map<dynamic, dynamic> item)
     : title = '${item['chapter']} · ${item['id']}',
       source = _plainText(item['sourceHtml'] as String),
       before = _plainText(item['beforeHtml'] as String),

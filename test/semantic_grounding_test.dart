@@ -121,7 +121,7 @@ void main() {
             .map((r) => (r['messages'] as List).last['content'] as String)
             .where((s) => s.startsWith('{'))
             .map(jsonDecode)
-            .whereType<Map>()
+            .whereType<Map<dynamic, dynamic>>()
             .toList();
         expect(
           payloads.where((p) => p['kind'] == 'semanticReviewRepair'),
@@ -176,7 +176,7 @@ void main() {
           .map((r) => (r['messages'] as List).last['content'] as String)
           .where((s) => s.startsWith('{'))
           .map(jsonDecode)
-          .whereType<Map>()
+          .whereType<Map<dynamic, dynamic>>()
           .where((p) => p['kind'] == 'semanticReviewRepair');
       expect(repairs, isEmpty);
       final warm = await helpers.run(f, config: config);
@@ -233,7 +233,7 @@ void main() {
           .map((r) => (r['messages'] as List).last['content'] as String)
           .where((s) => s.startsWith('{'))
           .map((s) => jsonDecode(s))
-          .whereType<Map>();
+          .whereType<Map<dynamic, dynamic>>();
       final requests = payloads
           .where((p) => p['kind'] == 'semanticSourceAnalysis')
           .toList();
@@ -470,7 +470,7 @@ void main() {
             final content = (r['messages'] as List).last['content'] as String;
             return content.startsWith('{') ? jsonDecode(content) : null;
           })
-          .whereType<Map>()
+          .whereType<Map<dynamic, dynamic>>()
           .toList();
       final analysis = payloads.singleWhere(
         (p) => p['kind'] == 'semanticSourceAnalysis',
@@ -490,7 +490,7 @@ void main() {
               b['sourceAnalysis'] is List &&
               b['draftAnalysis'] is String &&
               b['draftSegments'] is List &&
-              !b.containsKey('draftHtml'),
+              !(b as Map<Object?, Object?>).containsKey('draftHtml'),
         ),
         isTrue,
       );
@@ -542,7 +542,7 @@ void main() {
                   (request['messages'] as List).last['content'] as String;
               return content.startsWith('{') ? jsonDecode(content) : null;
             })
-            .whereType<Map>()
+            .whereType<Map<dynamic, dynamic>>()
             .singleWhere(
               (payload) => payload['kind'] == 'semanticVerification',
             );

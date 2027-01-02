@@ -8,7 +8,7 @@ import '../../../../shared/localization/review_strings.dart';
 import '../../domain/models/model_pricing.dart';
 import '../../domain/models/translation_job.dart';
 import '../../domain/models/translation_run_estimate.dart';
-import '../../domain/models/translation_token_usage.dart';
+import '../../../../shared/localization/translation_progress_strings.dart';
 
 /// Live translation metrics. The parent keys this by job and run start so a
 /// retry of the same book starts a fresh observation window.
@@ -85,7 +85,7 @@ class _TranslationRuntimeProgressState
         old.currentBlock != job.currentBlock ||
         old.cacheScanScannedBlocks != job.cacheScanScannedBlocks ||
         old.cachedBlocks != job.cachedBlocks ||
-        old.apiUsage['requests'] != job.apiUsage['requests']) {
+        old.apiUsage.tokens.requests != job.apiUsage.tokens.requests) {
       _lastUpdate = _tick;
     }
   }
@@ -113,7 +113,7 @@ class _TranslationRuntimeProgressState
         : job.progress < 1;
     final showRate = translating && active && pending && !waiting;
     final speed = estimate?.blocksPerMinute;
-    final usage = TranslationTokenUsage(job.apiUsage);
+    final usage = job.apiUsage.tokens;
     final limit = usage.maxBookTokens > 0
         ? usage.maxBookTokens
         : widget.maxBookTokens;
@@ -135,7 +135,7 @@ class _TranslationRuntimeProgressState
         children: [
           if (translating && job.totalFiles > 0)
             Text(
-              '${zh ? '已完成章节' : 'Chapters done'}: ${job.completedFiles}/${job.totalFiles}',
+              '${TranslationProgressStrings(zh).completedChapters}: ${job.completedFiles}/${job.totalFiles}',
             ),
           if (translating && job.totalBlocks > 0)
             Text(
@@ -144,17 +144,21 @@ class _TranslationRuntimeProgressState
           if (translating && job.cachedBlocks > 0)
             Text(strings.verifiedCacheSummary(job.cachedBlocks)),
           if (job.elapsedMilliseconds > 0)
-            Text('${zh ? '已用时' : 'Elapsed'}: ${_duration(strings, _elapsed)}'),
+            Text(
+              '${TranslationProgressStrings(zh).elapsed}: ${_duration(strings, _elapsed)}',
+            ),
           if (showRate && speed != null && speed.isFinite && speed > 0)
-            Text('${speed.toStringAsFixed(1)} ${zh ? '块/分钟' : 'blocks/min'}'),
+            Text(
+              '${speed.toStringAsFixed(1)} ${TranslationProgressStrings(zh).blocksPerMinute}',
+            ),
           if (showRate && estimate?.estimatedRemaining != null)
             Text('${strings.etaLabel}: ${estimate!.remainingLabel(strings)}'),
           if (usage.requests > 0)
             Text(
               usage.reportedRequests == 0 && usage.reportedTokens == 0
-                  ? (zh
-                        ? '本次 API：${usage.requests} 次 · 未报告用量'
-                        : 'API requests: ${usage.requests} · Usage unavailable')
+                  ? (TranslationProgressStrings(
+                      zh,
+                    ).requestsWithoutUsage(usage.requests))
                   : strings.runApiUsage(
                       usage.requests,
                       usage.promptTokens,
@@ -164,10 +168,10 @@ class _TranslationRuntimeProgressState
           if (cost != null)
             Text(
               [
-                zh ? '本次已报告用量估算费用' : 'Est. cost for reported usage this run',
+                TranslationProgressStrings(zh).reportedEstimate,
                 cost,
                 if (usage.incompleteUsageRequests > 0)
-                  zh ? '部分用量未知' : 'some usage unknown',
+                  TranslationProgressStrings(zh).partialUsage,
               ].join(' · '),
             ),
           if (limit > 0 && usage.accountedTokens > 0)
@@ -186,16 +190,16 @@ class _TranslationRuntimeProgressState
             ),
           if (waiting)
             Text(
-              zh
-                  ? '已 ${_duration(strings, quietSeconds)}未收到进度更新，仍在等待…'
-                  : 'Waiting for progress · No update for ${_duration(strings, quietSeconds)}',
+              TranslationProgressStrings(
+                zh,
+              ).progressStalled(_duration(strings, quietSeconds)),
               style: TextStyle(color: theme.colorScheme.tertiary),
             )
           else if (showRate &&
               estimate?.estimatedRemaining == null &&
               job.totalBlocks > 0 &&
               job.completedBlocks == job.cachedBlocks)
-            Text(zh ? '正在等待首批译文…' : 'Waiting for the first translations…'),
+            Text(TranslationProgressStrings(zh).firstProgress),
         ],
       ),
     );

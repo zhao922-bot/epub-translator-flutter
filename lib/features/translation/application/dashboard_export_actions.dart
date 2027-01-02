@@ -1,9 +1,7 @@
 part of 'translation_dashboard_controller.dart';
 
 extension _DashboardExportActions on TranslationDashboardController {
-  String get _editionChanged => _s.isChinese
-      ? '译本文件内容已更改。请在译本列表中确认要打开的版本。'
-      : 'The exported EPUB has changed. Check the edition before opening it.';
+  String get _editionChanged => TaskStatusStrings(_s.isChinese).changedExport;
 
   Future<void> _exportTranslatedEpubImpl() => _useOutput(saving: false);
 
@@ -61,20 +59,12 @@ extension _DashboardExportActions on TranslationDashboardController {
         }
         message = _s.logSavedToDownloads(saved);
       } else if (PlatformUtils.isAndroid) {
-        await PlatformUtils.shareFile(
-          sourcePath: output,
-          displayName: name,
-          chooserTitle: _s.shareChooserTitle,
-        );
+        await openEditionFile(output, chooserTitle: _s.shareChooserTitle);
         if (!current()) return;
         message = _s.logOpenedShare(name);
       } else {
-        final result = await OpenFilex.open(output);
+        await openEditionFile(output);
         if (!current()) return;
-        if (result.type != ResultType.done) {
-          failure(_s.logCouldNotOpenEpub(result.message));
-          return;
-        }
         message = _s.logOpenedEpub(name);
       }
       _snapshot = _snapshot.copyWith(
@@ -110,15 +100,7 @@ extension _DashboardExportActions on TranslationDashboardController {
     _snapshot = _snapshot.copyWith(isSharing: true, clearOutputError: true);
     var opened = false;
     try {
-      // Legacy Android returns a real absolute path. On newer versions,
-      // "Downloads/name.epub" is a label only and must never be opened as a path.
-      opened = PlatformUtils.isAndroid && location.startsWith('/')
-          ? (await OpenFilex.open(
-                  location,
-                  type: 'application/epub+zip',
-                )).type ==
-                ResultType.done
-          : await NativePlatformBridge.openSavedDownload(location);
+      opened = await NativePlatformBridge.openSavedDownload(location);
     } catch (_) {
       // The reader may have been uninstalled or the file moved.
     } finally {
@@ -169,11 +151,7 @@ extension _DashboardExportActions on TranslationDashboardController {
       }
       if (!mounted) return null;
       if (PlatformUtils.isAndroid) {
-        await PlatformUtils.shareFile(
-          sourcePath: outputPath,
-          displayName: path.basename(outputPath),
-          chooserTitle: _s.shareChooserTitle,
-        );
+        await openEditionFile(outputPath, chooserTitle: _s.shareChooserTitle);
         if (mounted) {
           _snapshot = _snapshot.copyWith(
             logs: <String>[
@@ -184,11 +162,8 @@ extension _DashboardExportActions on TranslationDashboardController {
         }
         return null;
       }
-      final result = await OpenFilex.open(outputPath);
+      await openEditionFile(outputPath);
       if (!mounted) return null;
-      if (result.type != ResultType.done) {
-        return failure(_s.logCouldNotOpenEpub(result.message));
-      }
       _snapshot = _snapshot.copyWith(
         logs: <String>[
           ..._snapshot.logs,

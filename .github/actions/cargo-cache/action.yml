@@ -1,0 +1,16 @@
+name: Cache native cache-library builds
+description: Reuse Cargo downloads and target files for an exact build configuration.
+runs:
+  using: composite
+  steps:
+    - id: toolchain
+      shell: bash
+      run: echo "version=$(rustc --version | cut -d' ' -f2-3 | tr -cd '[:alnum:].-')" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          build/folio_native/cargo
+          native/folio_cache/target
+        key: cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.version }}-${{ hashFiles('native/folio_cache/Cargo.lock', 'native/folio_cache/Cargo.toml', 'native/folio_cache/src/**', 'tool/build_native.dart') }}

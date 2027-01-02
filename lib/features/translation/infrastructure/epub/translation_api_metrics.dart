@@ -138,7 +138,7 @@ class TranslationApiMetrics {
   void recordAttempt({
     required String kind,
     required TranslationAttemptEstimate estimate,
-    Map? usage,
+    Map<dynamic, dynamic>? usage,
     String? finishReason,
     int elapsed = 0,
     bool failed = false,

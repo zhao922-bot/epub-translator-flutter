@@ -24,7 +24,7 @@ void main() {
         ),
       );
       final names = (BookSourceIndex.build([chapter])['recurringNames'] as List)
-          .cast<Map>()
+          .cast<Map<dynamic, dynamic>>()
           .map((e) => e['source'])
           .toSet();
       expect(names, contains('Rowan'));
@@ -43,7 +43,7 @@ void main() {
       ),
     );
     final names = (BookSourceIndex.build([chapter])['recurringNames'] as List)
-        .cast<Map>();
+        .cast<Map<dynamic, dynamic>>();
     expect(names, hasLength(32));
     expect(names.first['source'], 'Holden');
   });
@@ -66,7 +66,8 @@ void main() {
         chapter,
         trustedMemoryLocks: true,
       );
-      final glossary = (result['glossary'] as List).cast<Map>();
+      final glossary = (result['glossary'] as List)
+          .cast<Map<dynamic, dynamic>>();
       expect(glossary.where((e) => e['canonical'] == 'true'), hasLength(40));
       expect(glossary.where((e) => e['canonical'] != 'true'), hasLength(32));
       final bounded = EpubChapterTranslator.mergeBookMemoryForTest(
@@ -138,7 +139,7 @@ void main() {
               (r) =>
                   jsonDecode((r['messages'] as List).last['content'] as String),
             )
-            .whereType<Map>()
+            .whereType<Map<dynamic, dynamic>>()
             .toList();
         final entity = requests.singleWhere(
           (r) => r['kind'] == 'entityGlossary',
@@ -195,8 +196,8 @@ void main() {
           {'source': 'bridge', 'target': '桥梁'},
         ],
       };
-      List<Map> terms(Map<String, Object?> result) =>
-          (result['glossary'] as List).cast<Map>();
+      List<Map<dynamic, dynamic>> terms(Map<String, Object?> result) =>
+          (result['glossary'] as List).cast<Map<dynamic, dynamic>>();
       final merged = terms(
         EpubChapterTranslator.mergeBookMemoryForTest(
           memory,
@@ -251,7 +252,7 @@ void main() {
       ),
     );
     final names = (BookSourceIndex.build([chapter])['recurringNames'] as List)
-        .cast<Map>();
+        .cast<Map<dynamic, dynamic>>();
     expect(names.map((n) => n['source']), containsAll(['Ada', 'Holden']));
     expect(
       names.every(
@@ -292,7 +293,8 @@ void main() {
           expectedOutputPath: r.job.outputPath,
         );
         expect(report['corrections'], isEmpty);
-        final automatic = (report['automaticCorrections'] as List).cast<Map>();
+        final automatic = (report['automaticCorrections'] as List)
+            .cast<Map<dynamic, dynamic>>();
         expect(automatic, hasLength(2));
         expect(
           automatic.every(
@@ -310,9 +312,8 @@ void main() {
       }
       expect(
         f.requests.where(
-          (r) => (r['messages'] as List).last['content'].contains(
-            'semanticVerification',
-          ),
+          (r) => ((r['messages'] as List<dynamic>).last['content'] as String)
+              .contains('semanticVerification'),
         ),
         hasLength(1),
       );
@@ -514,9 +515,8 @@ void main() {
       );
       expect(
         f.requests.where(
-          (r) => (r['messages'] as List).last['content'].contains(
-            'semanticVerification',
-          ),
+          (r) => ((r['messages'] as List<dynamic>).last['content'] as String)
+              .contains('semanticVerification'),
         ),
         isEmpty,
       );

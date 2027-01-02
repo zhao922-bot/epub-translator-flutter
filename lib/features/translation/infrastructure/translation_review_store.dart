@@ -22,7 +22,7 @@ import 'epub_isolate_worker.dart';
 class TranslationReviewStore {
   const TranslationReviewStore();
 
-  static String suggestionKey(Map item) =>
+  static String suggestionKey(Map<dynamic, dynamic> item) =>
       '${item['chapter']}\u0000${item['id']}';
 
   /// Plain editing is offered only where it cannot flatten inline markup.
@@ -224,7 +224,7 @@ class TranslationReviewStore {
   static Future<String> _verifyBaseline(
     String outputPath,
     Map<String, dynamic> snapshots,
-    Map report,
+    Map<dynamic, dynamic> report,
   ) async {
     final fingerprint =
         await EpubIsolateWorker.verifyReviewBaseline(outputPath, {
@@ -240,7 +240,7 @@ class TranslationReviewStore {
     return fingerprint;
   }
 
-  static void _validateSnapshot(Map snapshot) {
+  static void _validateSnapshot(Map<dynamic, dynamic> snapshot) {
     bool strings(Object? value) =>
         value is List && value.every((v) => v is String);
     if (snapshot['originalHtml'] is! String ||
@@ -260,8 +260,8 @@ class TranslationReviewStore {
   /// Every displayed/exported suggestion must belong to a hashed chapter.
   /// A partial report may omit unrelated chapters, but never its own evidence.
   static Map<String, dynamic> _validatedSnapshots(
-    Map report,
-    Map rendering, {
+    Map<dynamic, dynamic> report,
+    Map<dynamic, dynamic> rendering, {
     bool overview = false,
   }) {
     bool strings(Object? value) =>
@@ -288,9 +288,10 @@ class TranslationReviewStore {
     }
     // At overview time only chapters containing visible suggestions need
     // their drafts. Validate every chapter before any new export.
-    final evidence = <String, List<({Map item, bool automatic})>>{};
-    void collect(List items, bool automatic) {
-      for (final item in items.cast<Map>()) {
+    final evidence =
+        <String, List<({Map<dynamic, dynamic> item, bool automatic})>>{};
+    void collect(List<dynamic> items, bool automatic) {
+      for (final item in items.cast<Map<dynamic, dynamic>>()) {
         final path = item['chapter'] as String;
         if (!chapters.containsKey(path)) {
           throw const FormatException(
@@ -346,7 +347,7 @@ class TranslationReviewStore {
 
   /// Normalize review identities once, then perform constant-time lookups.
   static List<String> unresolvedBlockIds(
-    Map report,
+    Map<dynamic, dynamic> report,
     Set<String> manuallyReviewed,
   ) {
     final reviewed = manuallyReviewed
@@ -386,7 +387,7 @@ class TranslationReviewStore {
       );
     }
     final keys = (report['corrections'] as List)
-        .cast<Map>()
+        .cast<Map<dynamic, dynamic>>()
         .map(suggestionKey)
         .toSet();
     if (editedSuggestions.keys.any((key) => !keys.contains(key))) {
@@ -423,7 +424,8 @@ class TranslationReviewStore {
         // must not become a source book language. Never guess from prose.
         final seen = <String>{};
         sourceLanguages = [];
-        for (final descriptor in snapshots.values.cast<Map>()) {
+        for (final descriptor
+            in snapshots.values.cast<Map<dynamic, dynamic>>()) {
           final snapshot = ReviewReportFiles.readChapter(report, descriptor);
           final document = html.parse(snapshot['originalHtml'] as String);
           final root = document.documentElement;
@@ -486,7 +488,8 @@ class TranslationReviewStore {
       );
       if (!recorded) onEditionSaveFailed?.call();
     }
-    for (final item in (report['corrections'] as List).cast<Map>()) {
+    for (final item
+        in (report['corrections'] as List).cast<Map<dynamic, dynamic>>()) {
       item['accepted'] = accepted.contains(suggestionKey(item));
       final edit = editedSuggestions[suggestionKey(item)];
       if (edit != null) item['customHtml'] = edit;
@@ -518,8 +521,9 @@ class TranslationReviewStore {
   }) {
     final rendering = report['rendering'] as Map;
     final snapshots = rendering['chapters'] as Map;
-    final suggestions = <String, Map>{
-      for (final item in (report['corrections'] as List).cast<Map>())
+    final suggestions = <String, Map<dynamic, dynamic>>{
+      for (final item
+          in (report['corrections'] as List).cast<Map<dynamic, dynamic>>())
         suggestionKey(item): item,
     };
     if (accepted.any((key) => !suggestions.containsKey(key))) {

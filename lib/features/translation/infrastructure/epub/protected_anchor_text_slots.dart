@@ -3,7 +3,7 @@ import 'dart:collection';
 import 'package:html/dom.dart' as dom;
 import 'xhtml_html_compatibility.dart';
 import 'epub_html_extractor.dart';
-import 'epub_semantics.dart';
+import '../../domain/planning/epub_semantics.dart';
 
 /// A source-owned HTML skeleton with translatable text slots.
 ///

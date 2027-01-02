@@ -15,7 +15,7 @@ class _EpubSemanticGrounding {
       'after': [for (final s in value.after.take(1)) clip(s.text)],
       'canonicalNames': glossary is List
           ? glossary
-                .whereType<Map>()
+                .whereType<Map<dynamic, dynamic>>()
                 .where((t) => t['canonical'] == 'true')
                 .take(32)
                 .toList()
@@ -156,7 +156,7 @@ class _EpubSemanticGrounding {
       }
       for (final b in missing) {
         final matching = values
-            .whereType<Map>()
+            .whereType<Map<dynamic, dynamic>>()
             .where((r) => r['id'] == b.id)
             .toList();
         if (matching.length != 1) continue;
@@ -261,7 +261,7 @@ class _EpubSemanticGrounding {
       if (rows is! List) throw const FormatException('Missing draft meanings.');
       for (final b in missing) {
         final matches = rows
-            .whereType<Map>()
+            .whereType<Map<dynamic, dynamic>>()
             .where((r) => r['id'] == b['id'])
             .toList();
         if (matches.length != 1 || !valid(matches.single['meaning'])) continue;

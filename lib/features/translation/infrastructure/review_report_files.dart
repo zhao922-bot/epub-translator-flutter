@@ -76,10 +76,14 @@ abstract final class ReviewReportFiles {
     await writeFileAtomically(file, json);
   }
 
-  static String _encodeIndex(Map report) =>
+  static String _encodeIndex(Map<dynamic, dynamic> report) =>
       utf8.decode(_encode(report, maxRecordBytes, indent: '  '));
 
-  static Uint8List _encode(Map value, int limit, {String? indent}) {
+  static Uint8List _encode(
+    Map<dynamic, dynamic> value,
+    int limit, {
+    String? indent,
+  }) {
     final sink = _LimitedReviewBytes(limit);
     JsonUtf8Encoder(indent).startChunkedConversion(sink)
       ..add(value)
@@ -94,7 +98,7 @@ abstract final class ReviewReportFiles {
     final rendering = report['rendering'] as Map;
     final snapshots = rendering['chapters'] as Map;
     var length = 0;
-    for (final snapshot in snapshots.values.cast<Map>()) {
+    for (final snapshot in snapshots.values.cast<Map<dynamic, dynamic>>()) {
       length += (snapshot['originalHtml'] as String).length;
       for (final text
           in (snapshot['translations'] as Map).values.cast<String>()) {
@@ -155,7 +159,7 @@ abstract final class ReviewReportFiles {
     }
   }
 
-  static void validateIndex(String path, Map chapters) {
+  static void validateIndex(String path, Map<dynamic, dynamic> chapters) {
     var end = 0;
     if (chapters.isEmpty) throw const FormatException('Empty review index.');
     for (final entry in chapters.entries) {
@@ -189,7 +193,10 @@ abstract final class ReviewReportFiles {
 
   /// Always run off the UI isolate. A chapter may change after opening the
   /// overview, so verify again at the point of use.
-  static Map readChapter(Map report, Map descriptor) {
+  static Map<dynamic, dynamic> readChapter(
+    Map<dynamic, dynamic> report,
+    Map<dynamic, dynamic> descriptor,
+  ) {
     if (report['version'] != 3) return descriptor;
     if (report is! OpenedReview) {
       throw const FormatException('Open the review index first.');

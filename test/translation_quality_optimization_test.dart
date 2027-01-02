@@ -53,11 +53,14 @@ void main() {
         final report = await const TranslationReviewStore().load(
           result.qualityReportPath!,
         );
-        final findings = (report['findings'] as List).cast<Map>();
+        final findings = (report['findings'] as List)
+            .cast<Map<dynamic, dynamic>>();
         expect(findings, isNotEmpty);
         for (final finding in findings) {
           expect(
-            (finding['checks'] as List).cast<Map>().map((c) => c['code']),
+            (finding['checks'] as List).cast<Map<dynamic, dynamic>>().map(
+              (c) => c['code'],
+            ),
             containsAll(['number', 'currency', 'glossary']),
           );
         }

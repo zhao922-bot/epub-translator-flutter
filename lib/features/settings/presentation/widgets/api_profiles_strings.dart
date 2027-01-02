@@ -2,6 +2,19 @@ import '../../../../shared/localization/app_strings.dart';
 import '../../application/api_profile_service.dart';
 
 extension ApiProfilesStrings on AppStrings {
+  String get activeProfileLabel => isChinese ? '当前使用中' : 'In use';
+  String get copyProfileLabel => isChinese ? '复制为新配置' : 'Duplicate profile';
+  String get copyProfileHelp => isChinese
+      ? '将复制此配置及其密钥，不会切换当前配置。'
+      : 'Copy this profile and its key without switching.';
+  String get testProfileLabel => isChinese ? '测试连接' : 'Test connection';
+  String get testProfileHelp => isChinese
+      ? '仅向上方接口发送测试请求，可能产生少量费用。不会切换当前配置。'
+      : 'Send a test request to this endpoint without switching. A small charge may apply.';
+  String get profileConnected => isChinese ? '连接成功' : 'Connected';
+  String get profileFailed => isChinese
+      ? '连接失败，请检查地址、模型和密钥。'
+      : 'Connection failed. Check the endpoint, model and key.';
   String apiProfileStreamLabel(bool streaming) => streaming
       ? (isChinese ? '流式' : 'Streaming')
       : (isChinese ? '非流式' : 'Buffered');

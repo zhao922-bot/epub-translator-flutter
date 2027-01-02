@@ -378,7 +378,8 @@ void main() {
               jsonDecode((messages.last as Map)['content'] as String) as Map;
           return _completion({
             'blocks': [
-              for (final block in (payload['blocks'] as List).cast<Map>())
+              for (final block
+                  in (payload['blocks'] as List).cast<Map<dynamic, dynamic>>())
                 {
                   'id': block['id'],
                   if (block['text'] != null)

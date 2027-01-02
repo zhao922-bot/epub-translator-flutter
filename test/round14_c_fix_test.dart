@@ -1131,7 +1131,7 @@ void main() {
     final raw = jsonEncode(entries);
     final decoded = jsonDecode(raw) as List;
     final expected = <Object?>[];
-    for (final entry in decoded.whereType<Map>().take(20)) {
+    for (final entry in decoded.whereType<Map<dynamic, dynamic>>().take(20)) {
       await file.writeAsString(jsonEncode([entry]));
       final single = await history.load();
       expect(single, hasLength(1));

@@ -11,7 +11,7 @@ import 'package:epub_translator_flutter/features/translation/domain/models/trans
 import 'package:epub_translator_flutter/features/translation/infrastructure/cache_restoration_scanner.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/epub/epub_chapter_translator.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/epub/translation_api_client.dart';
-import 'package:epub_translator_flutter/features/translation/infrastructure/epub/translation_batch_planner.dart';
+import 'package:epub_translator_flutter/features/translation/domain/planning/translation_batch_planner.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/epub/translation_progress_persistence.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/translation_cache_store.dart';
 import 'package:epub_translator_flutter/shared/text/unicode_prefix.dart';
@@ -49,7 +49,8 @@ class _Domain3ScriptedAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     final request = Map<String, dynamic>.from(options.data as Map);
-    final messages = (request['messages'] as List).cast<Map>();
+    final messages = (request['messages'] as List)
+        .cast<Map<dynamic, dynamic>>();
     final rawContent = messages.last['content'] as String;
     final Map<String, dynamic> payload;
     if (!rawContent.trimLeft().startsWith('{')) {
@@ -444,7 +445,7 @@ void main() {
           final blocks = payload['blocks'] as List;
           return _jsonResponse({
             'blocks': [
-              for (final b in blocks.cast<Map>())
+              for (final b in blocks.cast<Map<dynamic, dynamic>>())
                 {'id': b['id'], 'text': '贝塔港湾静息。'},
             ],
           });

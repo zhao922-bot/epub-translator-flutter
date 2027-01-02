@@ -88,7 +88,7 @@ void main() {
       );
       final index = BookSourceIndex.build([chapter]);
       expect(
-        (index['recurringTerms'] as List).cast<Map>().any(
+        (index['recurringTerms'] as List).cast<Map<dynamic, dynamic>>().any(
           (t) => t['source'] == 'Paragon Detergent',
         ),
         isTrue,

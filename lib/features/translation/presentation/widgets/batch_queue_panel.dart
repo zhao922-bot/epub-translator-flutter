@@ -7,6 +7,8 @@ import '../../../../shared/widgets/section_card.dart';
 import '../../application/translation_dashboard_controller.dart';
 import '../../domain/models/translation_job.dart';
 import 'batch_queue_strings.dart';
+import '../pages/translation_review_page.dart';
+import '../workbench_strings.dart';
 import 'batch_import_dialog.dart';
 import 'batch_draft_controls.dart';
 
@@ -365,6 +367,7 @@ class _QueueRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final job = queue.resultFor(entry);
     final canSkip = switch (entry.stage) {
       BatchStage.failed ||
       BatchStage.stopped ||
@@ -403,7 +406,65 @@ class _QueueRow extends StatelessWidget {
           enabled: editable,
           tooltip: strings.batchManageBook(name),
           onSelected: (action) => action(),
-          itemBuilder: (context) => [
+          itemBuilder: (ctx) => [
+            if (job != null)
+              PopupMenuItem(
+                value: () async {
+                  final message = await queue.openResult(entry);
+                  if (context.mounted && message != null) {
+                    ScaffoldMessenger.of(
+                      context,
+                    ).showSnackBar(SnackBar(content: Text(message)));
+                  }
+                },
+                child: Text(strings.batchOpenResult),
+              ),
+            if (job != null && job.qualityReportPath?.isNotEmpty == true)
+              PopupMenuItem(
+                value: () {
+                  if (context.mounted &&
+                      queue.canEdit &&
+                      queue.resultFor(entry)?.id == job.id) {
+                    TranslationReviewPage.open(
+                      context,
+                      jobId: job.id,
+                      reportPath: job.qualityReportPath!,
+                      outputPath: job.outputPath,
+                      isChinese: strings.isChinese,
+                    );
+                  }
+                },
+                child: Text(strings.reviewTranslationWarnings),
+              ),
+            if (canSkip)
+              PopupMenuItem(
+                value: () async {
+                  final ok = await showDialog<bool>(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      scrollable: true,
+                      title: Text(name),
+                      content: Text(strings.batchRetryWarning),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          child: Text(
+                            MaterialLocalizations.of(ctx).cancelButtonLabel,
+                          ),
+                        ),
+                        FilledButton(
+                          onPressed: () => Navigator.pop(ctx, true),
+                          child: Text(strings.batchRetryOnly),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (context.mounted && ok == true) {
+                    await queue.retryOnly(entry);
+                  }
+                },
+                child: Text(strings.batchRetryOnly),
+              ),
             if (index > 0)
               PopupMenuItem(
                 value: () => queue.move(index, -1),

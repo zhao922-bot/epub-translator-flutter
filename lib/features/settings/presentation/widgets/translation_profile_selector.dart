@@ -6,46 +6,40 @@ import '../../../translation/application/translation_dashboard_controller.dart';
 import '../../../translation/domain/models/translation_config.dart';
 import '../../../translation/domain/models/translation_profile.dart';
 import '../../application/settings_controller.dart';
-import 'settings_copy.dart';
+import 'settings_strings.dart';
+import '../../../../shared/localization/settings_options_strings.dart';
 
 extension _ProfileCopy on AppStrings {
-  String get profileTitle => isChinese ? '翻译方案' : 'Translation profile';
+  String get profileTitle => SettingsOptionsStrings(isChinese).profile;
 
   String label(TranslationProfile profile) => switch (profile) {
-    TranslationProfile.economy => isChinese ? '经济' : 'Economy',
-    TranslationProfile.balanced => isChinese ? '均衡' : 'Balanced',
-    TranslationProfile.highQuality => isChinese ? '高质量' : 'High quality',
-    TranslationProfile.custom => isChinese ? '自定义' : 'Custom',
+    TranslationProfile.economy => SettingsOptionsStrings(isChinese).economy,
+    TranslationProfile.balanced => SettingsOptionsStrings(isChinese).balanced,
+    TranslationProfile.highQuality => SettingsOptionsStrings(isChinese).quality,
+    TranslationProfile.custom => SettingsOptionsStrings(isChinese).custom,
   };
 
   String description(TranslationProfile profile) => switch (profile) {
-    TranslationProfile.economy =>
-      isChinese
-          ? '精简请求，保留残留检查，跳过风格分析和语义复核。'
-          : 'Use compact prompts and check for untranslated text. Skip style analysis and semantic review.',
-    TranslationProfile.balanced =>
-      isChinese
-          ? '分析书籍风格，复核风险段落并进行少量抽查。'
-          : 'Analyze the book’s style, review risky passages and spot-check others.',
-    TranslationProfile.highQuality =>
-      isChinese
-          ? '分析书籍风格，在预算内复核全部段落。'
-          : 'Analyze the book’s style and review all paragraphs within budget.',
-    TranslationProfile.custom =>
-      isChinese
-          ? '保留当前设置。可在翻译设置和高级参数中逐项调整。'
-          : 'Keep your settings. Customize individual options in Translation and Advanced parameters.',
+    TranslationProfile.economy => SettingsOptionsStrings(isChinese).economyHint,
+    TranslationProfile.balanced => SettingsOptionsStrings(
+      isChinese,
+    ).balancedHint,
+    TranslationProfile.highQuality => SettingsOptionsStrings(
+      isChinese,
+    ).qualityHint,
+    TranslationProfile.custom => SettingsOptionsStrings(isChinese).customHint,
   };
 
   List<String> changes(
     TranslationProfileSettings before,
     TranslationProfileSettings after,
   ) {
-    String toggle(bool value) =>
-        value ? (isChinese ? '开启' : 'On') : (isChinese ? '关闭' : 'Off');
+    String toggle(bool value) => value
+        ? (SettingsOptionsStrings(isChinese).on)
+        : (SettingsOptionsStrings(isChinese).off);
     String scope(SemanticReviewScope value) => value == SemanticReviewScope.all
-        ? (isChinese ? '全部段落' : 'All paragraphs')
-        : (isChinese ? '风险段落与抽查' : 'Risks and spot checks');
+        ? (SettingsOptionsStrings(isChinese).allParagraphs)
+        : (SettingsOptionsStrings(isChinese).risks);
     final result = <String>[];
     void change(String name, bool from, bool to) {
       if (from != to) result.add('$name · ${toggle(from)} → ${toggle(to)}');
@@ -63,23 +57,23 @@ extension _ProfileCopy on AppStrings {
       after.styleProfileEnabled,
     );
     change(
-      isChinese ? '译文语义复核' : 'Semantic translation review',
+      SettingsOptionsStrings(isChinese).semanticReview,
       before.semanticQualityCheck,
       after.semanticQualityCheck,
     );
     if (before.semanticReviewScope != after.semanticReviewScope) {
-      final name = isChinese ? '复核范围' : 'Review scope';
+      final name = SettingsOptionsStrings(isChinese).reviewScope;
       result.add(
         '$name · ${scope(before.semanticReviewScope)} → ${scope(after.semanticReviewScope)}',
       );
     }
     change(
-      isChinese ? '自动应用已验证的修正' : 'Automatically apply verified corrections',
+      SettingsOptionsStrings(isChinese).applyVerified,
       before.autoApplyVerifiedCorrections,
       after.autoApplyVerifiedCorrections,
     );
     change(
-      isChinese ? '重试上次未通过的复核' : 'Retry previously rejected reviews',
+      SettingsOptionsStrings(isChinese).retryRejected,
       before.retryIncompleteReviews,
       after.retryIncompleteReviews,
     );
@@ -138,11 +132,7 @@ class TranslationProfileSelector extends ConsumerWidget {
     if (ref.read(settingsProvider).profileSettings != before) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            strings.isChinese
-                ? '设置已更新，请重新预览方案。'
-                : 'Settings changed. Preview the profile again.',
-          ),
+          content: Text(SettingsOptionsStrings(strings.isChinese).staleProfile),
         ),
       );
       return;
@@ -199,20 +189,14 @@ class _ProfileDialogState extends State<_ProfileDialog> {
           if (changes.isNotEmpty) ...[
             const SizedBox(height: 16),
             Text(
-              zh ? '将更改以下设置' : 'Changes',
+              SettingsOptionsStrings(zh).changes,
               style: Theme.of(context).textTheme.titleSmall,
             ),
             for (final line in changes) Text(line),
             const SizedBox(height: 12),
             if (after.semanticQualityCheck)
-              Text(
-                zh
-                    ? '风格分析和语义复核会增加 API 请求和费用。复核仅提供建议。'
-                    : 'Style analysis and semantic review incur extra API costs. Review provides suggestions only.',
-              ),
-            Text(
-              zh ? '保留当前速度、模型和预算。' : 'Speed, model and budgets stay unchanged.',
-            ),
+              Text(SettingsOptionsStrings(zh).extraCost),
+            Text(SettingsOptionsStrings(zh).preservedSettings),
           ],
         ],
       ),
@@ -224,7 +208,7 @@ class _ProfileDialogState extends State<_ProfileDialog> {
         if (selected == TranslationProfile.custom)
           FilledButton(
             onPressed: () => Navigator.pop(context),
-            child: Text(zh ? '手动调整' : 'Customize in settings'),
+            child: Text(SettingsOptionsStrings(zh).customize),
           )
         else
           FilledButton(
@@ -232,7 +216,7 @@ class _ProfileDialogState extends State<_ProfileDialog> {
             onPressed: changes.isEmpty
                 ? null
                 : () => Navigator.pop(context, selected),
-            child: Text(zh ? '应用方案' : 'Apply profile'),
+            child: Text(SettingsOptionsStrings(zh).applyProfile),
           ),
       ],
     );

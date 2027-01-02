@@ -4,6 +4,7 @@ import 'package:path/path.dart' as path;
 
 import '../../../../shared/localization/app_strings.dart';
 import '../../application/translation_dashboard_controller.dart';
+import '../../../../shared/localization/batch_action_strings.dart';
 
 final revealBatchProvider = StateProvider<int>((ref) => 0);
 
@@ -20,16 +21,16 @@ Future<bool> confirmBatchImport(
       .where((f) => f.status == BatchFileStatus.duplicate)
       .length;
   final unavailable = files.length - ready - duplicate;
-  final description = zh
-      ? '共 ${files.length} 项 · 可加入 $ready · 重复 $duplicate · 不可用 $unavailable'
-      : '${files.length} ${files.length == 1 ? 'file' : 'files'} · $ready ready · $duplicate ${duplicate == 1 ? 'duplicate' : 'duplicates'} · $unavailable unavailable';
+  final description = BatchActionStrings(
+    zh,
+  ).importSummary(files.length, ready, duplicate, unavailable);
   return await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
           title: Text(
             draftSummary == null
-                ? (zh ? '加入批量队列' : 'Add to batch queue')
-                : (zh ? '检查队列草稿' : 'Review saved queue'),
+                ? (BatchActionStrings(zh).addToQueue)
+                : (BatchActionStrings(zh).reviewDraftAction),
           ),
           content: SizedBox(
             width: 480,
@@ -42,11 +43,7 @@ Future<bool> confirmBatchImport(
                 ),
                 if (draftSummary != null) Text(draftSummary),
                 const SizedBox(height: 6),
-                Text(
-                  zh
-                      ? '只加入可用的 EPUB，不会自动翻译。'
-                      : 'Only available EPUBs will be added. Translation will not start.',
-                ),
+                Text(BatchActionStrings(zh).importHint),
                 for (final f in files)
                   ListTile(
                     contentPadding: EdgeInsets.zero,
@@ -64,13 +61,16 @@ Future<bool> confirmBatchImport(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(switch (f.status) {
-                          BatchFileStatus.ready => zh ? '可加入' : 'Ready to add',
-                          BatchFileStatus.duplicate =>
-                            zh ? '重复文件' : 'Duplicate',
-                          BatchFileStatus.unsupported =>
-                            zh ? '不是 EPUB 文件' : 'Not an EPUB',
-                          BatchFileStatus.unavailable =>
-                            zh ? '文件不可用' : 'File unavailable',
+                          BatchFileStatus.ready => BatchActionStrings(zh).ready,
+                          BatchFileStatus.duplicate => BatchActionStrings(
+                            zh,
+                          ).duplicate,
+                          BatchFileStatus.unsupported => BatchActionStrings(
+                            zh,
+                          ).invalidEpub,
+                          BatchFileStatus.unavailable => BatchActionStrings(
+                            zh,
+                          ).unavailable,
                         }),
                         if (f.input.isNotEmpty)
                           Text(
@@ -93,7 +93,7 @@ Future<bool> confirmBatchImport(
             FilledButton(
               key: const ValueKey('confirm-batch-import'),
               onPressed: ready == 0 ? null : () => Navigator.pop(context, true),
-              child: Text(zh ? '加入 $ready 本' : 'Add $ready to queue'),
+              child: Text(BatchActionStrings(zh).addBooks(ready)),
             ),
           ],
         ),

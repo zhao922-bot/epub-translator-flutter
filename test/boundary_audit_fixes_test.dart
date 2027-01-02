@@ -5,7 +5,7 @@ import 'package:epub_translator_flutter/features/translation/infrastructure/epub
 import 'package:epub_translator_flutter/features/translation/infrastructure/epub/epub_navigation.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/epub/epub_repacker.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/epub/semantic_source_analysis.dart';
-import 'package:epub_translator_flutter/features/translation/infrastructure/epub/translation_batch_planner.dart';
+import 'package:epub_translator_flutter/features/translation/domain/planning/translation_batch_planner.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/epub/translation_consistency_checker.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/epub/xhtml_html_compatibility.dart';
 import 'package:flutter_test/flutter_test.dart';

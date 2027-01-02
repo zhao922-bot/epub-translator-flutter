@@ -47,8 +47,8 @@ extension _DashboardForegroundService on TranslationDashboardController {
         title: _s.foregroundServiceTitle,
         text: path.basename(_snapshot.inputPath),
         stopLabel: _s.foregroundServiceStopAction,
-        pauseLabel: _s.isChinese ? '暂停' : 'Pause',
-        resumeLabel: _s.isChinese ? '继续' : 'Resume',
+        pauseLabel: TaskStatusStrings(_s.isChinese).pause,
+        resumeLabel: TaskStatusStrings(_s.isChinese).resume,
         timeoutText: _s.foregroundServiceTimeoutText,
         runId: serviceRunId,
       ).then((result) {
@@ -114,7 +114,7 @@ extension _DashboardForegroundService on TranslationDashboardController {
         progress: percent,
         paused: paused,
         text: [
-          if (paused) _s.isChinese ? '已暂停' : 'Paused',
+          if (paused) TaskStatusStrings(_s.isChinese).paused,
           if (job.totalFiles > 0) '${job.completedFiles}/${job.totalFiles}',
           if (chapter != null && chapter.trim().isNotEmpty)
             chapter

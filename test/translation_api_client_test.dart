@@ -1141,7 +1141,7 @@ void main() {
         () async {
           final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
           addTearDown(() => server.close(force: true));
-          final seen = <Map>[];
+          final seen = <Map<dynamic, dynamic>>[];
           server.listen((r) async {
             final payload =
                 jsonDecode(await utf8.decoder.bind(r).join()) as Map;
@@ -1180,7 +1180,7 @@ void main() {
             ),
           );
           addTearDown(() => dio.close(force: true));
-          Future<Response> post() => client.postChatCompletionsStream(
+          Future<Response<dynamic>> post() => client.postChatCompletionsStream(
             dio: dio,
             data: {
               'messages': [

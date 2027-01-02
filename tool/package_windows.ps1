@@ -200,8 +200,7 @@ $ReleaseDir = Join-Path $RepoRoot 'build\windows\x64\runner\Release'
 $RequiredBundleFiles = @(
     $ExeName
     'flutter_windows.dll'
-    'flutter_secure_storage_windows_plugin.dll'
-    'dartjni.dll'
+    'folio_cache.dll'
     'data/app.so'
     'data/icudtl.dat'
     'data/flutter_assets/AssetManifest.bin'
@@ -220,11 +219,28 @@ Invoke-Step 'flutter build windows --release' {
         }
         Write-Host 'Skipped (using existing Release output).'
     } else {
+        & dart tool/build_native.dart windows
+        if ($LASTEXITCODE -ne 0) { throw 'Native cache build failed. Check that Rust and MSVC are installed.' }
         & flutter build windows --release
         if ($LASTEXITCODE -ne 0) {
             throw "flutter build windows --release failed (exit code $LASTEXITCODE)."
         }
     }
+}
+
+foreach ($retired in @('dartjni.dll', 'flutter_secure_storage_windows_plugin.dll')) {
+    if (Test-Path -LiteralPath (Join-Path $ReleaseDir $retired)) {
+        throw "Stale plugin $retired in Release. Rebuild without -SkipBuild."
+    }
+}
+
+$builtCache = Join-Path $RepoRoot 'build\folio_native\windows\folio_cache.dll'
+$bundledCache = Join-Path $ReleaseDir 'folio_cache.dll'
+if (!(Test-Path -LiteralPath $builtCache -PathType Leaf) -or
+    !(Test-Path -LiteralPath $bundledCache -PathType Leaf) -or
+    !(Test-DllIsAmd64 -Path $bundledCache) -or
+    (Get-FileHash -LiteralPath $builtCache).Hash -ne (Get-FileHash -LiteralPath $bundledCache).Hash) {
+    throw 'Missing, stale or invalid folio_cache.dll. Run the packaging script without -SkipBuild.'
 }
 
 # --- 2. Bundle the VC++ runtime ----------------------------------------------

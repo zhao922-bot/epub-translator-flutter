@@ -2,7 +2,7 @@ import 'package:path/path.dart' as path;
 import 'package:html/dom.dart' as dom;
 
 import 'xhtml_html_compatibility.dart';
-import 'epub_semantics.dart';
+import '../../domain/planning/epub_semantics.dart';
 import 'epub_html_extractor.dart';
 import 'epub_dom.dart';
 import 'epub_plain_text.dart';

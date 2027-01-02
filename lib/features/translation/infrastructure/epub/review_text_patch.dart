@@ -59,7 +59,7 @@ class ReviewTextPatch {
     ];
   }
 
-  static String apply(String draft, List edits) {
+  static String apply(String draft, List<dynamic> edits) {
     if (edits.isEmpty || edits.length > 24) {
       throw const FormatException('Invalid review edit count.');
     }

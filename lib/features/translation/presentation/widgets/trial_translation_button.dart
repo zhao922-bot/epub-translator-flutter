@@ -13,6 +13,7 @@ import '../../application/translation_preflight_service.dart';
 import '../../domain/models/inspected_chapter.dart';
 import '../../domain/models/translation_token_usage.dart';
 import 'reported_cost.dart';
+import '../../../../shared/localization/trial_strings.dart';
 
 export '../../application/translation_preflight_service.dart'
     show trialTranslatorProvider;
@@ -30,11 +31,9 @@ final _trialFinishedProvider = Provider<void Function()>((ref) {
 });
 
 extension _TrialStrings on AppStrings {
-  String get trial => isChinese ? '试译' : 'Trial translation';
-  String get chooseRange => isChinese ? '自选试译范围' : 'Choose trial range';
-  String get charges => isChinese
-      ? '试译会将片段发送给 API 服务商，可能产生费用，计入本书预算。不会导出 EPUB。'
-      : 'Trial excerpts go to your API provider. Charges may apply and count toward the book budget. No EPUB is exported.';
+  String get trial => TrialStrings(isChinese).trial;
+  String get chooseRange => TrialStrings(isChinese).chooseRange;
+  String get charges => TrialStrings(isChinese).trialPrivacy;
 }
 
 bool _sameSelection(
@@ -105,9 +104,7 @@ class TrialTranslationButton extends ConsumerWidget {
       }
     }
 
-    final quickLabel = zh
-        ? '试译前 $count 块'
-        : 'Try first $count ${count == 1 ? 'block' : 'blocks'}';
+    final quickLabel = TrialStrings(zh).firstBlocks(count);
     final quickAction = OutlinedButton(
       key: const ValueKey('workbench-trial'),
       onPressed: () => open(custom: false),
@@ -204,7 +201,7 @@ class _RangePickerState extends State<_RangePicker> {
           children: [
             DropdownButtonFormField<InspectedChapter>(
               initialValue: chapter,
-              decoration: InputDecoration(labelText: zh ? '章节' : 'Chapter'),
+              decoration: InputDecoration(labelText: TrialStrings(zh).chapter),
               isExpanded: true,
               items: [
                 for (final c in widget.chapters)
@@ -228,9 +225,9 @@ class _RangePickerState extends State<_RangePicker> {
             const SizedBox(height: 16),
             Row(
               children: [
-                field(first, zh ? '起始块' : 'First block'),
+                field(first, TrialStrings(zh).firstBlock),
                 const SizedBox(width: 12),
-                field(last, zh ? '结束块' : 'Last block'),
+                field(last, TrialStrings(zh).lastBlock),
               ],
             ),
             TextButton(
@@ -238,13 +235,11 @@ class _RangePickerState extends State<_RangePicker> {
                 first.text = '1';
                 last.text = '$length';
               }),
-              child: Text(zh ? '整章（$length 块）' : 'Whole chapter ($length)'),
+              child: Text(TrialStrings(zh).wholeChapter(length)),
             ),
             if (!valid)
               Text(
-                zh
-                    ? '请输入 1–$length 之间的有效范围。'
-                    : 'Enter an ordered range from 1 to $length.',
+                TrialStrings(zh).invalidRange(length),
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
             Text(s.charges, style: Theme.of(context).textTheme.bodySmall),
@@ -268,11 +263,7 @@ class _RangePickerState extends State<_RangePicker> {
                 )
               : null,
           child: Text(
-            valid
-                ? (zh
-                      ? '试译 ${end - start + 1} 块'
-                      : 'Run trial (${end - start + 1})')
-                : s.trial,
+            valid ? (TrialStrings(zh).runTrial(end - start + 1)) : s.trial,
           ),
         ),
       ],
@@ -351,10 +342,9 @@ class _TrialDialogState extends ConsumerState<_TrialDialog> {
       final detail = switch (failure) {
         TranslationBudgetPausedException() =>
           '${s.budgetPaused}. ${s.adjustBookBudget}',
-        TranslationBudgetAccountingException() =>
-          s.isChinese
-              ? '无法读取或记录本书用量，请稍后重试。'
-              : 'Cannot access book usage. Please try again later.',
+        TranslationBudgetAccountingException() => TrialStrings(
+          s.isChinese,
+        ).usageError,
         _ => DashboardErrorMessages.redactErrorText(
           failure,
           runApiKey: snapshot.config.apiKey,
@@ -372,7 +362,7 @@ class _TrialDialogState extends ConsumerState<_TrialDialog> {
             Navigator.pop(context);
           } else {
             // A new route may have opened while cancelling. Never pop it.
-            setState(() => error = s.isChinese ? '试译已取消。' : 'Trial cancelled.');
+            setState(() => error = TrialStrings(s.isChinese).cancelled);
           }
         }
       });
@@ -417,7 +407,7 @@ class _TrialDialogState extends ConsumerState<_TrialDialog> {
                         const SizedBox(height: 12),
                         Text(
                           token.isCancelled
-                              ? (zh ? '正在取消…' : 'Cancelling…')
+                              ? (TrialStrings(zh).cancelling)
                               : '$completed / $total',
                         ),
                       ],
@@ -429,18 +419,14 @@ class _TrialDialogState extends ConsumerState<_TrialDialog> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      zh
-                          ? '命中缓存 ${preview.cached} 块 · 本次约 ${usage.accountedTokens} Token'
-                          : '${preview.cached} cached · ~${usage.accountedTokens} tokens this trial',
+                      TrialStrings(
+                        zh,
+                      ).trialUsage(preview.cached, usage.accountedTokens),
                     ),
                     if (price != null)
                       ReportedCost(price: price, usage: usage, zh: zh),
                     if (preview.cacheWriteFailed)
-                      Text(
-                        zh
-                            ? '部分译文未能缓存，继续翻译可能再次计费。'
-                            : 'Some translations could not be cached and may be billed again.',
-                      ),
+                      Text(TrialStrings(zh).trialWarnings),
                     const Divider(),
                     Flexible(
                       child: ListView.separated(
@@ -468,7 +454,7 @@ class _TrialDialogState extends ConsumerState<_TrialDialog> {
           if (preview != null && matches)
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: Text(zh ? '继续翻译已选章节' : 'Continue with selected chapters'),
+              child: Text(TrialStrings(zh).continueSelected),
             ),
         ],
       ),
@@ -497,10 +483,8 @@ class _TrialDialogState extends ConsumerState<_TrialDialog> {
         if (pair.degraded || pair.unreviewed)
           Text(
             pair.degraded
-                ? (s.isChinese
-                      ? '译文未通过检查，可能保留了原文。'
-                      : 'Translation failed validation. Source text may remain.')
-                : (s.isChinese ? '语义复核未完成。' : 'Semantic review incomplete.'),
+                ? (TrialStrings(s.isChinese).validationFailed)
+                : (TrialStrings(s.isChinese).incompleteReview),
             style: TextStyle(color: theme.colorScheme.error),
           ),
       ],

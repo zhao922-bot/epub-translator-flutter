@@ -1,8 +1,8 @@
 import 'dart:math';
 
 import '../../../../shared/localization/app_messages.dart';
-import '../../infrastructure/epub/footnote_batch_planner.dart';
-import '../../infrastructure/epub/translation_batch_planner.dart';
+import '../planning/footnote_batch_planner.dart';
+import '../planning/translation_batch_planner.dart';
 import 'inspected_chapter.dart';
 import 'translation_job.dart';
 import 'translation_token_usage.dart';
@@ -194,6 +194,7 @@ class TranslationRunEstimate {
     bool styleEnabled = false,
     bool reviewEnabled = false,
     int reviewBudget = 0,
+    bool reserveFullAuxiliary = false,
   }) {
     final int safeCompleted = min(completedBlocks, totalBlocks);
     final double? speed = _blocksPerMinute(
@@ -212,6 +213,7 @@ class TranslationRunEstimate {
       styleEnabled: styleEnabled,
       reviewEnabled: reviewEnabled,
       reviewBudget: reviewBudget,
+      reserveFullAuxiliary: reserveFullAuxiliary,
     );
     return TranslationRunEstimate(
       selectedChapters: selectedChapters,
@@ -242,11 +244,12 @@ class TranslationRunEstimate {
     required bool styleEnabled,
     required bool reviewEnabled,
     required int reviewBudget,
+    required bool reserveFullAuxiliary,
   }) {
     if (totalBlocks <= 0) return (low: 0, high: 0, observed: false);
     final pending = max(0, totalBlocks - completedBlocks);
     final spent = usage.accountedTokens;
-    if (pending == 0) {
+    if (pending == 0 && !reserveFullAuxiliary) {
       return (
         low: spent,
         high: spent + usage.nextRequestTokens,
@@ -292,17 +295,19 @@ class TranslationRunEstimate {
     final projected = observed
         ? observedBody * pending / apiTranslatedBlocks
         : 0.0;
+    // Cached text can still participate in review and style work.
+    final auxiliaryRatio = reserveFullAuxiliary ? 1.0 : remainingRatio;
     final int auxiliaryHigh =
         (styleEnabled
             ? (selectedChapters *
-                      remainingRatio *
+                      auxiliaryRatio *
                       (tokenSavingMode ? 250 : 550))
                   .ceil()
             : 0) +
         (reviewEnabled
             ? min(
                 reviewBudget,
-                (estimatedInputTokens * remainingRatio * 1.2).ceil(),
+                (estimatedInputTokens * auxiliaryRatio * 1.2).ceil(),
               )
             : 0);
     final low =

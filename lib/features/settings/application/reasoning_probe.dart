@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import '../../translation/domain/models/translation_config.dart';
 
+enum ProbeInputProblem { address, key, model, proxy }
+
 /// For undocumented gateways these are hypotheses, never saved model rules.
 enum ProbeDialect {
   effort,

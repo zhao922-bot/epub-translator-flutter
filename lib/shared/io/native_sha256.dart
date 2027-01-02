@@ -137,20 +137,53 @@ final class NativeSha256Prefix implements Finalizable {
     }
   }
 
+  // Keep the digest and suffix in disjoint regions. This synchronous method
+  // never shares its scratch space across isolates or with Rust after return.
+  static final _releaseBuffer = NativeFinalizer(malloc.nativeFree);
+  static const _digestBytes = 32;
+  Pointer<Uint8> _buffer = nullptr;
+  late Uint8List _suffix;
+  late Uint8List _output;
+  int _capacity = 0;
+
+  void _reserve(int length) {
+    var next = 512;
+    while (next < length) {
+      next *= 2;
+    }
+    final bytes = next + _digestBytes;
+    final buffer = malloc<Uint8>(bytes);
+    if (_buffer != nullptr) {
+      _releaseBuffer.detach(this);
+      malloc.free(_buffer);
+    }
+    _releaseBuffer.attach(
+      this,
+      buffer.cast(),
+      detach: this,
+      externalSize: bytes,
+    );
+    _buffer = buffer;
+    _output = buffer.asTypedList(_digestBytes);
+    _suffix = (buffer + _digestBytes).asTypedList(next);
+    _capacity = next;
+  }
+
   String? digest(Uint8List tail) {
     if (tail.length > maxBytes) return null;
-    const size = 32;
-    final buffer = malloc<Uint8>(tail.length + size);
-    try {
-      buffer.asTypedList(tail.length).setAll(0, tail);
-      final output = buffer + tail.length;
-      if (_api.hash(_handle, buffer, tail.length, output, size) != 1) {
-        return null;
-      }
-      return Digest(output.asTypedList(size)).toString();
-    } finally {
-      malloc.free(buffer);
+    if (_buffer == nullptr || tail.length > _capacity) _reserve(tail.length);
+    _suffix.setAll(0, tail);
+    if (_api.hash(
+          _handle,
+          _buffer + _digestBytes,
+          tail.length,
+          _buffer,
+          _digestBytes,
+        ) !=
+        1) {
+      return null;
     }
+    return Digest(_output).toString();
   }
 }
 

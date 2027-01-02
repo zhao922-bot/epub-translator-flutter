@@ -7,6 +7,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test(
+    'glossary picker handles an unregistered channel or another platform',
+    () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      expect(await NativePlatformBridge.pickGlossaryPath(), isNull);
+    },
+  );
+
   test('decodes Windows dialog output as UTF-8 for Unicode paths', () {
     const String selectedPath =
         r'C:\Users\Yang\Desktop\薬屋のひとりごと 15 (日向夏 ,しのとうこ) (z-library.sk, 1lib.sk, z-lib.sk).epub';

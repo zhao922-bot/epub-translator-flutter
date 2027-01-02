@@ -7,6 +7,8 @@ import '../../../../shared/localization/review_strings.dart';
 import '../../../../shared/platform/platform_utils.dart';
 import '../../../translation/application/edition_service.dart';
 import '../../../translation/application/translation_dashboard_controller.dart';
+import '../../../translation/domain/models/translation_job.dart';
+import '../../../translation/presentation/pages/translation_review_page.dart';
 import 'editions_strings.dart';
 
 class EditionsButton extends ConsumerWidget {
@@ -29,6 +31,11 @@ void showEditions(BuildContext context, AppStrings strings) {
     context: context,
     builder: (_) => EditionsDialog(
       strings: strings,
+      removeMissing: const EditionStore().removeMissing,
+      findJob: (e) {
+        final state = container.read(translationDashboardProvider);
+        return e.reviewJob([?state.job, ...state.jobHistory]);
+      },
       load: () {
         final state = container.read(translationDashboardProvider);
         return const EditionStore().load([?state.job, ...state.jobHistory]);
@@ -38,10 +45,18 @@ void showEditions(BuildContext context, AppStrings strings) {
 }
 
 class EditionsDialog extends StatefulWidget {
-  const EditionsDialog({super.key, required this.strings, required this.load});
+  const EditionsDialog({
+    super.key,
+    required this.strings,
+    required this.load,
+    this.removeMissing,
+    this.findJob,
+  });
 
   final AppStrings strings;
   final Future<List<Edition>> Function() load;
+  final Future<int> Function(Iterable<Edition>)? removeMissing;
+  final TranslationJob? Function(Edition)? findJob;
 
   @override
   State<EditionsDialog> createState() => _EditionsDialogState();
@@ -51,6 +66,50 @@ class _EditionsDialogState extends State<EditionsDialog> {
   late Future<List<Edition>> _load = widget.load();
   final _searchController = TextEditingController();
   String _query = '';
+
+  bool _cleaning = false;
+  Future<void> _remove([Edition? one]) async {
+    if (_cleaning || widget.removeMissing == null) return;
+    final s = widget.strings;
+    setState(() => _cleaning = true);
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          scrollable: true,
+          title: Text(one == null ? s.clearMissingEditions : s.removeEdition),
+          content: Text(s.missingEditionsHelp),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(MaterialLocalizations.of(ctx).cancelButtonLabel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(MaterialLocalizations.of(ctx).okButtonLabel),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      final records = one == null ? await _load : [one];
+      if (!mounted) return;
+      final count = await widget.removeMissing!(records);
+      if (!mounted) return;
+      setState(() => _load = widget.load());
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(s.removedEditions(count))));
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(s.editionsLoadFailed)));
+      }
+    } finally {
+      if (mounted) setState(() => _cleaning = false);
+    }
+  }
 
   @override
   void dispose() {
@@ -78,6 +137,12 @@ class _EditionsDialogState extends State<EditionsDialog> {
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
                   ),
+                  if (widget.removeMissing != null)
+                    IconButton(
+                      tooltip: strings.clearMissingEditions,
+                      icon: const Icon(Icons.cleaning_services_outlined),
+                      onPressed: _cleaning ? null : () => _remove(),
+                    ),
                   IconButton(
                     tooltip: strings.editionsRefreshTooltip,
                     onPressed: () {
@@ -182,6 +247,12 @@ class _EditionsDialogState extends State<EditionsDialog> {
                                       _EditionCard(
                                         key: ObjectKey(edition),
                                         edition: edition,
+                                        onRemove:
+                                            _cleaning ||
+                                                widget.removeMissing == null
+                                            ? null
+                                            : () => _remove(edition),
+                                        job: widget.findJob?.call(edition),
                                         strings: strings,
                                       ),
                                     ],
@@ -202,7 +273,15 @@ class _EditionsDialogState extends State<EditionsDialog> {
 }
 
 class _EditionCard extends StatefulWidget {
-  const _EditionCard({super.key, required this.edition, required this.strings});
+  const _EditionCard({
+    super.key,
+    required this.edition,
+    required this.strings,
+    this.onRemove,
+    this.job,
+  });
+  final VoidCallback? onRemove;
+  final TranslationJob? job;
   final Edition edition;
   final AppStrings strings;
 
@@ -214,7 +293,7 @@ class _EditionCardState extends State<_EditionCard> {
   late Future<EditionStatus> _status = widget.edition.status();
   bool _opening = false, _failed = false;
 
-  Future<void> _open() async {
+  Future<void> _open({bool reveal = false, TranslationJob? review}) async {
     if (_opening) return;
     setState(() {
       _opening = true;
@@ -225,7 +304,17 @@ class _EditionCardState extends State<_EditionCard> {
       if (!mounted) return;
       if (status == EditionStatus.present ||
           status == EditionStatus.unverified) {
-        await openEditionFile(widget.edition.outputPath);
+        if (review != null) {
+          await TranslationReviewPage.open(
+            context,
+            jobId: review.id,
+            reportPath: review.qualityReportPath!,
+            outputPath: review.outputPath,
+            isChinese: widget.strings.isChinese,
+          );
+        } else {
+          await openEditionFile(widget.edition.outputPath, reveal: reveal);
+        }
       } else {
         _status = Future.value(status);
       }
@@ -296,6 +385,34 @@ class _EditionCardState extends State<_EditionCard> {
                       Text(
                         s.reviewOpenFailed,
                         style: TextStyle(color: theme.colorScheme.error),
+                      ),
+                    if (status == EditionStatus.missing &&
+                        widget.onRemove != null)
+                      TextButton(
+                        onPressed: widget.onRemove,
+                        child: Text(s.removeEdition),
+                      ),
+                    if (status == EditionStatus.present ||
+                        status == EditionStatus.unverified)
+                      Wrap(
+                        children: [
+                          if (PlatformUtils.isWindows)
+                            TextButton.icon(
+                              onPressed: _opening
+                                  ? null
+                                  : () => _open(reveal: true),
+                              icon: const Icon(Icons.folder_open),
+                              label: Text(s.revealEdition),
+                            ),
+                          if (widget.job case final job?)
+                            TextButton.icon(
+                              onPressed: _opening
+                                  ? null
+                                  : () => _open(review: job),
+                              icon: const Icon(Icons.fact_check_outlined),
+                              label: Text(s.reviewEdition),
+                            ),
+                        ],
                       ),
                     if (status == EditionStatus.present ||
                         status == EditionStatus.unverified)

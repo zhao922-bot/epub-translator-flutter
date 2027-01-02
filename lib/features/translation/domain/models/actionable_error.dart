@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 
 import 'api_billing.dart';
+import '../../../../shared/localization/task_status_strings.dart';
 
 /// User-facing error with a primary recovery action.
 class ActionableError {
@@ -93,12 +94,9 @@ class ActionableErrorFactory {
   /// dismiss-only action.
   static ActionableError _encodingUnsupported(bool isChinese) {
     return ActionableError(
-      title: isChinese ? '编码不受支持' : 'Unsupported encoding',
-      message: isChinese
-          ? '该 EPUB 声明了非 UTF-8 编码（如 GBK），请先转码为 UTF-8 后再导入。'
-          : 'This EPUB declares a non-UTF-8 encoding (e.g. GBK). '
-                'Convert it to UTF-8 before importing.',
-      actionLabel: isChinese ? '知道了' : 'Dismiss',
+      title: TaskStatusStrings(isChinese).encodingIssue,
+      message: TaskStatusStrings(isChinese).encodingHint,
+      actionLabel: TaskStatusStrings(isChinese).dismiss,
       actionKind: ActionableErrorKind.dismiss,
     );
   }
@@ -177,33 +175,33 @@ class ActionableErrorFactory {
   ) {
     return switch (kind) {
       ActionableErrorKind.openSettings => ActionableError(
-        title: isChinese ? 'API 配置问题' : 'API configuration issue',
+        title: TaskStatusStrings(isChinese).configIssue,
         message: message,
-        actionLabel: isChinese ? '打开设置' : 'Open settings',
+        actionLabel: TaskStatusStrings(isChinese).settings,
         actionKind: ActionableErrorKind.openSettings,
       ),
       ActionableErrorKind.reduceConcurrency => ActionableError(
-        title: isChinese ? '触发限流' : 'Rate limited',
+        title: TaskStatusStrings(isChinese).rateLimited,
         message: message,
-        actionLabel: isChinese ? '降低并发' : 'Reduce concurrency',
+        actionLabel: TaskStatusStrings(isChinese).reduceConcurrency,
         actionKind: ActionableErrorKind.reduceConcurrency,
       ),
       ActionableErrorKind.retryInspection => ActionableError(
-        title: isChinese ? '检查失败' : 'Inspection failed',
+        title: TaskStatusStrings(isChinese).inspectionIssue,
         message: message,
-        actionLabel: isChinese ? '重新检查' : 'Inspect again',
+        actionLabel: TaskStatusStrings(isChinese).inspectAgain,
         actionKind: ActionableErrorKind.retryInspection,
       ),
       ActionableErrorKind.retryTranslation => ActionableError(
-        title: isChinese ? '翻译中断' : 'Translation interrupted',
+        title: TaskStatusStrings(isChinese).interrupted,
         message: message,
-        actionLabel: isChinese ? '继续翻译' : 'Resume translation',
+        actionLabel: TaskStatusStrings(isChinese).resumeTranslation,
         actionKind: ActionableErrorKind.retryTranslation,
       ),
       ActionableErrorKind.dismiss => ActionableError(
-        title: isChinese ? '运行出错' : 'Run error',
+        title: TaskStatusStrings(isChinese).runError,
         message: message,
-        actionLabel: isChinese ? '知道了' : 'Dismiss',
+        actionLabel: TaskStatusStrings(isChinese).dismiss,
         actionKind: ActionableErrorKind.dismiss,
       ),
     };

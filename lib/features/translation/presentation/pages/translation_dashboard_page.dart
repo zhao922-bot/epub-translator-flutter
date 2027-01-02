@@ -13,7 +13,6 @@ import '../../application/translation_dashboard_controller.dart';
 import '../../domain/models/actionable_error.dart';
 import '../../domain/models/translation_job.dart';
 import '../../domain/models/translation_style_profile.dart';
-import '../../domain/models/translation_token_usage.dart';
 import '../widgets/batch_queue_panel.dart';
 import '../widgets/book_token_budget_dialog.dart';
 import '../widgets/translation_inputs.dart';
@@ -25,6 +24,7 @@ import '../widgets/workbench_chapters.dart';
 import '../widgets/translation_style_profile_card.dart';
 import '../widgets/translation_workflow_steps.dart';
 import '../workbench_strings.dart';
+import '../../../../shared/localization/review_action_strings.dart';
 
 /// Window drop is handled globally by [AppShell] so imports work on any page.
 ///
@@ -278,16 +278,16 @@ class _DashboardOverview extends ConsumerWidget {
                 icon: Icon(overview.paused ? Icons.play_arrow : Icons.pause),
                 label: Text(
                   overview.paused
-                      ? (strings.isChinese ? '继续翻译' : 'Resume translation')
-                      : (strings.isChinese ? '暂停翻译' : 'Pause translation'),
+                      ? (ReviewActionStrings(
+                          strings.isChinese,
+                        ).resumeTranslation)
+                      : (ReviewActionStrings(
+                          strings.isChinese,
+                        ).pauseTranslation),
                 ),
               ),
               if (overview.paused)
-                Text(
-                  strings.isChinese
-                      ? '已暂停新请求。已发出的请求会正常结算，请保持应用运行。'
-                      : 'New requests paused. Pending requests can finish. Keep the app open.',
-                ),
+                Text(ReviewActionStrings(strings.isChinese).pausing),
             ],
           ),
           const SizedBox(height: 8),
@@ -311,14 +311,14 @@ class _DashboardOverview extends ConsumerWidget {
           maxBookTokens: overview.maxBookTokens,
           onResumeBudgetPaused:
               job?.isBudgetPaused == true &&
-                  job?.apiUsage['batchBudgetPaused'] != true &&
+                  job?.apiUsage.batchBudgetPaused != true &&
                   !overview.isRunActive
               ? () async {
                   final tokens = await askBookBudgetForResume(
                     context: context,
                     strings: strings,
                     currentBudget: overview.maxBookTokens,
-                    usage: TranslationTokenUsage(job!.apiUsage),
+                    usage: job!.apiUsage.tokens,
                   );
                   if (tokens == null || !context.mounted) return;
                   if (!await settingsController.setMaxBookTokens(tokens)) {
@@ -418,7 +418,7 @@ class _DashboardInputs extends ConsumerWidget {
     final inspected = inputs.inspectedChapters.isNotEmpty;
     final zh = strings.isChinese;
     final recheckLabel = inputs.styleEnabled
-        ? (zh ? '重新本地检查' : 'Re-inspect locally')
+        ? (ReviewActionStrings(zh).inspectAgain)
         : strings.reinspectEpub;
     Future<void> recheck() async {
       FocusScope.of(context).unfocus();
@@ -432,11 +432,7 @@ class _DashboardInputs extends ConsumerWidget {
           context: context,
           builder: (ctx) => AlertDialog(
             title: Text(recheckLabel),
-            content: Text(
-              zh
-                  ? '重新检查会重置选章和已编辑的风格档案。已有译本和缓存会保留。'
-                  : 'Inspecting again resets your chapter selection and edited style. Existing EPUBs and cache are kept.',
-            ),
+            content: Text(ReviewActionStrings(zh).inspectReset),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(ctx, false),
@@ -559,18 +555,15 @@ class _DashboardInputs extends ConsumerWidget {
                   child: Semantics(
                     liveRegion: true,
                     child: Text(switch (inputs.draft) {
-                      ChapterDraftStatus.restored =>
-                        zh
-                            ? '已恢复这本书的上次选章。'
-                            : 'Restored your last chapter selection for this book.',
-                      ChapterDraftStatus.changed =>
-                        zh
-                            ? '书籍或目录有变化，未沿用旧的选章和风格。请重新确认。'
-                            : 'The book or its chapters changed. Review the new selection and style before continuing.',
-                      ChapterDraftStatus.saveFailed =>
-                        zh
-                            ? '本次选章已生效，但未能保存到本机。'
-                            : 'Selection applied, but it could not be saved locally.',
+                      ChapterDraftStatus.restored => ReviewActionStrings(
+                        zh,
+                      ).selectionRestored,
+                      ChapterDraftStatus.changed => ReviewActionStrings(
+                        zh,
+                      ).selectionStale,
+                      ChapterDraftStatus.saveFailed => ReviewActionStrings(
+                        zh,
+                      ).selectionSaveFailed,
                       ChapterDraftStatus.none => '',
                     }),
                   ),
@@ -726,9 +719,7 @@ class _DashboardStyleProfile extends ConsumerWidget {
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: Text(
-              strings.isChinese
-                  ? '自动生成风格会调用 API，可能产生费用。也可手动填写。'
-                  : 'Generating a style profile uses the API and may incur charges. You can also fill it in manually.',
+              ReviewActionStrings(strings.isChinese).styleUsesApi,
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),

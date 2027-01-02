@@ -11,6 +11,7 @@ import 'package:epub_translator_flutter/features/translation/infrastructure/edit
 import 'package:epub_translator_flutter/features/translation/infrastructure/translation_review_store.dart';
 import 'package:epub_translator_flutter/shared/localization/app_strings.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodCall, MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as path;
 
@@ -43,6 +44,109 @@ void main() {
     job,
     bilingual: bilingual,
     targetLanguage: 'Chinese',
+  );
+
+  test(
+    'review links normalize both paths but retain fingerprint and source checks',
+    () async {
+      File(output).writeAsStringSync('book');
+      expect(await record(), isTrue);
+      final edition = (await store.load()).single;
+      final report = job.copyWith(
+        qualityReportPath: '$output.quality.json',
+        outputSha256: edition.fingerprint,
+      );
+      final equivalent = report.copyWith(
+        inputPath: path.join(temp.path, '.', 'source.epub'),
+        outputPath: path.join(temp.path, '.', path.basename(output)),
+      );
+      expect(edition.reviewJob([equivalent]), same(equivalent));
+      expect(
+        edition.reviewJob([
+          report.copyWith(inputPath: '${job.inputPath}.other'),
+          report.copyWith(outputPath: '$output.other'),
+          report.copyWith(outputSha256: 'different'),
+          report.copyWith(qualityReportPath: null),
+        ]),
+        isNull,
+      );
+      final mixed = report.copyWith(
+        inputPath: job.inputPath.toUpperCase().replaceAll('\\', '/'),
+        outputPath: output.toUpperCase().replaceAll('\\', '/'),
+      );
+      expect(
+        edition.reviewJob([mixed]),
+        Platform.isWindows ? same(mixed) : isNull,
+      );
+    },
+  );
+
+  test(
+    'Windows reveals the entire comma-containing EPUB path via Shell',
+    () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      const channel = MethodChannel('epub_translator/windows_native');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final folder = Directory(path.join(temp.path, 'Books,2027'))
+        ..createSync();
+      final file = File(path.join(folder.path, 'Author,Name中文.epub'))
+        ..writeAsStringSync('book');
+      await openEditionFile(file.path, reveal: true);
+      expect(calls.single.method, 'revealEdition');
+      expect(calls.single.arguments, {'path': file.path});
+      await expectLater(
+        openEditionFile('${file.path}.exe', reveal: true),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(calls, hasLength(1));
+      messenger.setMockMethodCallHandler(channel, (call) async => false);
+      await expectLater(
+        openEditionFile(file.path, reveal: true),
+        throwsA(isA<FileSystemException>()),
+      );
+    },
+    skip: !Platform.isWindows,
+  );
+
+  test(
+    'edited catalogue content is rejected even after a cached read',
+    () async {
+      File(output).writeAsStringSync('original');
+      expect(await record(), isTrue);
+      expect(await store.load(), hasLength(1));
+      final recordFile = index.listSync().whereType<File>().single;
+      final text = recordFile.readAsStringSync();
+      recordFile.writeAsStringSync(text.replaceFirst('{', '{ '));
+      expect(await store.load(), isEmpty);
+      recordFile.writeAsStringSync(text);
+      expect(await store.load(), hasLength(1));
+    },
+  );
+
+  test(
+    'clearing missing records preserves reports, history and restored identities',
+    () async {
+      final file = File(output)..writeAsStringSync('original');
+      final report = File('$output.quality.json')..writeAsStringSync('report');
+      expect(await record(), isTrue);
+      final editions = await store.load([job]);
+      expect(await store.removeMissing(editions), 0);
+      file.deleteSync();
+      expect(await store.removeMissing(editions), 1);
+      expect(await store.load([job]), isEmpty);
+      expect(report.readAsStringSync(), 'report');
+      file.writeAsStringSync('different');
+      final restored = (await store.load([job])).single;
+      expect(await restored.status(verify: true), EditionStatus.changed);
+      expect(await store.removeMissing([restored]), 0);
+    },
   );
 
   test(

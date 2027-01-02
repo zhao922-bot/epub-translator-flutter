@@ -31,7 +31,7 @@ class _TitleRetentionApi extends TranslationApiClient {
     if (system.startsWith('Translate the book title')) {
       reply = '书名';
     } else {
-      Map? payload;
+      Map<dynamic, dynamic>? payload;
       try {
         final parsed = jsonDecode(user);
         if (parsed is Map) payload = parsed;

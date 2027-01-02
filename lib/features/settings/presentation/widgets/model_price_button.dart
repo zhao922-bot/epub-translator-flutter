@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../shared/localization/app_strings.dart';
 import '../../../translation/domain/models/model_pricing.dart';
 import '../../application/settings_controller.dart';
+import '../../../../shared/localization/model_setup_strings.dart';
 
 class ModelPriceButton extends ConsumerWidget {
   const ModelPriceButton({super.key, required this.enabled});
@@ -14,7 +15,7 @@ class ModelPriceButton extends ConsumerWidget {
     final zh = ref.watch(appStringsProvider).isChinese;
     final config = ref.watch(settingsProvider);
     final price = config.pricing;
-    final label = zh ? '模型单价' : 'Model prices';
+    final label = ModelSetupStrings(zh).prices;
     return TextButton.icon(
       icon: const Icon(Icons.payments_outlined),
       label: Text(
@@ -49,11 +50,7 @@ Future<void> editCurrentModelPrice(BuildContext context, WidgetRef ref) async {
       .setModelPrice(config.pricingKey, result.price);
   if (!saved && context.mounted) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          zh ? '模型单价保存失败，请重试。' : 'Could not save model prices. Please retry.',
-        ),
-      ),
+      SnackBar(content: Text(ModelSetupStrings(zh).pricesSaveFailed)),
     );
   }
 }
@@ -83,9 +80,7 @@ class _PriceDialogState extends State<_PriceDialog> {
   @override
   Widget build(BuildContext context) {
     final zh = widget.zh;
-    final labels = zh
-        ? ['输入', '输出', '缓存命中输入（可选）']
-        : ['Input', 'Output', 'Cached input (optional)'];
+    final labels = ModelSetupStrings(zh).pricesLabels;
     return AlertDialog(
       title: Text(widget.model),
       content: SingleChildScrollView(
@@ -94,11 +89,7 @@ class _PriceDialogState extends State<_PriceDialog> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                zh
-                    ? '填写每百万 Token 的价格。缓存单价留空时按输入价估算。仅供参考，以服务商账单为准。'
-                    : 'Prices per million tokens. Blank cached input uses the input rate. Estimates may differ from provider bills.',
-              ),
+              Text(ModelSetupStrings(zh).pricesHint),
               DropdownButtonFormField<String>(
                 initialValue: _currency,
                 items: [
@@ -122,9 +113,7 @@ class _PriceDialogState extends State<_PriceDialog> {
                     final rate = double.tryParse(value);
                     return ModelPricing.validRate(rate)
                         ? null
-                        : (zh
-                              ? '请输入 0 到 10 亿之间的有效价格'
-                              : 'Enter a price from 0 to 1 billion');
+                        : (ModelSetupStrings(zh).pricesInvalid);
                   },
                   onSaved: (raw) =>
                       _rates[i] = double.tryParse(raw?.trim() ?? ''),
@@ -138,11 +127,11 @@ class _PriceDialogState extends State<_PriceDialog> {
           TextButton(
             onPressed: () =>
                 Navigator.pop(context, (price: null as ModelPricing?)),
-            child: Text(zh ? '清除单价' : 'Clear prices'),
+            child: Text(ModelSetupStrings(zh).clearPrices),
           ),
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: Text(zh ? '取消' : 'Cancel'),
+          child: Text(ModelSetupStrings(zh).cancel),
         ),
         FilledButton(
           onPressed: () {
@@ -157,7 +146,7 @@ class _PriceDialogState extends State<_PriceDialog> {
               ),
             ));
           },
-          child: Text(zh ? '保存' : 'Save'),
+          child: Text(ModelSetupStrings(zh).save),
         ),
       ],
     );

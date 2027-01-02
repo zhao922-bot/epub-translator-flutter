@@ -1,7 +1,13 @@
+// Use the SDK's distinct, owning PIDLIST_ABSOLUTE type for shell items.
+#ifndef STRICT_TYPED_ITEMIDS
+#define STRICT_TYPED_ITEMIDS
+#endif
+
 #include "windows_platform_bridge.h"
 
 #include <dpapi.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <shobjidl.h>
 #include <wincrypt.h>
 #include <wrl/client.h>
@@ -197,15 +203,16 @@ bool PickEpubFiles(HWND owner, flutter::EncodableList* paths,
   return true;
 }
 
-bool OpenFileOrFolderDialog(HWND owner, bool pick_folder,
+bool OpenFileOrFolderDialog(HWND owner, bool pick_folder, bool glossary,
                             std::wstring* out_path, bool* out_cancelled,
                             std::string* out_error) {
   *out_cancelled = false;
-  IFileOpenDialog* dialog = nullptr;
+  using Microsoft::WRL::ComPtr;
+  ComPtr<IFileOpenDialog> dialog;
   HRESULT hr = ::CoCreateInstance(CLSID_FileOpenDialog, nullptr,
                                   CLSCTX_INPROC_SERVER,
-                                  IID_PPV_ARGS(&dialog));
-  if (FAILED(hr) || dialog == nullptr) {
+                                  IID_PPV_ARGS(dialog.GetAddressOf()));
+  if (FAILED(hr) || !dialog) {
     *out_error = FormatHResultError("CoCreateInstance(FileOpenDialog) failed", hr);
     return false;
   }
@@ -219,37 +226,35 @@ bool OpenFileOrFolderDialog(HWND owner, bool pick_folder,
     } else {
       options |= FOS_FILEMUSTEXIST;
     }
-    dialog->SetOptions(options);
+    hr = dialog->SetOptions(options);
   }
-
-  if (pick_folder) {
-    dialog->SetTitle(L"Choose output directory");
-  } else {
-    dialog->SetTitle(L"Choose EPUB");
-    const COMDLG_FILTERSPEC filters[] = {
-        {L"EPUB files (*.epub)", L"*.epub"},
-        {L"All files (*.*)", L"*.*"},
-    };
-    dialog->SetFileTypes(2, filters);
-    dialog->SetFileTypeIndex(1);
-    dialog->SetDefaultExtension(L"epub");
+  // Use the native shell title in the system language.
+  if (SUCCEEDED(hr) && !pick_folder) {
+    const COMDLG_FILTERSPEC filter = glossary
+        ? COMDLG_FILTERSPEC{L"TXT / TSV / JSON", L"*.txt;*.tsv;*.json"}
+        : COMDLG_FILTERSPEC{L"EPUB (*.epub)", L"*.epub"};
+    hr = dialog->SetFileTypes(1, &filter);
+    if (SUCCEEDED(hr) && !glossary) {
+      hr = dialog->SetDefaultExtension(L"epub");
+    }
+  }
+  if (FAILED(hr)) {
+    *out_error = FormatHResultError("File dialog options failed", hr);
+    return false;
   }
 
   hr = dialog->Show(owner);
   if (hr == HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
-    dialog->Release();
     *out_cancelled = true;
     return true;
   }
   if (FAILED(hr)) {
-    dialog->Release();
     *out_error = FormatHResultError("IFileOpenDialog::Show failed", hr);
     return false;
   }
 
-  IShellItem* item = nullptr;
-  hr = dialog->GetResult(&item);
-  dialog->Release();
+  ComPtr<IShellItem> item;
+  hr = dialog->GetResult(item.GetAddressOf());
   if (FAILED(hr) || item == nullptr) {
     *out_error = FormatHResultError("IFileOpenDialog::GetResult failed", hr);
     return false;
@@ -257,14 +262,13 @@ bool OpenFileOrFolderDialog(HWND owner, bool pick_folder,
 
   PWSTR file_path = nullptr;
   hr = item->GetDisplayName(SIGDN_FILESYSPATH, &file_path);
-  item->Release();
+  std::unique_ptr<wchar_t, decltype(&::CoTaskMemFree)> owned(file_path, &::CoTaskMemFree);
   if (FAILED(hr) || file_path == nullptr) {
     *out_error = FormatHResultError("IShellItem::GetDisplayName failed", hr);
     return false;
   }
 
-  *out_path = file_path;
-  ::CoTaskMemFree(file_path);
+  *out_path = owned.get();
   return true;
 }
 
@@ -413,6 +417,39 @@ void WindowsPlatformBridge::HandleMethodCall(
     return;
   }
 
+  if (method == "revealEdition") {
+    const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
+    const std::string* path = nullptr;
+    if (args != nullptr) {
+      const auto it = args->find(flutter::EncodableValue("path"));
+      if (it != args->end()) {
+        path = std::get_if<std::string>(&it->second);
+      }
+    }
+    if (path == nullptr || path->empty() ||
+        path->find('\0') != std::string::npos) {
+      result->Error("INVALID_ARGS", "Missing or invalid file path");
+      return;
+    }
+
+    // The runner's OLE apartment owns this call. Pass an absolute shell
+    // identifier so commas in names never reach Explorer's option parser.
+    PIDLIST_ABSOLUTE raw = nullptr;
+    HRESULT hr = ::SHParseDisplayName(Utf8ToWide(*path).c_str(), nullptr,
+                                      &raw, 0, nullptr);
+    std::unique_ptr<ITEMIDLIST_ABSOLUTE, decltype(&::CoTaskMemFree)> item(
+        raw, &::CoTaskMemFree);
+    if (SUCCEEDED(hr) && item) {
+      hr = ::SHOpenFolderAndSelectItems(item.get(), 0, nullptr, 0);
+    }
+    if (FAILED(hr) || !item) {
+      result->Error("REVEAL_FAILED", FormatHResultError("Select file", hr));
+      return;
+    }
+    result->Success(flutter::EncodableValue(true));
+    return;
+  }
+
   if (method == "pickEpubFiles") {
     flutter::EncodableList paths;
     std::string error;
@@ -424,13 +461,14 @@ void WindowsPlatformBridge::HandleMethodCall(
     return;
   }
 
-  if (method == "pickEpubFile" || method == "pickDirectory") {
+  if (method == "pickEpubFile" || method == "pickDirectory" ||
+      method == "pickGlossary") {
     std::wstring selected_path;
     bool cancelled = false;
     std::string error;
     const bool pick_folder = (method == "pickDirectory");
-    if (!OpenFileOrFolderDialog(hwnd_, pick_folder, &selected_path, &cancelled,
-                                &error)) {
+    if (!OpenFileOrFolderDialog(hwnd_, pick_folder, method == "pickGlossary",
+                                &selected_path, &cancelled, &error)) {
       result->Error("DIALOG_FAILED", error);
       return;
     }

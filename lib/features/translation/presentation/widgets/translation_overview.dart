@@ -13,6 +13,7 @@ import '../pages/translation_review_page.dart';
 import '../workbench_strings.dart';
 import 'translation_run_details.dart';
 import 'translation_runtime_progress.dart';
+import '../../../../shared/localization/translation_progress_strings.dart';
 
 class TranslationOverview extends StatelessWidget {
   const TranslationOverview({
@@ -105,9 +106,9 @@ class TranslationOverview extends StatelessWidget {
         job!.totalBlocks,
       );
     } else if (stopped) {
-      progressTitle = strings.isChinese
-          ? '可先检查本地缓存，再继续翻译。'
-          : 'Check local cache before continuing to see what can be reused.';
+      progressTitle = TranslationProgressStrings(
+        strings.isChinese,
+      ).checkBeforeResume;
     } else if (canExport) {
       progressTitle = strings.processedBlocks(
         job!.completedBlocks,
@@ -267,10 +268,10 @@ class TranslationOverview extends StatelessWidget {
             Semantics(
               liveRegion: true,
               child: Text(
-                job?.apiUsage['batchBudgetPaused'] == true
-                    ? (strings.isChinese
-                          ? '队列剩余额度不足，请在批量翻译中调整队列上限。'
-                          : 'Insufficient queue budget. Adjust the limit under Batch translation.')
+                job?.apiUsage.batchBudgetPaused == true
+                    ? (TranslationProgressStrings(
+                        strings.isChinese,
+                      ).insufficientBudget)
                     : strings.budgetPausedBody,
               ),
             ),

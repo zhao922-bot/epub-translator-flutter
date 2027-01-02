@@ -3,6 +3,11 @@ import '../../application/translation_dashboard_controller.dart';
 import '../../domain/models/translation_job.dart';
 
 extension BatchQueueStrings on AppStrings {
+  String get batchRetryOnly => isChinese ? '只重试这本书' : 'Retry this book only';
+  String get batchRetryWarning => isChinese
+      ? '将按当前设置重试这本书，可能产生 API 费用。其余书籍不会启动。'
+      : 'Retry this book with the current settings? API charges may apply. Other books will stay queued.';
+  String get batchOpenResult => isChinese ? '打开或分享译本' : 'Open or share edition';
   String get batchTitle => isChinese ? '批量翻译' : 'Batch translation';
   String get batchLimitUnlimited => isChinese ? '不限' : 'Unlimited';
   String get batchAddEpubs => isChinese ? '添加 EPUB' : 'Add EPUBs';

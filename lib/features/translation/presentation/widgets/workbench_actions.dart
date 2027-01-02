@@ -9,6 +9,7 @@ import '../../domain/models/translation_config.dart';
 import 'translation_preflight.dart';
 import 'trial_translation_button.dart';
 import 'workbench_chapters.dart';
+import '../../../../shared/localization/workbench_action_strings.dart';
 
 bool hasTranslationApi(TranslationConfig config) =>
     config.apiBaseUrl.trim().isNotEmpty &&
@@ -99,20 +100,18 @@ class WorkbenchActions extends ConsumerWidget {
         FilledButton(
           onPressed: () => start(analyze: false),
           child: Text(
-            autoStyle ? (zh ? '仅本地检查' : 'Inspect locally only') : s.inspectEpub,
+            autoStyle
+                ? (WorkbenchActionStrings(zh).inspectLocal)
+                : s.inspectEpub,
           ),
         ),
       );
       if (autoStyle) {
-        notice = zh
-            ? '本地检查不调用 API。分析风格会发送书摘，可能产生费用。'
-            : 'Local inspection stays on this device. Style analysis sends excerpts to your API provider and may incur charges.';
+        notice = WorkbenchActionStrings(zh).inspectionPrivacy;
         actions.add(
           TextButton(
             onPressed: () => start(analyze: true),
-            child: Text(
-              zh ? '检查并分析风格（API）' : 'Inspect and analyze style (API)',
-            ),
+            child: Text(WorkbenchActionStrings(zh).analyzeStyle),
           ),
         );
       }
@@ -121,7 +120,7 @@ class WorkbenchActions extends ConsumerWidget {
         FilledButton.icon(
           onPressed: choose,
           icon: const Icon(Icons.checklist_rounded),
-          label: Text(zh ? '选择章节' : 'Choose chapters'),
+          label: Text(WorkbenchActionStrings(zh).chooseChapters),
         ),
       );
     } else if (needsStyle) {
@@ -129,14 +128,12 @@ class WorkbenchActions extends ConsumerWidget {
         actions.add(
           FilledButton(
             onPressed: controller.confirmStyleProfile,
-            child: Text(zh ? '使用通用风格' : 'Use general style'),
+            child: Text(WorkbenchActionStrings(zh).generalStyle),
           ),
         );
-        notice = zh
-            ? '通用风格不用填写档案，也不会调用 API。'
-            : 'General style needs no form or API call.';
+        notice = WorkbenchActionStrings(zh).generalStyleHint;
       }
-      final label = Text(zh ? '查看并确认风格' : 'Review book style');
+      final label = Text(WorkbenchActionStrings(zh).reviewStyle);
       actions.add(
         data.profile.isEmpty
             ? TextButton(onPressed: onReviewStyle, child: label)
@@ -144,10 +141,8 @@ class WorkbenchActions extends ConsumerWidget {
       );
     }
     if (needsApi) {
-      notice = zh
-          ? '可在本机检查、选章和编辑风格。翻译前请设置 API 地址、密钥和模型。'
-          : 'Inspect, select chapters and edit the style locally. Set the API URL, key and model before translating.';
-      final label = Text(zh ? '配置 API' : 'Set up API');
+      notice = WorkbenchActionStrings(zh).inspectFirst;
+      final label = Text(WorkbenchActionStrings(zh).setupApi);
       void setup() => context.go('/settings');
       actions.add(
         actions.isEmpty
@@ -158,11 +153,7 @@ class WorkbenchActions extends ConsumerWidget {
     if (count > 0 && !needsStyle) {
       if (blocks > 0 && api && !data.retry) {
         actions.add(const TrialTranslationButton(compact: true));
-        notice = zh
-            ? '试译和翻译会发送内容，可能计费，计入本书预算。'
-            : enlarged
-            ? 'Both actions send text and may incur API fees.'
-            : 'Trial and translation send text to your provider and may count toward charges and your book budget.';
+        notice = WorkbenchActionStrings(zh).feeHint(enlarged);
       }
       actions.add(
         ListenableBuilder(
@@ -170,11 +161,11 @@ class WorkbenchActions extends ConsumerWidget {
           builder: (context, _) {
             final label = Text(
               controller.batch.waitingForStyle
-                  ? (zh ? '继续队列' : 'Resume queue')
+                  ? (WorkbenchActionStrings(zh).resumeQueue)
                   : data.resume
-                  ? (zh ? '继续翻译' : 'Continue translation')
+                  ? (WorkbenchActionStrings(zh).continueTranslation)
                   : data.done
-                  ? (zh ? '再次翻译' : 'Translate again')
+                  ? (WorkbenchActionStrings(zh).translateAgain)
                   : s.translateSelected,
             );
             // Allow restoration from cache, including without credentials.
@@ -191,9 +182,7 @@ class WorkbenchActions extends ConsumerWidget {
       );
     }
     if (data.retry) {
-      notice = zh
-          ? '已选仅本次补审。确认风格后开始翻译将补做未完成的复核，可能产生 API 费用。更改设置或章节选择会取消补审。'
-          : 'One-time review retry selected. After confirming the style, starting translation will retry incomplete reviews and may incur API charges. Changing settings or chapters cancels this retry.';
+      notice = WorkbenchActionStrings(zh).reviewRetry;
     }
 
     final summary = Column(
@@ -206,7 +195,9 @@ class WorkbenchActions extends ConsumerWidget {
               Expanded(
                 child: Text(
                   enlarged && !zh
-                      ? '$count/${data.chapters.length} ch · $blocks ${blocks == 1 ? 'block' : 'blocks'}'
+                      ? WorkbenchActionStrings(
+                          zh,
+                        ).compactSummary(count, data.chapters.length, blocks)
                       : s.chapterChecklistSummary(
                           count,
                           data.chapters.length,
@@ -228,14 +219,14 @@ class WorkbenchActions extends ConsumerWidget {
                 IconButton(
                   key: const ValueKey('workbench-choose-chapters'),
                   onPressed: choose,
-                  tooltip: zh ? '选择章节' : 'Choose chapters',
+                  tooltip: WorkbenchActionStrings(zh).chooseChapters,
                   icon: const Icon(Icons.checklist_rounded),
                 )
               else if (count > 0)
                 TextButton(
                   key: const ValueKey('workbench-choose-chapters'),
                   onPressed: choose,
-                  child: Text(zh ? '选择章节' : 'Choose chapters'),
+                  child: Text(WorkbenchActionStrings(zh).chooseChapters),
                 ),
             ],
           ),

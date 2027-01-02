@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:epub_translator_flutter/features/translation/domain/models/inspected_chapter.dart';
 import 'package:epub_translator_flutter/features/translation/domain/models/translation_run_estimate.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/cache_restoration_scanner.dart';
-import 'package:epub_translator_flutter/features/translation/infrastructure/epub/translation_batch_planner.dart';
+import 'package:epub_translator_flutter/features/translation/domain/planning/translation_batch_planner.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/translation_cache_store.dart';
 import 'package:epub_translator_flutter/shared/io/atomic_file_writer.dart';
 import 'package:flutter_test/flutter_test.dart';

@@ -8,31 +8,9 @@ import 'package:dio/dio.dart';
 import '../../../shared/security/sensitive_text.dart';
 import '../../translation/domain/models/translation_config.dart';
 import '../../translation/infrastructure/epub/translation_api_client.dart';
+import '../application/model_catalog_models.dart';
 
-class AvailableModel {
-  const AvailableModel(this.id, {this.effortInfo});
-  final String id;
-  final ModelEffortInfo? effortInfo;
-}
-
-/// Only these categories reach the UI. HTTP bodies, URLs, request headers
-/// and Dio exceptions can contain credentials echoed by a gateway.
-enum ModelCatalogError {
-  address,
-  missingKey,
-  credentials,
-  denied,
-  unsupported,
-  rateLimited,
-  server,
-  invalidResponse,
-  empty,
-  tooLarge,
-  timeout,
-  network,
-  proxy,
-  cancelled,
-}
+export '../application/model_catalog_models.dart';
 
 class ModelCatalog {
   const ModelCatalog({this.client = const TranslationApiClient()});

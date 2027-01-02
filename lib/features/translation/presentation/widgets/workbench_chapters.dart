@@ -7,6 +7,7 @@ import '../../../preview/presentation/widgets/chapter_checklist.dart';
 import '../../application/translation_dashboard_controller.dart';
 import '../../domain/models/chapter_selection_preset.dart';
 import '../../domain/models/inspected_chapter.dart';
+import '../../../../shared/localization/workbench_action_strings.dart';
 
 /// A sheet owns its edits until confirmation. The wide, always-visible
 /// checklist edits the active selection directly and refreshes the estimate.
@@ -157,9 +158,9 @@ class _WorkbenchChaptersState extends State<WorkbenchChapters> {
                     child: FilledButton(
                       onPressed: () => Navigator.pop(context, selection),
                       child: Text(
-                        strings.isChinese
-                            ? '确认 $count 章并返回'
-                            : 'Confirm $count ${count == 1 ? 'chapter' : 'chapters'}',
+                        WorkbenchActionStrings(
+                          strings.isChinese,
+                        ).confirmChapters(count),
                       ),
                     ),
                   ),

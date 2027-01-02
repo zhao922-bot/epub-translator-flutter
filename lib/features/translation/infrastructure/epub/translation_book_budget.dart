@@ -10,6 +10,7 @@ import 'package:win32/win32.dart' as win32;
 
 import '../../../../shared/io/atomic_file_writer.dart';
 import '../../domain/batch_budget.dart';
+import '../../domain/models/translation_token_usage.dart';
 import '../../domain/repositories/translation_repository.dart';
 import 'cancellation_listener.dart';
 import 'translation_api_metrics.dart';
@@ -114,7 +115,7 @@ class TranslationBookBudget {
   /// attempts already belong to the ledger and are attributed to this workflow.
   void includeStyleUsage(TranslationApiMetrics usage) => _runMetrics.add(usage);
 
-  Map<String, Object> get apiUsage => {
+  ApiUsage get apiUsage => ApiUsage({
     ..._runMetrics.toJson(),
     'chargedTokensEstimate': _metrics.chargedTokensEstimate,
     'estimatedUnreportedTokens': _metrics.estimatedUnreportedTokens,
@@ -125,7 +126,7 @@ class TranslationBookBudget {
     'maxBookTokens': maxTokens,
     if (_batchBudgetPaused) 'batchBudgetPaused': true,
     'nextRequestEstimatedTokens': _refusedTokens ?? 0,
-  };
+  });
 
   Future<TranslationBookReservation> reserve({
     required String kind,

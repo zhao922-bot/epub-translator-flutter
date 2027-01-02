@@ -5,7 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:epub_translator_flutter/features/translation/domain/models/inspected_chapter.dart';
 import 'package:epub_translator_flutter/features/translation/domain/models/translation_config.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/epub/epub_chapter_translator.dart';
-import 'package:epub_translator_flutter/features/translation/infrastructure/epub/footnote_batch_planner.dart';
+import 'package:epub_translator_flutter/features/translation/domain/planning/footnote_batch_planner.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Regression tests for the cross-file footnote translation path:

@@ -39,9 +39,9 @@ import 'chapter_source_restorer.dart';
 import 'chapter_source_spool.dart';
 import 'epub_source_guard.dart';
 import 'xhtml_html_compatibility.dart';
-import 'footnote_batch_planner.dart';
+import '../../domain/planning/footnote_batch_planner.dart';
 import 'protected_anchor_text_slots.dart';
-import 'epub_semantics.dart';
+import '../../domain/planning/epub_semantics.dart';
 import 'book_source_index.dart';
 import 'book_consistency_repair.dart';
 import 'epub_xml_characters.dart';
@@ -52,12 +52,13 @@ import 'review_text_patch.dart';
 import 'review_evidence_validator.dart';
 import 'semantic_source_analysis.dart';
 import 'cancellable_fingerprint.dart';
-import 'translation_batch_planner.dart';
+import '../../domain/planning/translation_batch_planner.dart';
 import 'translation_book_budget.dart';
 import 'translation_progress_persistence.dart';
 import 'translation_run_context.dart';
 import 'translation_work_queue.dart';
 import 'unchanged_prose_check.dart';
+import '../../../../shared/localization/translation_report_strings.dart';
 
 part 'epub_book_memory.dart';
 part 'epub_translation_strategy.dart';
@@ -74,6 +75,20 @@ part 'epub_translator_session.dart';
 part 'epub_translator_chapters.dart';
 part 'epub_translator_finalizer.dart';
 part 'epub_translator_helpers.dart';
+
+part 'strategy_body.dart';
+part 'strategy_single_block.dart';
+part 'strategy_footnotes.dart';
+part 'strategy_slot_batch.dart';
+part 'strategy_single_slot.dart';
+part 'strategy_instructions.dart';
+
+part 'book_memory_state.dart';
+part 'chapter_memory.dart';
+part 'book_memory_checkpoint.dart';
+part 'translation_request_budget.dart';
+
+part 'book_memory_sampling.dart';
 
 /// Orchestrates cache, book-memory, batch planning, and API translation.
 ///
@@ -710,18 +725,18 @@ class EpubChapterTranslator {
   static List<Map<String, String>> styleProfileSourceChaptersForTest(
     List<InspectedChapter> chapters,
   ) {
-    return _EpubBookMemory._styleProfileSourceChapters(chapters);
+    return _MemorySampling._styleProfileSourceChapters(chapters);
   }
 
   static bool hasRepresentativeStyleTextForTest(List<ExtractedBlock> blocks) =>
-      _EpubBookMemory._hasRepresentativeStyleText(blocks);
+      _MemorySampling._hasRepresentativeStyleText(blocks);
 
   static Future<List<Map<String, String>>>
   restoredStyleProfileSourceChaptersForTest(
     List<InspectedChapter> chapters, {
     required bool Function() isCancelled,
     void Function(int, int)? onProgress,
-  }) => _EpubBookMemory.restoredStyleProfileSourceChapters(
+  }) => _MemorySampling.restoredStyleProfileSourceChapters(
     chapters,
     isCancelled: isCancelled,
     onProgress: onProgress,

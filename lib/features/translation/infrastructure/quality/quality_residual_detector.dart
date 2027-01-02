@@ -1,4 +1,4 @@
-import '../glossary_index.dart';
+import '../../domain/planning/glossary_index.dart';
 import 'quality_residual_models.dart';
 
 /// Core text-level residual and locked-glossary detection routines.

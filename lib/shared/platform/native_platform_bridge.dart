@@ -179,7 +179,6 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding $false
 $OutputEncoding = $utf8NoBom
 $dialog = New-Object System.Windows.Forms.OpenFileDialog
 $dialog.Filter = 'EPUB files (*.epub)|*.epub|All files (*.*)|*.*'
-$dialog.Title = 'Choose EPUB'
 if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
   [Console]::Out.WriteLine($dialog.FileName)
 }
@@ -281,6 +280,34 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     return null;
   }
 
+  static Future<String?> pickGlossaryPath() async {
+    if (kIsWeb || !Platform.isWindows) return null;
+    final result = await _tryWindowsNative<String>('pickGlossary');
+    final file = result.value;
+    if (!result.handled || file == null || file.trim().isEmpty) return null;
+    return path.normalize(file);
+  }
+
+  static Future<void> revealEdition(String file) async {
+    if (kIsWeb || !Platform.isWindows) throw UnsupportedError('Windows only');
+    final result = await _tryWindowsNative<bool>('revealEdition', {
+      'path': file,
+    });
+    if (!result.handled || result.value != true) {
+      throw const FileSystemException('Could not select the EPUB in Explorer');
+    }
+  }
+
+  static Future<Map<String, Object?>?> importGlossary() =>
+      _androidChannel.invokeMapMethod<String, Object?>('importGlossary');
+
+  static Future<bool> exportGlossary(String name, Uint8List data) async =>
+      await _androidChannel.invokeMethod<bool>('exportGlossary', {
+        'name': name,
+        'data': data,
+      }) ??
+      false;
+
   static Future<bool> openSavedDownload(String location) async {
     if (kIsWeb || !Platform.isAndroid) return false;
     return await _androidChannel
@@ -310,29 +337,77 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     }
   }
 
-  static Future<String?> readSecret(String name) async {
-    if (!kIsWeb && Platform.isAndroid) {
-      return invokeAndroidSecret<String>('readSecret', {'name': name});
+  // Migration only. Never expose arbitrary legacy records to the caller.
+  static Future<String?> legacyProxy({bool retire = false}) async {
+    if (Platform.isAndroid) {
+      return invokeAndroidSecret<String>('legacyProxy', {'retire': retire});
+    }
+    if (!Platform.isWindows) return null;
+    final roaming = Platform.environment['APPDATA'];
+    if (roaming == null || !path.isAbsolute(roaming)) return null;
+    return migrateWindowsProxyStores(roaming, retire: retire);
+  }
+
+  @visibleForTesting
+  static Future<String?> migrateWindowsProxyStores(
+    String roaming, {
+    required bool retire,
+  }) async {
+    final files = [
+      for (final product in ['页渡 · FolioFerry', 'EPUB Translator'])
+        File(path.join(roaming, 'Yang', product, 'flutter_secure_storage.dat')),
+    ];
+    Future<String?> visit(File file) async {
+      if (!await file.exists()) return null;
+      return migrateWindowsProxy(
+        file,
+        retire: retire,
+        unprotect: (bytes) => _unprotectWindowsSecret(base64Encode(bytes)),
+      );
     }
 
-    if (!kIsWeb && Platform.isWindows) {
-      final File file = await _windowsSecretFile(name);
-      if (!await file.exists()) {
-        return null;
+    if (retire) {
+      // Both locations can exist after an upgrade. Visit both even if one
+      // cleanup fails, and propagate the error to the best-effort caller.
+      await Future.wait(files.map(visit));
+    } else {
+      // An unrelated settings map is not a proxy record. A decryption
+      // failure, however, must not silently reactivate an older credential.
+      for (final file in files) {
+        final value = await visit(file);
+        if (value != null && value.trim().isNotEmpty) return value;
       }
-      final String encrypted = (await file.readAsString()).trim();
-      if (encrypted.isEmpty) {
-        return null;
-      }
-      final nativeResult = await _tryWindowsNative<String>(
-        'unprotectSecret',
-        <String, Object?>{'encrypted': encrypted},
-      );
-      final String decrypted;
-      if (nativeResult.handled) {
-        decrypted = nativeResult.value ?? '';
-      } else {
-        decrypted = await _runWindowsSecretScript(r'''
+    }
+    return null;
+  }
+
+  @visibleForTesting
+  static Future<String?> migrateWindowsProxy(
+    File file, {
+    required bool retire,
+    required Future<String> Function(List<int>) unprotect,
+  }) async {
+    const key = 'http_proxy_authentication';
+    if (await file.length() > 1048576) throw const FormatException();
+    final bytes = await file.readAsBytes();
+    final decoded = jsonDecode(await unprotect(bytes)) as Map<String, dynamic>;
+    final value = decoded[key] as String?;
+    // Never delete a shared map or a concurrent replacement.
+    if (retire &&
+        value != null &&
+        decoded.length == 1 &&
+        listEquals(await file.readAsBytes(), bytes)) {
+      await file.delete();
+    }
+    return retire ? null : value;
+  }
+
+  static Future<String> _unprotectWindowsSecret(String encrypted) async {
+    final result = await _tryWindowsNative<String>('unprotectSecret', {
+      'encrypted': encrypted,
+    });
+    if (result.handled) return result.value ?? '';
+    return _runWindowsSecretScript(r'''
 $utf8NoBom = New-Object System.Text.UTF8Encoding $false
 [Console]::OutputEncoding = $utf8NoBom
 Add-Type -AssemblyName System.Security
@@ -349,7 +424,23 @@ $protected = [Convert]::FromBase64String($raw)
 $bytes = [System.Security.Cryptography.ProtectedData]::Unprotect($protected, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
 [Console]::Out.Write([System.Text.Encoding]::UTF8.GetString($bytes))
 ''', encrypted);
+  }
+
+  static Future<String?> readSecret(String name) async {
+    if (!kIsWeb && Platform.isAndroid) {
+      return invokeAndroidSecret<String>('readSecret', {'name': name});
+    }
+
+    if (!kIsWeb && Platform.isWindows) {
+      final File file = await _windowsSecretFile(name);
+      if (!await file.exists()) {
+        return null;
       }
+      final String encrypted = (await file.readAsString()).trim();
+      if (encrypted.isEmpty) {
+        return null;
+      }
+      final decrypted = await _unprotectWindowsSecret(encrypted);
       // Belt and braces: never let a stray BOM/whitespace prefix reach the
       // API key (a \uFEFF prefix would cause 401s on every request).
       final String clean = decrypted.trim();

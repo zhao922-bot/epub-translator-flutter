@@ -261,7 +261,8 @@ class _EpubSemanticReviewer {
     } else if (entry?['findings'] is List) {
       // Migrate the exact legacy glossary-message formats. Recompute checks
       // from evidence, never resurrect obsolete numeric/localized warnings.
-      for (final finding in (entry!['findings'] as List).whereType<Map>()) {
+      for (final finding
+          in (entry!['findings'] as List).whereType<Map<dynamic, dynamic>>()) {
         if (finding['code'] != 'glossary' || finding['detail'] is! String) {
           continue;
         }
@@ -478,7 +479,7 @@ class _EpubSemanticReviewer {
     return true;
   }
 
-  String? _pendingVerificationReason(Map suggestion) {
+  String? _pendingVerificationReason(Map<dynamic, dynamic> suggestion) {
     return switch (suggestion['autoApplication']) {
       null || 'verificationPending' => 'invalidResponse',
       'verificationBudgetLimit' => 'budgetLimit',
@@ -499,7 +500,7 @@ class _EpubSemanticReviewer {
     };
   }
 
-  void _setVerificationState(String key, Map suggestion) {
+  void _setVerificationState(String key, Map<dynamic, dynamic> suggestion) {
     final complete =
         owner._run.meaningAssessments[key]?['coverageComplete'] != false;
     if (!complete) return;
@@ -538,7 +539,9 @@ class _EpubSemanticReviewer {
     final knownTerms = <String, String>{};
     final glossary = batch.context.bookMemory?['glossary'];
     if (glossary is List) {
-      for (final term in glossary.whereType<Map>().take(128)) {
+      for (final term in glossary.whereType<Map<dynamic, dynamic>>().take(
+        128,
+      )) {
         if (term['source'] is String &&
             term['target'] is String &&
             (!config.autoApplyVerifiedCorrections ||
@@ -812,7 +815,7 @@ class _EpubSemanticReviewer {
           items = repaired.items;
           stageFailures = repaired.failures;
         }
-        final byId = <String, List<Map>>{};
+        final byId = <String, List<Map<dynamic, dynamic>>>{};
         for (final item in items) {
           if (item is Map &&
               item['id'] is String &&
@@ -1087,7 +1090,8 @@ class _EpubSemanticReviewer {
   /// One bounded repair for contradictory/malformed coverage. Healthy peers
   /// never get re-requested. A repaired proposal still passes all normal patch,
   /// evidence and independent-verification gates below.
-  Future<({List items, Map<String, String> failures})> _repairCoverage({
+  Future<({List<dynamic> items, Map<String, String> failures})>
+  _repairCoverage({
     required Dio dio,
     required TranslationConfig config,
     required List<ExtractedBlock> blocks,
@@ -1095,17 +1099,17 @@ class _EpubSemanticReviewer {
     required Map<String, String> translations,
     required Map<String, List<Map<String, String>>> sourcePlans,
     required Map<String, String> draftMeanings,
-    required List items,
+    required List<dynamic> items,
     required int outputTokens,
     CancelToken? cancelToken,
   }) async {
     final invalid = <String, String>{};
     final failures = <String, String>{};
     final unchanged = <ExtractedBlock>[];
-    var decisions = <String, Map>{};
+    var decisions = <String, Map<dynamic, dynamic>>{};
     for (final b in blocks) {
       final matches = items
-          .whereType<Map>()
+          .whereType<Map<dynamic, dynamic>>()
           .where((r) => r['id'] == b.id)
           .toList();
       try {
@@ -1211,7 +1215,9 @@ class _EpubSemanticReviewer {
         else
           item,
     ];
-    ({List items, Map<String, String> failures}) reject(String reason) => (
+    ({List<dynamic> items, Map<String, String> failures}) reject(
+      String reason,
+    ) => (
       items: rejected,
       failures: {...failures, for (final id in invalid.keys) id: reason},
     );
@@ -1275,7 +1281,7 @@ class _EpubSemanticReviewer {
         items: [
           ...items.where((r) => r is! Map || !invalid.containsKey(r['id'])),
           ...repaired
-              .whereType<Map>()
+              .whereType<Map<dynamic, dynamic>>()
               .where((r) => invalid.containsKey(r['id']))
               .map((r) {
                 // A repair cannot overrule the independent gate by repeating
@@ -1316,7 +1322,8 @@ class _EpubSemanticReviewer {
   /// Assess logical meaning without the original review verdict or the target
   /// wording that caused anchoring. A rejection only requests repair; it is
   /// never permission to alter text. The bilingual verifier remains required.
-  Future<({Map<String, Map> decisions, String failure})> _checkEquivalence({
+  Future<({Map<String, Map<dynamic, dynamic>> decisions, String failure})>
+  _checkEquivalence({
     required Dio dio,
     required TranslationConfig config,
     required List<ExtractedBlock> blocks,
@@ -1355,7 +1362,10 @@ class _EpubSemanticReviewer {
       config.maxOutputTokens.clamp(256, 2048),
     );
     if (!_EpubSemanticGrounding(owner).reserve(config, messages, output)) {
-      return (decisions: <String, Map>{}, failure: 'budgetLimit');
+      return (
+        decisions: <String, Map<dynamic, dynamic>>{},
+        failure: 'budgetLimit',
+      );
     }
     try {
       final response = await owner._postChatCompletions(
@@ -1372,13 +1382,22 @@ class _EpubSemanticReviewer {
         response.data,
       )['blocks'];
       if (rows is! List) {
-        return (decisions: <String, Map>{}, failure: 'invalidResponse');
+        return (
+          decisions: <String, Map<dynamic, dynamic>>{},
+          failure: 'invalidResponse',
+        );
       }
       return (
         decisions: {
           for (final b in blocks)
-            if (rows.whereType<Map>().where((r) => r['id'] == b.id).length == 1)
-              b.id: rows.whereType<Map>().singleWhere((r) => r['id'] == b.id),
+            if (rows
+                    .whereType<Map<dynamic, dynamic>>()
+                    .where((r) => r['id'] == b.id)
+                    .length ==
+                1)
+              b.id: rows.whereType<Map<dynamic, dynamic>>().singleWhere(
+                (r) => r['id'] == b.id,
+              ),
         },
         failure: '',
       );
@@ -1390,7 +1409,7 @@ class _EpubSemanticReviewer {
       }
       owner._run.throwIfCancelled();
       return (
-        decisions: <String, Map>{},
+        decisions: <String, Map<dynamic, dynamic>>{},
         failure: error is DioException ? 'requestFailed' : 'invalidResponse',
       );
     }
@@ -1548,7 +1567,7 @@ class _EpubSemanticReviewer {
       for (final s in eligible) {
         final id = s['id'] as String;
         final matches = rows
-            .whereType<Map>()
+            .whereType<Map<dynamic, dynamic>>()
             .where((r) => r['id'] == id)
             .toList();
         final decision = matches.length == 1 ? matches.single : null;

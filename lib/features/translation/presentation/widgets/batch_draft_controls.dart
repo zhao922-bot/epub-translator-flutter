@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../../shared/localization/app_strings.dart';
 import '../../application/translation_dashboard_controller.dart';
 import 'batch_import_dialog.dart';
+import '../../../../shared/localization/batch_action_strings.dart';
 
 class BatchDraftControls extends StatelessWidget {
   const BatchDraftControls({
@@ -21,33 +22,24 @@ class BatchDraftControls extends StatelessWidget {
     if (!context.mounted || review == null) return;
     final zh = strings.isChinese;
     final draft = review.draft;
-    String limit(int n) => n > 0 ? '$n' : (zh ? '不限' : 'Unlimited');
+    String limit(int n) => n > 0 ? '$n' : (BatchActionStrings(zh).unlimited);
     final folder = review.output.isEmpty
-        ? (zh ? '自动选择' : 'Automatic')
+        ? (BatchActionStrings(zh).automatic)
         : review.output;
     final summary = [
-      if (review.modelChanged)
-        zh
-            ? '模型或 API 地址已变更，将使用当前设置。'
-            : 'Model or API endpoint changed. Current settings will apply.',
-      if (!review.apiReady)
-        zh ? '启动前请补全 API 设置。' : 'Complete API setup before starting.',
-      if (review.outputChanged) zh ? '输出目录已变更。' : 'Output folder changed.',
-      zh ? '当前输出目录 · $folder' : 'Current output · $folder',
-      if (!review.outputAvailable)
-        zh
-            ? '找不到该目录，请在启动前重新选择。'
-            : 'Folder unavailable. Choose another before starting.',
-      if (review.bookLimitChanged) zh ? '单书预算已变更。' : 'Per-book limit changed.',
-      zh
-          ? '单书上限 ${limit(review.bookLimit)} · 队列上限 ${limit(draft.limit)}'
-          : 'Per book ${limit(review.bookLimit)} · Queue limit ${limit(draft.limit)}',
-      zh
-          ? '上次记录约 ${draft.spent} Token，可能未计入中断前的请求。'
-          : 'Last recorded usage: ~${draft.spent} tokens. Recent requests may be missing.',
+      if (review.modelChanged) BatchActionStrings(zh).endpointChanged,
+      if (!review.apiReady) BatchActionStrings(zh).setupApi,
+      if (review.outputChanged) BatchActionStrings(zh).outputChanged,
+      BatchActionStrings(zh).currentOutput(folder),
+      if (!review.outputAvailable) BatchActionStrings(zh).folderUnavailable,
+      if (review.bookLimitChanged) BatchActionStrings(zh).bookLimitChanged,
+      BatchActionStrings(
+        zh,
+      ).limits(limit(review.bookLimit), limit(draft.limit)),
+      BatchActionStrings(zh).lastUsage(draft.spent),
       if (draft.limit > 0 && draft.spent >= draft.limit)
-        zh ? '队列预算已用完。' : 'Queue budget exhausted.',
-      zh ? '恢复后，草稿只保留加入的书籍。' : 'Only added books will remain in the draft.',
+        BatchActionStrings(zh).exhausted,
+      BatchActionStrings(zh).draftOmissions,
     ].join('\n');
     final restore = await confirmBatchImport(
       context,
@@ -58,13 +50,7 @@ class BatchDraftControls extends StatelessWidget {
     if (!context.mounted || !restore) return;
     if (!queue.restoreDraft(review)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            zh
-                ? '队列或设置已变更，请重新检查。'
-                : 'Queue or settings changed. Review the draft again.',
-          ),
-        ),
+        SnackBar(content: Text(BatchActionStrings(zh).draftChanged)),
       );
     }
   }
@@ -77,9 +63,7 @@ class BatchDraftControls extends StatelessWidget {
       children: [
         if (queue.draftError)
           Text(
-            zh
-                ? '无法读写队列草稿，请检查本机存储。'
-                : 'Could not read or update the draft. Check local storage.',
+            BatchActionStrings(zh).draftReadFailed,
             style: TextStyle(color: Theme.of(context).colorScheme.error),
           ),
         if (queue.hasDraft || queue.draftError && !queue.keepingDraft)
@@ -90,17 +74,13 @@ class BatchDraftControls extends StatelessWidget {
                 OutlinedButton(
                   key: const ValueKey('review-batch-draft'),
                   onPressed: idle ? () => _review(context) : null,
-                  child: Text(zh ? '检查上次的队列草稿' : 'Review saved queue'),
+                  child: Text(BatchActionStrings(zh).reviewDraft),
                 ),
               if (queue.hasDraft && queue.entries.isNotEmpty)
-                Text(
-                  zh
-                      ? '已保留上次草稿，当前队列为空时可恢复。'
-                      : 'A draft is saved. Restore it when the current queue is empty.',
-                ),
+                Text(BatchActionStrings(zh).restoreDraft),
               TextButton(
                 onPressed: idle ? () => queue.keepDraft(false) : null,
-                child: Text(zh ? '移除本机草稿' : 'Remove saved draft'),
+                child: Text(BatchActionStrings(zh).removeDraft),
               ),
             ],
           )
@@ -108,14 +88,8 @@ class BatchDraftControls extends StatelessWidget {
           SwitchListTile(
             key: const ValueKey('keep-batch-draft'),
             contentPadding: EdgeInsets.zero,
-            title: Text(
-              zh ? '在本机保留未完成队列' : 'Keep pending queue on this device',
-            ),
-            subtitle: Text(
-              zh
-                  ? '保存路径、预算和模型标识。恢复需确认，不会自动开译。'
-                  : 'Saves paths, limits and a model identifier. Review the draft before starting.',
-            ),
+            title: Text(BatchActionStrings(zh).keepQueue),
+            subtitle: Text(BatchActionStrings(zh).keepQueueHint),
             value: queue.keepingDraft,
             onChanged: idle ? queue.keepDraft : null,
           ),

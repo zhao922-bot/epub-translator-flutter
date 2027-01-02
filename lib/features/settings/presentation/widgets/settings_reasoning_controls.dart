@@ -5,7 +5,8 @@ import '../../../../shared/localization/app_strings.dart';
 import '../../../translation/application/translation_dashboard_controller.dart';
 import '../../../translation/domain/models/translation_config.dart';
 import '../../application/settings_controller.dart';
-import 'settings_copy.dart';
+import 'settings_strings.dart';
+import '../../../../shared/localization/settings_options_strings.dart';
 
 class SettingsReasoningControls extends ConsumerWidget {
   const SettingsReasoningControls({
@@ -91,9 +92,7 @@ class SettingsReasoningControls extends ConsumerWidget {
             child: Text(
               capabilities.requiresThinking
                   ? options
-                  : strings.isChinese
-                  ? '此模型未提供可调的思考档位。'
-                  : 'No adjustable reasoning levels for this model.',
+                  : SettingsOptionsStrings(strings.isChinese).noLevels,
               style: Theme.of(context).textTheme.bodyMedium,
             ),
           ),
@@ -414,11 +413,7 @@ class _CustomReasoningDialogState extends State<_CustomReasoningDialog> {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (widget.budgetOnly)
-                Text(
-                  strings.isChinese
-                      ? '仅为当前模型分配思考 Token。实际预算会为正文输出保留空间。'
-                      : 'Set reasoning tokens for this model. The request leaves room for the answer.',
-                )
+                Text(SettingsOptionsStrings(strings.isChinese).reasoningTokens)
               else ...[
                 Text(strings.customReasoningBody(widget.model)),
                 const SizedBox(height: 12),
@@ -470,7 +465,9 @@ class _CustomReasoningDialogState extends State<_CustomReasoningDialog> {
                           DropdownMenuItem(
                             value: '',
                             child: Text(
-                              strings.isChinese ? '其他档位…' : 'Other level…',
+                              SettingsOptionsStrings(
+                                strings.isChinese,
+                              ).customLevel,
                             ),
                           ),
                         ]
@@ -501,12 +498,12 @@ class _CustomReasoningDialogState extends State<_CustomReasoningDialog> {
                   enableSuggestions: false,
                   maxLength: 24,
                   decoration: InputDecoration(
-                    labelText: strings.isChinese
-                        ? '文档中的档位名称'
-                        : 'Documented effort value',
-                    helperText: strings.isChinese
-                        ? '小写英文开头，可含数字、连字符和下划线。'
-                        : 'Use lowercase letters, digits, hyphens or underscores.',
+                    labelText: SettingsOptionsStrings(
+                      strings.isChinese,
+                    ).documentedLevel,
+                    helperText: SettingsOptionsStrings(
+                      strings.isChinese,
+                    ).effortFormat,
                     helperMaxLines: 3,
                   ),
                   onChanged: (value) => setState(() => _value = value),

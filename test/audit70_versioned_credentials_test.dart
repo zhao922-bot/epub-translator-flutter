@@ -8,8 +8,10 @@ import 'package:flutter_test/flutter_test.dart';
 
 class _Secrets implements SettingsSecretStore, VersionedSettingsSecretStore {
   final versions = <String, String>{};
+  bool failVerification = false;
   @override
-  Future<String?> readCredential(String name) async => versions[name];
+  Future<String?> readCredential(String name) async =>
+      failVerification && name.contains('_proxy_') ? null : versions[name];
   @override
   Future<void> deleteCredential(String name) async {
     versions.remove(name);
@@ -136,6 +138,42 @@ Future<void> _failTimedOutSave(Future<void> Function() save) async {
 // This changes the relative ordering of the existing cross-instance test:
 // B's successful commit now precedes A's abandoned write landing.
 void main() {
+  for (final fail in [false, true]) {
+    test(
+      'schema 2 proxy promotion verifies before retirement (failure=$fail)',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('legacy_slot_');
+        addTearDown(() => dir.delete(recursive: true));
+        final file = File('${dir.path}/settings.json');
+        const address = 'http://127.0.0.1:8080';
+        const proxy = 'http://user:sample@127.0.0.1:8080';
+        final secrets = _Secrets()..failVerification = fail;
+        secrets.values[SettingsSecretSlot.proxy] = jsonEncode({
+          'address': address,
+          'authentication': 'user:sample',
+        });
+        await file.writeAsString(
+          jsonEncode({
+            ...TranslationConfig.defaults().toJson(),
+            'httpProxy': address,
+            'credentialSchemaVersion': 2,
+          }),
+        );
+        SettingsStore open() => SettingsStore(
+          settingsFileProvider: () async => file,
+          secretStore: secrets,
+        );
+        expect((await open().load()).httpProxy, proxy);
+        expect(secrets.values.containsKey(SettingsSecretSlot.proxy), fail);
+        expect(await file.readAsString(), isNot(contains('user:sample')));
+        secrets.failVerification = false;
+        expect((await open().load()).httpProxy, proxy);
+        expect(secrets.values.containsKey(SettingsSecretSlot.proxy), isFalse);
+        expect((await open().load()).httpProxy, proxy);
+      },
+    );
+  }
+
   for (final abandoned in ['abandoned-key', '']) {
     test(
       'newer commit survives late ${abandoned.isEmpty ? "clear" : "replacement"}',

@@ -1,7 +1,7 @@
 ﻿; Run after tool/package_windows.ps1 has bundled the VC++ runtime:
-; ISCC /DAppVersion=1.9.4 /DAppBuild=68 tool/windows_installer.iss
+; ISCC /DAppVersion=1.9.5 /DAppBuild=69 tool/windows_installer.iss
 #ifndef AppVersion
-  #error AppVersion is required (for example /DAppVersion=1.9.4).
+  #error AppVersion is required (for example /DAppVersion=1.9.5).
 #endif
 #ifndef AppBuild
   #define AppBuild 0

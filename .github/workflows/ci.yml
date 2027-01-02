@@ -6,6 +6,10 @@ on:
       source_sha:
         required: true
         type: string
+      release_tag:
+        required: false
+        type: string
+        default: ''
     outputs:
       windows_sha:
         value: ${{ jobs.analyze-and-test.outputs.sha }}
@@ -51,6 +55,9 @@ jobs:
 
       - name: Format check
         run: dart format --output=none --set-exit-if-changed lib test tool/build_native.dart tool/verify_native_cache.dart
+
+      - name: Cache Rust dependencies and build output
+        uses: ./.github/actions/cargo-cache
 
       - name: Test native cache keys and Dart fallback
         shell: pwsh
@@ -114,6 +121,19 @@ jobs:
         shell: pwsh
         run: .\.github\scripts\package-windows.ps1
 
+      - name: Stage installer and portable ZIP
+        if: inputs.release_tag != '' && inputs.source_sha == steps.source.outputs.sha
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          overwrite: true
+          path: |
+            dist/folioferry-${{ inputs.release_tag }}-windows-x64-setup.exe
+            dist/folioferry-${{ inputs.release_tag }}-windows-x64.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
   android-unit-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -174,6 +194,9 @@ jobs:
 
       - name: Pub get
         run: flutter pub get --enforce-lockfile
+
+      - name: Cache Rust dependencies and build output
+        uses: ./.github/actions/cargo-cache
 
       - name: Build Android cache libraries
         run: |

@@ -3,9 +3,9 @@ import 'dart:math';
 import 'package:epub_translator_flutter/features/translation/domain/models/inspected_chapter.dart';
 import 'package:epub_translator_flutter/features/translation/domain/models/translation_config.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/epub/proper_name_normalizer.dart';
-import 'package:epub_translator_flutter/features/translation/infrastructure/epub/translation_batch_planner.dart';
+import 'package:epub_translator_flutter/features/translation/domain/planning/translation_batch_planner.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/epub/translation_consistency_checker.dart';
-import 'package:epub_translator_flutter/features/translation/infrastructure/glossary_index.dart';
+import 'package:epub_translator_flutter/features/translation/domain/planning/glossary_index.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/translation_quality.dart';
 import 'package:flutter_test/flutter_test.dart';
 

@@ -11,6 +11,7 @@ import '../../features/translation/application/translation_dashboard_controller.
 import '../../features/translation/presentation/widgets/batch_import_dialog.dart';
 import '../localization/app_strings.dart';
 import '../models/nav_item.dart';
+import '../localization/background_task_strings.dart';
 
 class AppShell extends ConsumerStatefulWidget {
   const AppShell({
@@ -140,9 +141,7 @@ class _AppShellState extends ConsumerState<AppShell>
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                strings.isChinese
-                    ? '队列正在运行或选书，请稍后再添加。'
-                    : 'Wait until the queue is idle to add files.',
+                BackgroundTaskStrings(strings.isChinese).waitForQueue,
               ),
             ),
           );
@@ -235,9 +234,7 @@ class _AppShellState extends ConsumerState<AppShell>
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            strings.isChinese
-                ? '已加入 $added 本书，确认后再启动队列。'
-                : 'Added $added to the queue. Review it before starting.',
+            BackgroundTaskStrings(strings.isChinese).addedBooks(added),
           ),
         ),
       );

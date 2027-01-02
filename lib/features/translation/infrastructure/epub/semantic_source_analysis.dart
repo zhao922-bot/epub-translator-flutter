@@ -54,7 +54,7 @@ class SemanticSourceAnalysis {
     if (value is! List || value.length != expected.length) {
       throw const FormatException('Incomplete source analysis.');
     }
-    final byId = <String, Map>{};
+    final byId = <String, Map<dynamic, dynamic>>{};
     for (final row in value) {
       if (row is! Map ||
           row['id'] is! String ||

@@ -656,7 +656,7 @@ class _FixtureAdapter implements HttpClientAdapter {
                     .contains('Aster Vale'),
           ) &&
           selectedTerms is List &&
-          selectedTerms.whereType<Map>().any(
+          selectedTerms.whereType<Map<dynamic, dynamic>>().any(
             (term) =>
                 term['source'] == 'Aster Vale' && term['target'] == '阿斯特谷',
           )) {
@@ -695,7 +695,7 @@ class _FixtureAdapter implements HttpClientAdapter {
     );
   }
 
-  Object _reply(String kind, Map? payload, String user) {
+  Object _reply(String kind, Map<dynamic, dynamic>? payload, String user) {
     switch (kind) {
       case 'initialBookMemory':
         return {
@@ -720,9 +720,9 @@ class _FixtureAdapter implements HttpClientAdapter {
       case 'bookTitle':
         return _translate(user);
     }
-    if (payload?['blocks'] case final List blocks) {
+    if (payload?['blocks'] case final List<dynamic> blocks) {
       final translated = <Map<String, Object?>>[];
-      for (final block in blocks.cast<Map>()) {
+      for (final block in blocks.cast<Map<dynamic, dynamic>>()) {
         final html = block['html'] as String?;
         final text = block['text'] as String?;
         if (html != null || text != null) {
@@ -745,12 +745,12 @@ class _FixtureAdapter implements HttpClientAdapter {
             'id': block['id'],
             html == null ? 'text' : 'html': _translate(source),
           });
-        } else if (block['slots'] case final List slots) {
+        } else if (block['slots'] case final List<dynamic> slots) {
           slotBodyRows++;
           translated.add({
             'id': block['id'],
             'slots': [
-              for (final slot in slots.cast<Map>())
+              for (final slot in slots.cast<Map<dynamic, dynamic>>())
                 {'id': slot['id'], 'text': _translate(slot['text'] as String)},
             ],
           });
@@ -769,7 +769,7 @@ class _FixtureAdapter implements HttpClientAdapter {
     );
   }
 
-  Map<String, Object?> _memoryReply(Map? chapter) => {
+  Map<String, Object?> _memoryReply(Map<dynamic, dynamic>? chapter) => {
     'title': chapter?['title'] ?? 'Lantern Passage',
     'summary': 'The keeper tends the lantern as the evening approaches.',
     'continuityNotes': ['Retain the established word for lantern.'],

@@ -75,7 +75,7 @@ extension _EpubSessionFinalizer on _EpubTranslationSession {
             (String key) =>
                 '${key.replaceAll('\u0000', ':')} '
                 '(${_run.degradedReasons[key]}; '
-                '${_run.degradedFallbacks[key] == 'partialTranslation' ? (s.isChinese ? '保留待复核译文' : 'partial translation retained; needs review') : (s.isChinese ? '保留原文' : 'source retained')})',
+                '${_run.degradedFallbacks[key] == 'partialTranslation' ? (TranslationReportStrings(s.isChinese).partialRetained) : (TranslationReportStrings(s.isChinese).sourceRetained)})',
           )
           .join(',');
       emit(
@@ -156,9 +156,7 @@ extension _EpubSessionFinalizer on _EpubTranslationSession {
         sourceLanguages.every((tag) => primaryLanguage(tag) == target);
     final echoKeys = sameLanguage ? const <String>{} : suspectedEcho;
     if (echoKeys.isNotEmpty) {
-      final detail = s.isChinese
-          ? '大量正文与原文完全相同，请核对是否漏译。'
-          : 'Much of the prose is identical to the source. Check for untranslated passages.';
+      final detail = TranslationReportStrings(s.isChinese).repeatedProse;
       for (final key in echoKeys) {
         _run.consistencyFindings[key] = [
           ...?_run.consistencyFindings[key],
@@ -167,9 +165,9 @@ extension _EpubSessionFinalizer on _EpubTranslationSession {
       }
       emit(
         currentJob,
-        s.isChinese
-            ? '$detail 可在预览中查看 ${echoKeys.length} 个标记段落。'
-            : '$detail See ${echoKeys.length} flagged passages in Preview.',
+        TranslationReportStrings(
+          s.isChinese,
+        ).previewFlags(detail, echoKeys.length),
       );
     }
     await TranslationPause.current?.wait();
@@ -353,9 +351,14 @@ extension _EpubSessionFinalizer on _EpubTranslationSession {
     }
     emit(
       terminalJob,
-      s.isChinese
-          ? 'API 全流程统计：${usage['requests']} 次请求，${EpubChapterTranslator._apiRequestBreakdown(usage)}；输入 ${usage['promptTokens']} / 输出 ${usage['completionTokens']} tokens；累计请求耗时 ${usage['elapsedMs']}ms（含风格、记忆、正文、复核、书名及重试）。'
-          : 'API totals: ${jsonEncode(usage)} (style, memory, body, review, title and retries).',
+      TranslationReportStrings(s.isChinese).totals(
+        usage['requests'],
+        () => EpubChapterTranslator._apiRequestBreakdown(usage),
+        usage['promptTokens'],
+        usage['completionTokens'],
+        usage['elapsedMs'],
+        () => jsonEncode(usage),
+      ),
     );
     if (digest == '') {
       emit(terminalJob, _missingDigestWarning(s));
@@ -428,9 +431,12 @@ extension _EpubSessionFinalizer on _EpubTranslationSession {
         );
         emit(
           terminalJob,
-          s.isChinese
-              ? '语义复核：${_run.semanticRequests} 次请求，${_run.semanticCorrections.length} 条待确认建议，${_run.semanticUnreviewed.length} 个文本块未完成复核。报告：$outputFilePath.quality.json'
-              : 'Semantic review: ${_run.semanticRequests} requests, ${_run.semanticCorrections.length} suggestions awaiting approval, ${_run.semanticUnreviewed.length} unreviewed blocks. Report: $outputFilePath.quality.json',
+          TranslationReportStrings(s.isChinese).reviewTotals(
+            _run.semanticRequests,
+            _run.semanticCorrections.length,
+            _run.semanticUnreviewed.length,
+            outputFilePath,
+          ),
         );
       } catch (error) {
         terminalJob = terminalJob.copyWith(
@@ -443,12 +449,7 @@ extension _EpubSessionFinalizer on _EpubTranslationSession {
           apiUsage: apiUsage,
           qualityReportPath: null,
         );
-        emit(
-          terminalJob,
-          s.isChinese
-              ? '译本已保存，但复核报告无法写入；本次复核报告不可用。'
-              : 'The EPUB was saved, but the review report could not be written and is unavailable for this run.',
-        );
+        emit(terminalJob, TranslationReportStrings(s.isChinese).reportFailed);
         AppLogger.warn(
           'Quality report write failed (${error.runtimeType}).',
           tag: 'translate',
@@ -466,9 +467,9 @@ extension _EpubSessionFinalizer on _EpubTranslationSession {
     if (_run.reusedDraftBlocks.isNotEmpty) {
       emit(
         terminalJob,
-        s.isChinese
-            ? '复用已有草稿 ${_run.reusedDraftBlocks.length} 块；这些块仅补做复核，不计为新翻译。'
-            : 'Reused ${_run.reusedDraftBlocks.length} existing drafts for review; excluded from newly translated blocks.',
+        TranslationReportStrings(
+          s.isChinese,
+        ).draftsReused(_run.reusedDraftBlocks.length),
       );
     }
     emit(
@@ -509,9 +510,8 @@ extension _EpubSessionFinalizer on _EpubTranslationSession {
   }
 }
 
-String _missingDigestWarning(AppStrings s) => s.isChinese
-    ? '译本写入后无法核对文件。请在输出目录中检查该文件，本次不会关联复核报告。'
-    : 'The exported EPUB could not be verified. Check the file in the output folder. No review report was attached.';
+String _missingDigestWarning(AppStrings s) =>
+    TranslationReportStrings(s.isChinese).fingerprintFailed;
 
 Future<String> _editionDigest(String output) async {
   // The EPUB has already committed. A failed fingerprint must not cause a

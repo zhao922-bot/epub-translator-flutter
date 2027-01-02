@@ -100,6 +100,22 @@ void main() {
   tearDown(() async => dir.delete(recursive: true));
 
   test(
+    'a different key cannot be used after confirming the same public fields',
+    () async {
+      final id = await profiles.save('Saved', a);
+      final saved = (await profiles.list())[id]!;
+      final key = vault.records.keys.single;
+      final record = jsonDecode(vault.records[key]!) as Map<String, dynamic>;
+      record['key'] = 'replacement-fixture';
+      vault.records[key] = jsonEncode(record);
+      await expectLater(
+        profiles.resolve(id, saved, a),
+        throwsA(ApiProfileError.changed),
+      );
+    },
+  );
+
+  test(
     'only opaque IDs leave the vault, stale updates and switches are rejected',
     () async {
       final id = await profiles.save('  工作  ', a);

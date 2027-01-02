@@ -12,6 +12,7 @@ import 'review_dialogs.dart';
 import 'review_models.dart';
 import 'review_search.dart';
 import 'translation_manual_review_page.dart';
+import '../../../../shared/localization/review_action_strings.dart';
 
 class TranslationReviewRouteData {
   const TranslationReviewRouteData({
@@ -81,13 +82,13 @@ const _detailLimit = 200;
 class _PreparedReview {
   _PreparedReview(this.report)
     : suggestions = (report['corrections'] as List)
-          .cast<Map>()
+          .cast<Map<dynamic, dynamic>>()
           .map(ReviewSuggestion.new)
           .toList(),
       automaticCorrections =
           (report['automaticCorrections'] as List? ?? const [])
               .take(_detailLimit)
-              .cast<Map>()
+              .cast<Map<dynamic, dynamic>>()
               .map(AutomaticReviewCorrection.new)
               .toList(),
       manualEdits = Map<String, String>.from(
@@ -267,9 +268,7 @@ class _TranslationReviewPageState extends State<TranslationReviewPage> {
         setState(() {
           _exported = output;
           if (!recorded) {
-            _error = widget.isChinese
-                ? 'EPUB 已导出，但未能存入译本列表。请保留下方路径。'
-                : 'EPUB exported. Could not add it to Editions. Keep the path below.';
+            _error = ReviewActionStrings(widget.isChinese).exportUnrecorded;
           }
         });
       }
@@ -291,14 +290,14 @@ class _TranslationReviewPageState extends State<TranslationReviewPage> {
     }
   }
 
-  Future<String?> _chooseReviewChapter(Map chapters) {
+  Future<String?> _chooseReviewChapter(Map<dynamic, dynamic> chapters) {
     final entries = chapters.entries
-        .where((e) => e.value['blocks'] > 0)
+        .where((e) => (e.value['blocks'] as int) > 0)
         .toList();
     return showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(widget.isChinese ? '选择复核章节' : 'Choose a chapter'),
+        title: Text(ReviewActionStrings(widget.isChinese).chooseChapter),
         content: SizedBox(
           width: 480,
           height: 360,
@@ -307,6 +306,7 @@ class _TranslationReviewPageState extends State<TranslationReviewPage> {
             itemBuilder: (context, i) {
               final e = entries[i];
               final count = e.value['blocks'];
+              final paragraphs = count is int && count >= 0 ? count : 0;
               return ListTile(
                 title: Text(
                   e.key as String,
@@ -314,7 +314,9 @@ class _TranslationReviewPageState extends State<TranslationReviewPage> {
                   overflow: TextOverflow.ellipsis,
                 ),
                 subtitle: Text(
-                  widget.isChinese ? '$count 段' : '$count paragraphs',
+                  ReviewActionStrings(
+                    widget.isChinese,
+                  ).paragraphCount(paragraphs),
                 ),
                 onTap: () => Navigator.pop(context, e.key as String),
               );
@@ -324,7 +326,7 @@ class _TranslationReviewPageState extends State<TranslationReviewPage> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: Text(widget.isChinese ? '取消' : 'Cancel'),
+            child: Text(ReviewActionStrings(widget.isChinese).cancel),
           ),
         ],
       ),
@@ -436,35 +438,32 @@ class _TranslationReviewPageState extends State<TranslationReviewPage> {
         job.selectedChapterPaths?.isNotEmpty != true ||
         (target is String && target != config.targetLanguage)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            zh
-                ? '请等待当前任务结束，确认原任务、章节范围和目标语言仍然可用。'
-                : 'Finish any active task and check the original job, chapters and target language.',
-          ),
-        ),
+        SnackBar(content: Text(ReviewActionStrings(zh).stopTaskBeforeReview)),
       );
       return;
     }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
-        title: Text(zh ? '补做复核' : 'Retry review'),
+        title: Text(ReviewActionStrings(zh).retryReview),
         content: SingleChildScrollView(
           child: Text(
-            zh
-                ? '尚有 $count 段未完成复核。将按原章节范围和当前模型 ${config.model} 重新运行，仅本次开启补审。复核上限为 ${config.maxSemanticReviewRequests} 次请求、${config.maxSemanticReviewTokens} Token。未命中缓存的内容可能重新翻译，另计 API 费用。请先导出需要保留的人工修改。'
-                : '$count blocks were not reviewed. Rerun the original chapters with ${config.model}, retrying reviews for this run only. Review limits are ${config.maxSemanticReviewRequests} requests and ${config.maxSemanticReviewTokens} tokens. Cache misses may require additional paid translation. Export any manual edits you want to keep first.',
+            ReviewActionStrings(zh).retryReviewHint(
+              count,
+              config.model,
+              config.maxSemanticReviewRequests,
+              config.maxSemanticReviewTokens,
+            ),
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialog),
-            child: Text(zh ? '取消' : 'Cancel'),
+            child: Text(ReviewActionStrings(zh).cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialog, true),
-            child: Text(zh ? '确认补审' : 'Retry now'),
+            child: Text(ReviewActionStrings(zh).retryNow),
           ),
         ],
       ),
@@ -489,9 +488,7 @@ class _TranslationReviewPageState extends State<TranslationReviewPage> {
       if (!mounted || version != _loadVersion) return;
       if (status == EditionStatus.changed) {
         setState(
-          () => _error = widget.isChinese
-              ? '上次导出的文件已被覆盖或修改。'
-              : 'The last export was replaced or modified.',
+          () => _error = ReviewActionStrings(widget.isChinese).exportReplaced,
         );
         return;
       }
@@ -538,7 +535,8 @@ class _TranslationReviewPageState extends State<TranslationReviewPage> {
         (report['rendering'] as Map)['completeSnapshot'] == true;
     final automaticCount =
         (report['automaticCorrections'] as List?)?.length ?? 0;
-    final findings = (report['findings'] as List? ?? const []).cast<Map>();
+    final findings = (report['findings'] as List? ?? const [])
+        .cast<Map<dynamic, dynamic>>();
     final unreviewed = report['unreviewed'] as List? ?? const [];
     final reasons = report['unreviewedReasons'] as Map?;
     return Column(
@@ -564,8 +562,8 @@ class _TranslationReviewPageState extends State<TranslationReviewPage> {
           ),
         Text(
           strings.reviewCoverage(
-            report['reviewedBlocks'] ?? 0,
-            report['skippedLowRiskBlocks'] ?? 0,
+            (report['reviewedBlocks'] as int?) ?? 0,
+            (report['skippedLowRiskBlocks'] as int?) ?? 0,
             unreviewed.length,
           ),
         ),
@@ -576,9 +574,7 @@ class _TranslationReviewPageState extends State<TranslationReviewPage> {
           OutlinedButton.icon(
             onPressed: _busy ? null : () => _retryReview(unreviewed.length),
             icon: const Icon(Icons.refresh),
-            label: Text(
-              widget.isChinese ? '补做复核（使用 API）' : 'Retry review (uses API)',
-            ),
+            label: Text(ReviewActionStrings(widget.isChinese).paidReview),
           ),
         if (completeSnapshot)
           TextButton.icon(
@@ -588,8 +584,8 @@ class _TranslationReviewPageState extends State<TranslationReviewPage> {
           ),
         Text(
           strings.reviewReservedBudget(
-            report['reservedTokens'] ?? 0,
-            report['tokenLimit'] ?? 0,
+            (report['reservedTokens'] as int?) ?? 0,
+            (report['tokenLimit'] as int?) ?? 0,
           ),
         ),
         if (findings.isNotEmpty)
@@ -601,7 +597,7 @@ class _TranslationReviewPageState extends State<TranslationReviewPage> {
                   title: Text(finding['block'] as String),
                   subtitle: Text(
                     (finding['checks'] as List)
-                        .cast<Map>()
+                        .cast<Map<dynamic, dynamic>>()
                         .map((check) => check['detail'])
                         .join('\n'),
                   ),

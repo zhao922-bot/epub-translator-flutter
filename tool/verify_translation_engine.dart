@@ -83,7 +83,8 @@ class _LocalApi {
       );
       final data = isTitle
           ? {'kind': 'title'}
-          : jsonDecode(messages.last['content']);
+          : jsonDecode(messages.last['content'] as String)
+                as Map<String, dynamic>;
       final reply = switch (data['kind']) {
         'title' => '渡船',
         'initialBookMemory' => jsonEncode({
@@ -101,8 +102,8 @@ class _LocalApi {
         'entityGlossary' => '{"glossary":[]}',
         _ => jsonEncode({
           'blocks': [
-            for (final block in data['blocks'])
-              {'id': block['id'], 'html': _translate(block['html'])},
+            for (final block in data['blocks'] as List<dynamic>)
+              {'id': block['id'], 'html': _translate(block['html'] as String)},
           ],
         }),
       };

@@ -4,7 +4,7 @@ import 'package:epub_translator_flutter/features/translation/application/dashboa
 import 'package:epub_translator_flutter/features/translation/domain/models/inspected_chapter.dart';
 import 'package:epub_translator_flutter/features/translation/domain/models/translation_config.dart';
 import 'package:epub_translator_flutter/features/translation/domain/models/translation_run_estimate.dart';
-import 'package:epub_translator_flutter/features/translation/infrastructure/epub/translation_batch_planner.dart';
+import 'package:epub_translator_flutter/features/translation/domain/planning/translation_batch_planner.dart';
 import 'package:epub_translator_flutter/shared/text/unicode_prefix.dart';
 import 'package:flutter_test/flutter_test.dart';
 

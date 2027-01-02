@@ -18,7 +18,7 @@ import 'epub_dom.dart';
 import 'epub_xml_characters.dart';
 import 'epub_xml_names.dart';
 import 'epub_navigation.dart';
-import 'epub_semantics.dart';
+import '../../domain/planning/epub_semantics.dart';
 import 'epub_source_guard.dart';
 import 'proper_name_normalizer.dart';
 import 'protected_anchor_text_slots.dart';

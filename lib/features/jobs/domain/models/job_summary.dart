@@ -1,4 +1,5 @@
 import '../../../translation/domain/models/translation_job.dart';
+import '../../../translation/domain/models/translation_token_usage.dart';
 
 class JobSummary {
   const JobSummary({
@@ -18,12 +19,13 @@ class JobSummary {
     this.isInspection = false,
     this.phaseLabel = '',
     this.degradedBlockCount = 0,
-    this.apiUsage = const {},
+    Map<String, Object> apiUsage = const {},
     this.qualityReportPath,
     this.elapsedMilliseconds = 0,
-  });
+  }) : _usageRecord = apiUsage;
 
-  final Map<String, Object> apiUsage;
+  final Map<String, Object> _usageRecord;
+  ApiUsage get apiUsage => ApiUsage(_usageRecord);
   final String? qualityReportPath;
   final int elapsedMilliseconds;
   final String id;

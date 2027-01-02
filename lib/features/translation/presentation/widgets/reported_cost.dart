@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../domain/models/model_pricing.dart';
 import '../../domain/models/translation_token_usage.dart';
+import '../../../../shared/localization/translation_progress_strings.dart';
 
 class ReportedCost extends StatelessWidget {
   const ReportedCost({
@@ -19,18 +20,14 @@ class ReportedCost extends StatelessWidget {
   Widget build(BuildContext context) {
     if (usage.requests == 0) return const SizedBox.shrink();
     if (usage.reportedTokens == 0 && usage.reportedRequests == 0) {
-      return Text(
-        zh
-            ? '服务商未提供可计价的输入和输出用量。'
-            : 'Provider input and output usage unavailable.',
-      );
+      return Text(TranslationProgressStrings(zh).missingUsage);
     }
     return Text(
       [
-        zh ? '已报告用量按当前单价估算' : 'Reported usage at current rates',
+        TranslationProgressStrings(zh).reportedCost,
         price.amount(price.reportedCost(usage)),
         if (usage.incompleteUsageRequests > 0)
-          zh ? '部分用量未知' : 'some usage unknown',
+          TranslationProgressStrings(zh).partialUsage,
       ].join(' · '),
     );
   }

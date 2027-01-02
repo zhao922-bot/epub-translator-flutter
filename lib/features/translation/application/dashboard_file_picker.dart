@@ -2,9 +2,8 @@ part of 'translation_dashboard_controller.dart';
 
 extension _DashboardFilePicker on TranslationDashboardController {
   Future<String> _defaultOutputDirectory(String? inputPath) =>
-      (defaultOutputDirectoryResolver ?? PlatformUtils.defaultOutputDirectory)(
-        inputPath,
-      );
+      defaultOutputDirectoryResolver?.call(inputPath) ??
+      PlatformUtils.defaultOutputDirectory(inputPath);
 
   Future<String?> _tryDefaultOutputDirectory(
     String? inputPath, {

@@ -567,10 +567,10 @@ class _FixtureTransport implements HttpClientAdapter {
     final user = (request['messages'] as List).last['content'] as String;
     final payload = user.startsWith('{') ? jsonDecode(user) as Map : const {};
     String content;
-    if (payload['blocks'] case final List blocks) {
+    if (payload['blocks'] case final List<dynamic> blocks) {
       final sourceTexts = <String>[];
       final output = <Map<String, Object?>>[];
-      for (final row in blocks.cast<Map>()) {
+      for (final row in blocks.cast<Map<dynamic, dynamic>>()) {
         final text = row['text'] as String?;
         final original =
             text ?? html.parseFragment(row['html'] as String).text!;

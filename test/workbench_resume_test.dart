@@ -3,6 +3,7 @@ import 'package:epub_translator_flutter/features/settings/application/settings_c
 import 'package:epub_translator_flutter/features/settings/infrastructure/settings_store.dart';
 import 'package:epub_translator_flutter/features/translation/application/translation_dashboard_controller.dart';
 import 'package:epub_translator_flutter/features/translation/domain/models/translation_config.dart';
+import 'package:epub_translator_flutter/features/translation/domain/models/model_pricing.dart';
 import 'package:epub_translator_flutter/features/translation/domain/models/translation_job.dart';
 import 'package:epub_translator_flutter/features/translation/presentation/pages/translation_dashboard_page.dart';
 import 'package:epub_translator_flutter/features/translation/presentation/widgets/translation_preflight.dart';
@@ -51,6 +52,13 @@ void main() {
         uiLanguage: UiLanguage.chinese,
         apiKey: 'test',
         styleProfileEnabled: style,
+        prices: {
+          TranslationConfig.defaults().pricingKey: const ModelPricing(
+            currency: 'USD',
+            input: 1,
+            output: 2,
+          ),
+        },
       ),
     );
     await tester.pumpWidget(
@@ -98,6 +106,7 @@ void main() {
         ['OPS/second.xhtml'],
       ]);
       expect(find.textContaining('Estimated reuse 1 / 1'), findsOneWidget);
+      expect(find.byKey(const ValueKey('cache-adjusted-cost')), findsOneWidget);
       expect(find.text('Ready to resume translation'), findsOneWidget);
       expect(controller.state.job?.status, TranslationJobStatus.inspected);
       expect(repo.styleRequests, 0);
@@ -105,6 +114,7 @@ void main() {
       controller.selectChapterPaths({});
       await tester.pumpAndSettle();
       expect(find.textContaining('Estimated reuse'), findsNothing);
+      expect(find.byKey(const ValueKey('cache-adjusted-cost')), findsNothing);
     },
   );
   testWidgets(

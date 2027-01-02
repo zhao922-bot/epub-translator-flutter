@@ -6,6 +6,7 @@ import '../../../translation/domain/models/translation_config.dart';
 import '../../application/settings_controller.dart';
 import 'settings_sections.dart';
 import 'settings_slider.dart';
+import '../../../../shared/localization/settings_options_strings.dart';
 
 class SettingsAppearanceSection extends ConsumerWidget {
   const SettingsAppearanceSection({super.key});
@@ -41,7 +42,7 @@ class SettingsAppearanceSection extends ConsumerWidget {
             children: [
               ChoiceChip(
                 label: Text(
-                  strings.isChinese ? '跟随系统语言' : 'Follow system language',
+                  SettingsOptionsStrings(strings.isChinese).systemLanguage,
                 ),
                 selected: systemLanguage,
                 onSelected: (_) => controller.followDeviceLanguage(true),
@@ -61,7 +62,9 @@ class SettingsAppearanceSection extends ConsumerWidget {
           const SizedBox(height: 12),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: Text(strings.isChinese ? '使用系统字号' : 'Use system text size'),
+            title: Text(
+              SettingsOptionsStrings(strings.isChinese).systemFontSize,
+            ),
             value: systemScale,
             onChanged: controller.followDeviceTextScale,
           ),

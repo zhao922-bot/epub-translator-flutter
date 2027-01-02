@@ -8,13 +8,13 @@ import '../../../../shared/widgets/page_scaffold.dart';
 import '../../application/jobs_provider.dart';
 import '../../../translation/application/translation_dashboard_controller.dart';
 import '../../../translation/domain/models/translation_job.dart';
-import '../../../translation/domain/models/translation_token_usage.dart';
 import '../../../translation/presentation/widgets/book_token_budget_dialog.dart';
 import '../../domain/models/job_summary.dart';
 import '../jobs_strings.dart';
 import '../widgets/editions_button.dart';
 import '../widgets/job_filters.dart';
 import '../widgets/job_row.dart';
+import '../../../../shared/localization/queue_action_strings.dart';
 
 class JobsPage extends ConsumerStatefulWidget {
   const JobsPage({super.key});
@@ -244,7 +244,7 @@ class _JobsPageState extends ConsumerState<JobsPage> {
                 },
                 onRetry: () async {
                   if (job.status == TranslationJobStatus.budgetPaused &&
-                      job.apiUsage['batchBudgetPaused'] == true) {
+                      job.apiUsage.batchBudgetPaused) {
                     // A session allowance cannot be restored from job history.
                     // Never raise the unrelated per-book cap for this case.
                     controller.batch.add([job.inputPath]);
@@ -252,9 +252,9 @@ class _JobsPageState extends ConsumerState<JobsPage> {
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
                         content: Text(
-                          strings.isChinese
-                              ? '请检查批量翻译中的队列上限和输出目录，再继续队列。'
-                              : 'Review the queue limit and output folder under Batch translation before resuming.',
+                          QueueActionStrings(
+                            strings.isChinese,
+                          ).reviewQueueBudget,
                         ),
                       ),
                     );
@@ -266,7 +266,7 @@ class _JobsPageState extends ConsumerState<JobsPage> {
                       context: context,
                       strings: strings,
                       currentBudget: ref.read(settingsProvider).maxBookTokens,
-                      usage: TranslationTokenUsage(job.apiUsage),
+                      usage: job.apiUsage.tokens,
                     );
                     if (tokens == null || !context.mounted) {
                       return;

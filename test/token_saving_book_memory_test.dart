@@ -290,7 +290,7 @@ void main() {
   );
 }
 
-List<Object?> _titles(Map payload) => [
+List<Object?> _titles(Map<dynamic, dynamic> payload) => [
   for (final item in payload['chapters'] as List) (item as Map)['title'],
 ];
 

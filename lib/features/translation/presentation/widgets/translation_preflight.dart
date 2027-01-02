@@ -8,10 +8,12 @@ import '../../application/translation_dashboard_controller.dart';
 import '../../application/translation_preflight_service.dart';
 import '../../domain/models/inspected_chapter.dart';
 import '../../domain/models/translation_config.dart';
+import '../../domain/models/translation_run_estimate.dart';
 import '../../domain/models/translation_style_profile.dart';
 import '../../domain/models/translation_token_usage.dart';
 import 'reported_cost.dart';
 import 'trial_translation_button.dart';
+import '../../../../shared/localization/translation_progress_strings.dart';
 
 export '../../application/translation_preflight_service.dart'
     show cacheCheckProvider;
@@ -68,11 +70,9 @@ class TranslationPreflight extends ConsumerWidget {
       children: [
         if (cost != null && work.bookTokensHigh > 0)
           Text(
-            zh
-                ? '预估 ${price!.range(cost.low, cost.high)}（未扣除缓存命中）'
-                : compact
-                ? 'Est. ${price!.range(cost.low, cost.high)} before cache savings'
-                : 'Rough cost at current rates ${price!.range(cost.low, cost.high)} before cache savings',
+            TranslationProgressStrings(
+              zh,
+            ).estimate(price!.range(cost.low, cost.high), compact),
             style: compact ? Theme.of(context).textTheme.bodySmall : null,
           ),
         if (price != null) ReportedCost(price: price, usage: usage, zh: zh),
@@ -87,9 +87,7 @@ class TranslationPreflight extends ConsumerWidget {
               editCurrentModelPrice(context, ref);
             },
             icon: const Icon(Icons.payments_outlined, size: 18),
-            label: Text(
-              zh ? '设置模型单价以估算费用' : 'Set model prices to estimate cost',
-            ),
+            label: Text(TranslationProgressStrings(zh).setPrices),
           ),
         if (!data.active && !data.pending)
           _CacheCheck(
@@ -101,6 +99,7 @@ class TranslationPreflight extends ConsumerWidget {
               revision,
               data.resume,
             )),
+            work: work,
             autoCheck: data.resume == ResumePreparation.sameSelection,
             inputPath: data.path,
             chapters: data.chapters,
@@ -125,12 +124,14 @@ class _CacheCheck extends ConsumerStatefulWidget {
     super.key,
     required this.inputPath,
     required this.autoCheck,
+    required this.work,
     required this.chapters,
     required this.config,
     required this.style,
   });
   final String inputPath;
   final bool autoCheck;
+  final TranslationRunEstimate work;
   final List<InspectedChapter> chapters;
   final TranslationConfig config;
   final TranslationStyleProfile? style;
@@ -177,7 +178,7 @@ class _CacheCheckState extends ConsumerState<_CacheCheck> {
       );
       if (!mounted) return;
       setState(() {
-        _hits = hits;
+        _hits = hits.clamp(0, total);
         _total = total;
       });
     } catch (_) {
@@ -191,6 +192,26 @@ class _CacheCheckState extends ConsumerState<_CacheCheck> {
   Widget build(BuildContext context) {
     final zh = ref.watch(appStringsProvider).isChinese;
     final hits = _hits;
+    final cfg = widget.config;
+    final price = cfg.pricing;
+    final net =
+        hits == null ||
+            price == null ||
+            _total == 0 ||
+            _total != widget.work.totalBlocks
+        ? null
+        : price.estimate(
+            widget.work.withProgress(
+              completedBlocks: hits,
+              totalBlocks: _total,
+              maxOutputTokens: cfg.maxOutputTokens,
+              tokenSavingMode: cfg.tokenSavingMode,
+              styleEnabled: cfg.styleProfileEnabled,
+              reviewEnabled: cfg.semanticQualityCheck,
+              reviewBudget: cfg.maxSemanticReviewTokens,
+              reserveFullAuxiliary: true,
+            ),
+          );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -199,28 +220,27 @@ class _CacheCheckState extends ConsumerState<_CacheCheck> {
           icon: const Icon(Icons.manage_search, size: 18),
           label: Text(
             _loading
-                ? (zh ? '正在检查缓存…' : 'Checking cache…')
-                : (zh ? '预检查缓存（仅本地）' : 'Check local cache'),
+                ? (TranslationProgressStrings(zh).checkingCache)
+                : (TranslationProgressStrings(zh).checkCacheAction),
           ),
         ),
-        if (_failed)
-          Text(
-            zh
-                ? '无法核实缓存。请确认原书可读，重新检查书籍后再试。'
-                : 'Cache check failed. Make sure the original is readable and inspect it again.',
-          ),
+        if (_failed) Text(TranslationProgressStrings(zh).cacheError),
         if (hits != null)
           Text(
-            zh
-                ? '预计可复用 $hits / $_total 块，剩余 ${_total - hits} 块。实际复用以运行时校验为准，复核等步骤仍可能使用 API。'
-                : 'Estimated reuse $hits / $_total blocks, ${_total - hits} remaining. Rechecked at run time. Review and other steps may still use the API.',
+            TranslationProgressStrings(
+              zh,
+            ).estimatedReuse(hits, _total, _total - hits),
+          ),
+        if (net != null && price != null)
+          Text(
+            TranslationProgressStrings(
+              zh,
+            ).netCost(price.range(net.low, net.high)),
+            key: const ValueKey('cache-adjusted-cost'),
+            style: Theme.of(context).textTheme.titleSmall,
           ),
         if (hits != null && hits < _total && widget.autoCheck)
-          Text(
-            zh
-                ? '模型、风格、原文或选章变化都可能减少可复用块数。'
-                : 'Model, style, source or chapter changes can reduce reuse.',
-          ),
+          Text(TranslationProgressStrings(zh).cacheStale),
       ],
     );
   }

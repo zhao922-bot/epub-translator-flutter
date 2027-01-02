@@ -46,3 +46,21 @@ test('publish requires reusable CI and checks the live tag before creating a rel
   assert.match(ci, /workflow_call:/);
   assert.equal(ci.split('ref: ${{ inputs.source_sha || github.sha }}').length - 1, 2);
 });
+
+test('only reusable CI stages the tested Windows build, after package validation', () => {
+  const read = name => readFileSync(join(__dirname, '..', 'workflows', name), 'utf8').replaceAll('\r', '');
+  const ci = read('ci.yml');
+  const release = read('release.yml');
+  assert.doesNotMatch(release, /release-windows|flutter build windows/);
+  assert.ok(release.includes('release_tag: ${{ needs.prepare.outputs.tag }}'));
+  assert.equal(ci.match(/flutter build windows/g)?.length, 1);
+  const validation = ci.indexOf('scripts\\package-windows.ps1');
+  const staging = ci.indexOf('uses: actions/upload-artifact@v4');
+  assert.ok(validation > 0 && staging > validation);
+  assert.ok(ci.slice(validation, staging).includes("inputs.release_tag != '' && inputs.source_sha == steps.source.outputs.sha"));
+  for (const suffix of ['-setup.exe', '.zip']) {
+    assert.ok(ci.includes('dist/folioferry-${{ inputs.release_tag }}-windows-x64' + suffix));
+  }
+  assert.equal(ci.match(/uses: \.\/\.github\/actions\/cargo-cache/g)?.length, 2);
+  assert.match(release, /uses: \.\/\.github\/actions\/cargo-cache/);
+});

@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import '../../translation/domain/models/chat_api_endpoint.dart';
 import '../../translation/domain/models/translation_config.dart';
 
@@ -15,6 +17,7 @@ class ApiProfile {
     this.parameters,
     this.maxOutputTokens,
     this.keyless,
+    this._credential,
   );
 
   final String name;
@@ -27,6 +30,13 @@ class ApiProfile {
   final CustomReasoningParameters? parameters;
   final int maxOutputTokens;
   final bool keyless;
+  // Only used for local comparisons, never serialized or shown in the UI.
+  final Digest _credential;
+  bool matches(ApiProfile? current) =>
+      current != null &&
+      _credential == current._credential &&
+      jsonEncode(toJson()..remove('name')) ==
+          jsonEncode(current.toJson()..remove('name'));
 
   static bool validName(String name) =>
       name.isNotEmpty &&
@@ -106,6 +116,7 @@ class ApiProfile {
       parameters,
       config.maxOutputTokens,
       key.isEmpty,
+      sha256.convert(utf8.encode(key)),
     );
   }
 

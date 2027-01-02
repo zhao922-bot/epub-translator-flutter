@@ -43,6 +43,21 @@ class Edition {
   String get sourceKey => _key(sourcePath);
   bool get legacy => fingerprint == null;
 
+  TranslationJob? reviewJob(Iterable<TranslationJob> history) {
+    final input = sourceKey;
+    final output = _key(outputPath);
+    return history
+        .where(
+          (job) =>
+              job.hasExportableEpub &&
+              job.qualityReportPath?.isNotEmpty == true &&
+              _key(job.outputPath) == output &&
+              _key(job.inputPath) == input &&
+              (job.outputSha256 == null || job.outputSha256 == fingerprint),
+        )
+        .firstOrNull;
+  }
+
   Map<String, Object?> _toJson() => {
     'version': 1,
     'source': sourcePath,
@@ -329,24 +344,93 @@ class EditionStore {
     return current.status(verify: true);
   }
 
+  // A hidden marker is scoped to one immutable record. Keep the original
+  // fingerprint for verification if the user restores the file later.
+  static String _marker(Edition item) {
+    final key = item.legacy
+        ? jsonEncode([item.sourcePath, item.outputPath])
+        : jsonEncode(item._toJson());
+    return '${sha256.convert(utf8.encode(key))}.hidden';
+  }
+
+  Future<int> removeMissing(Iterable<Edition> candidates) async {
+    final dir = await _directory();
+    var changed = 0;
+    for (final item in candidates) {
+      if (await item.status() != EditionStatus.missing) continue;
+      // A detached volume or inaccessible directory is not a deleted book.
+      if (!await File(item.outputPath).parent.exists()) continue;
+      await dir.create(recursive: true);
+      final marker = File(path.join(dir.path, _marker(item)));
+      if (await marker.exists()) continue;
+      if (await item.status() != EditionStatus.missing) continue;
+      await writeFileAtomically(marker, '1');
+      changed++;
+    }
+    return changed;
+  }
+
+  // Private catalogue files are immutable and content-addressed. Cache only
+  // validated records and stat each one so other processes remain visible.
+  static final _cache =
+      <String, ({int size, DateTime stamp, DateTime changed, Edition value})>{};
+
+  static Future<Edition?> _read(File file) async {
+    try {
+      final stat = await file.stat();
+      if (stat.type != FileSystemEntityType.file || stat.size > 512 * 1024) {
+        return null;
+      }
+      final cached = _cache[file.path];
+      if (cached != null &&
+          cached.size == stat.size &&
+          cached.stamp == stat.modified &&
+          cached.changed == stat.changed) {
+        return cached.value;
+      }
+      final text = await file.readAsString();
+      final value = Edition._parse(jsonDecode(text));
+      if (value == null ||
+          path.basename(file.path) !=
+              '${sha256.convert(utf8.encode(text))}.json') {
+        return null;
+      }
+      if (_cache.length >= 512) _cache.remove(_cache.keys.first);
+      _cache[file.path] = (
+        size: stat.size,
+        stamp: stat.modified,
+        changed: stat.changed,
+        value: value,
+      );
+      return value;
+    } on FormatException {
+      return null;
+    } on FileSystemException {
+      return null;
+    }
+  }
+
   Future<List<Edition>> load([
     Iterable<TranslationJob> history = const [],
   ]) async {
     final records = <Edition>[];
     final dir = await _directory();
+    final hidden = <String>{};
     if (await dir.exists()) {
-      await for (final file in dir.list(followLinks: false)) {
-        if (file is! File || !file.path.endsWith('.json')) continue;
-        try {
-          if (await file.length() > 512 * 1024) continue;
-          final record = Edition._parse(jsonDecode(await file.readAsString()));
-          if (record != null) records.add(record);
-        } on FormatException {
-          continue;
-        } on FileSystemException {
-          continue;
-        }
+      final batch = <Future<Edition?>>[];
+      Future<void> flush() async {
+        records.addAll((await Future.wait(batch)).whereType<Edition>());
+        batch.clear();
       }
+
+      await for (final file in dir.list(followLinks: false)) {
+        if (file is! File) continue;
+        if (file.path.endsWith('.hidden')) hidden.add(path.basename(file.path));
+        if (!file.path.endsWith('.json')) continue;
+        batch.add(_read(file));
+        if (batch.length == 8) await flush();
+      }
+      await flush();
     }
     records.sort((a, b) => b.created!.compareTo(a.created!));
     final seen = records.map((e) => _key(e.outputPath)).toSet();
@@ -359,6 +443,32 @@ class EditionStore {
           Edition._(sourcePath: job.inputPath, outputPath: job.outputPath),
         );
       }
+    }
+    if (hidden.isNotEmpty) {
+      final missing = <Edition>{};
+      final pending = <Future<void>>[];
+      Future<void> checkHidden(Edition record) async {
+        // Only absence matters here. Do not rehash large restored EPUBs
+        // while listing the catalogue.
+        if (await FileSystemEntity.type(
+              record.outputPath,
+              followLinks: false,
+            ) ==
+            FileSystemEntityType.notFound) {
+          missing.add(record);
+        }
+      }
+
+      for (final item in records) {
+        if (!hidden.contains(_marker(item))) continue;
+        pending.add(checkHidden(item));
+        if (pending.length == 8) {
+          await Future.wait(pending);
+          pending.clear();
+        }
+      }
+      await Future.wait(pending);
+      records.removeWhere(missing.contains);
     }
     return records;
   }

@@ -31,7 +31,7 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
   final _search = TextEditingController();
   bool _busy = false;
   bool _prompting = false;
-  String? _error;
+  String? _error, _exported;
 
   @override
   void initState() {
@@ -55,12 +55,17 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
     if (_busy || _prompting || !_canEdit()) return;
     setState(() {
       _busy = true;
+      _exported = null;
       _error = null;
     });
     try {
       await action();
     } catch (error) {
-      if (mounted) _error = strings.glossaryLibraryErrorMessage(error);
+      if (mounted) {
+        _error = error is FormatException
+            ? strings.glossaryBadFile
+            : strings.glossaryLibraryErrorMessage(error);
+      }
     } finally {
       if (mounted) {
         setState(() {
@@ -73,14 +78,31 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
     }
   }
 
+  Future<void> _importFile(AppStrings strings) async {
+    ImportedGlossary? item;
+    await _perform(() async {
+      item = await ref.read(glossaryFilesProvider).pick();
+    }, strings);
+    if (item case final doc?) {
+      if (_canEdit()) {
+        await _editLibrary(
+          strings,
+          initialContent: doc.content,
+          initialName: doc.name,
+        );
+      }
+    }
+  }
+
   Future<void> _editLibrary(
     AppStrings strings, {
     GlossaryLibrary? existing,
     String initialContent = '',
+    String? initialName,
   }) async {
     if (_busy || _prompting || !_canEdit()) return;
     final form = GlobalKey<FormState>();
-    var name = existing?.name ?? '';
+    var name = existing?.name ?? initialName ?? '';
     var content = existing?.content ?? initialContent;
     setState(() {
       _prompting = true;
@@ -93,7 +115,9 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
         builder: (ctx) => AlertDialog(
           scrollable: true,
           title: Text(
-            existing != null
+            initialName != null
+                ? strings.importLibraryTitle
+                : existing != null
                 ? strings.glossaryLibraryEditTitle
                 : initialContent.trim().isNotEmpty
                 ? strings.glossaryLibrarySaveCurrentTitle
@@ -336,6 +360,7 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
     );
     setState(() {
       _busy = true;
+      _exported = null;
       _error = null;
     });
     var applied = false;
@@ -393,6 +418,12 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(strings.glossaryLibrariesHelp),
+                  Text(
+                    strings.glossaryFormats,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  if (_exported case final file?)
+                    SelectableText(strings.glossarySavedAt(file)),
                   const SizedBox(height: 12),
                   Wrap(
                     spacing: 8,
@@ -408,6 +439,12 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
                             : null,
                         icon: const Icon(Icons.bookmark_add_outlined, size: 18),
                         label: Text(strings.glossaryLibrarySaveCurrentButton),
+                      ),
+                      OutlinedButton.icon(
+                        key: const ValueKey('glossary-import'),
+                        onPressed: enabled ? () => _importFile(strings) : null,
+                        icon: const Icon(Icons.file_open_outlined, size: 18),
+                        label: Text(strings.glossaryPick),
                       ),
                       OutlinedButton.icon(
                         key: const ValueKey('glossary-library-new'),
@@ -487,6 +524,23 @@ class _GlossaryLibraryDialogState extends ConsumerState<GlossaryLibraryDialog> {
                                 ? () => _editLibrary(strings, existing: library)
                                 : null,
                             child: Text(strings.glossaryLibraryEditAction),
+                          ),
+                          PopupMenuButton<GlossaryFormat>(
+                            tooltip: strings.glossaryWrite,
+                            enabled: enabled,
+                            icon: const Icon(Icons.file_download_outlined),
+                            onSelected: (format) => _perform(() async {
+                              _exported = await ref
+                                  .read(glossaryFilesProvider)
+                                  .save(library, format);
+                            }, strings),
+                            itemBuilder: (_) => [
+                              for (final f in GlossaryFormat.values)
+                                PopupMenuItem(
+                                  value: f,
+                                  child: Text(f.name.toUpperCase()),
+                                ),
+                            ],
                           ),
                           IconButton(
                             tooltip: strings.glossaryLibraryDeleteTooltip,

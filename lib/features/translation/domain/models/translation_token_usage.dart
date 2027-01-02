@@ -1,5 +1,13 @@
 import 'dart:math';
 
+/// Zero-copy view of a persisted usage record. Keep unknown provider fields
+/// for round trips and use typed getters for budget and display decisions.
+extension type const ApiUsage(Map<String, Object> _record)
+    implements Map<String, Object> {
+  TranslationTokenUsage get tokens => TranslationTokenUsage(_record);
+  bool get batchBudgetPaused => _record['batchBudgetPaused'] == true;
+}
+
 /// User-facing view of cumulative accounting. Provider usage and conservative
 /// charges for unreported physical requests stay distinct throughout.
 class TranslationTokenUsage {

@@ -8,7 +8,7 @@ import '../../application/api_profile.dart';
 import '../../application/api_profile_service.dart';
 import '../../application/settings_controller.dart';
 import 'api_profiles_strings.dart';
-import 'settings_copy.dart';
+import 'settings_strings.dart';
 
 export '../../application/api_profile_service.dart'
     show apiProfileStoreProvider;
@@ -26,6 +26,7 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
   bool _busy = false;
   bool _prompting = false;
   ApiProfileError? _error;
+  ({String id, bool ok})? _tested;
 
   @override
   void initState() {
@@ -82,6 +83,8 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
   Future<void> _save(
     AppStrings strings, {
     String? replace,
+    String? copyId,
+    ApiProfile? copy,
     ApiProfile? previous,
   }) async {
     if (_busy || _prompting || !_canEdit()) return;
@@ -89,11 +92,12 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
     final active = current.apiProviderSelection == ApiProviderSelection.custom
         ? SettingsSecretSlot.custom
         : SettingsSecretSlot.deepSeek;
-    if (ref.read(settingsProvider.notifier).secretReadFailed(active)) {
+    if (copy == null &&
+        ref.read(settingsProvider.notifier).secretReadFailed(active)) {
       setState(() => _error = ApiProfileError.unavailable);
       return;
     }
-    final preview = ApiProfile.preview(current);
+    final preview = copy ?? ApiProfile.preview(current);
     if (preview == null) {
       setState(() => _error = ApiProfileError.invalid);
       return;
@@ -111,7 +115,9 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
         builder: (ctx) => AlertDialog(
           scrollable: true,
           title: Text(
-            previous == null
+            copy != null
+                ? strings.copyProfileLabel
+                : previous == null
                 ? strings.apiProfileSaveCurrentTitle
                 : strings.apiProfileUpdateTitle(previous.name),
           ),
@@ -121,7 +127,11 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(strings.apiProfileSaveHelp),
+                Text(
+                  copy == null
+                      ? strings.apiProfileSaveHelp
+                      : strings.copyProfileHelp,
+                ),
                 const SizedBox(height: 12),
                 Text(_summary(strings, preview)),
                 const SizedBox(height: 16),
@@ -168,7 +178,63 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
       if (!identical(current, ref.read(settingsProvider))) {
         throw ApiProfileError.changed;
       }
-      await _store.save(result!, current, replace: replace);
+      final source = copy == null
+          ? current
+          : await _store.resolve(copyId!, copy, current);
+      if (!_canEdit() || !identical(current, ref.read(settingsProvider))) {
+        throw ApiProfileError.changed;
+      }
+      await _store.save(result!, source, replace: replace);
+    });
+  }
+
+  Future<void> _test(AppStrings strings, String id, ApiProfile profile) async {
+    if (_busy || _prompting || !_canEdit()) return;
+    final current = ref.read(settingsProvider);
+    setState(() {
+      _prompting = true;
+      _tested = null;
+    });
+    bool? confirmed;
+    try {
+      confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          scrollable: true,
+          title: Text(strings.testProfileLabel),
+          content: Text(
+            '${_summary(strings, profile)}\n\n${strings.testProfileHelp}',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(strings.apiProfileCancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(strings.testProfileLabel),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _prompting = false);
+    }
+    if (confirmed != true || !_canEdit()) return;
+    await _perform(() async {
+      final cfg = await _store.resolve(id, profile, current);
+      if (!_canEdit() || !identical(current, ref.read(settingsProvider))) {
+        throw ApiProfileError.changed;
+      }
+      final tester = ConnectionTestController(
+        ref.read(translationRepositoryProvider),
+      );
+      try {
+        final passed = await tester.runOnce(cfg);
+        if (mounted) _tested = (id: id, ok: passed);
+      } finally {
+        tester.dispose();
+      }
     });
   }
 
@@ -245,6 +311,7 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
   @override
   Widget build(BuildContext context) {
     final strings = ref.watch(appStringsProvider);
+    final current = ApiProfile.preview(ref.watch(settingsProvider));
     final active = ref.watch(
       translationDashboardProvider.select((value) => value.isRunActive),
     );
@@ -308,6 +375,19 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
                     for (final entry in items.entries) ...[
                       const Divider(),
                       if (entry.value case final profile?) ...[
+                        if (profile.matches(current))
+                          Text(
+                            strings.activeProfileLabel,
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                          ),
+                        if (_tested?.id == entry.key)
+                          Text(
+                            _tested!.ok
+                                ? strings.profileConnected
+                                : strings.profileFailed,
+                          ),
                         Text(
                           profile.name,
                           style: Theme.of(context).textTheme.titleMedium,
@@ -322,6 +402,25 @@ class _ApiProfilesDialogState extends ConsumerState<ApiProfilesDialog> {
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           if (entry.value != null) ...[
+                            IconButton(
+                              tooltip: strings.testProfileLabel,
+                              icon: const Icon(Icons.network_check),
+                              onPressed: canSaveOrSwitch
+                                  ? () =>
+                                        _test(strings, entry.key, entry.value!)
+                                  : null,
+                            ),
+                            IconButton(
+                              tooltip: strings.copyProfileLabel,
+                              icon: const Icon(Icons.copy_outlined),
+                              onPressed: canSaveOrSwitch
+                                  ? () => _save(
+                                      strings,
+                                      copyId: entry.key,
+                                      copy: entry.value,
+                                    )
+                                  : null,
+                            ),
                             FilledButton.tonal(
                               onPressed: canSaveOrSwitch
                                   ? () => _confirm(

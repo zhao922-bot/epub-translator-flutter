@@ -378,7 +378,8 @@ class _Adapter implements HttpClientAdapter {
     final payload = jsonDecode(request) as Map;
     final reply = {
       'blocks': [
-        for (final b in (payload['blocks'] as List).cast<Map>())
+        for (final b
+            in (payload['blocks'] as List).cast<Map<dynamic, dynamic>>())
           {'id': b['id'], 'html': '<p>第一天下起了雨。</p>'},
       ],
     };

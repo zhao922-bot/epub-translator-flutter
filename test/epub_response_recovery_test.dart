@@ -56,7 +56,7 @@ void main() {
       }
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
-      final requests = <Map>[];
+      final requests = <Map<dynamic, dynamic>>[];
       server.listen((request) async {
         requests.add(
           jsonDecode(await utf8.decoder.bind(request).join()) as Map,

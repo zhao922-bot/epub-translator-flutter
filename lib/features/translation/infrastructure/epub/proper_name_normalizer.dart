@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import '../glossary_index.dart';
+import '../../domain/planning/glossary_index.dart';
 import 'epub_html_extractor.dart';
 import 'epub_dom.dart';
 import 'xhtml_html_compatibility.dart';

@@ -6,8 +6,9 @@ import '../../../../shared/localization/app_strings.dart';
 import '../../../translation/application/translation_dashboard_controller.dart';
 import '../../../translation/domain/models/translation_config.dart';
 import '../../application/settings_controller.dart';
-import '../../infrastructure/model_catalog.dart';
-import 'settings_copy.dart';
+import '../../application/model_catalog_models.dart';
+import 'settings_strings.dart';
+import '../../../../shared/localization/model_setup_strings.dart';
 
 /// A one-shot query for the connection the user actually confirmed. Closing
 /// the picker cancels the request and discards its in-memory model list.
@@ -107,7 +108,7 @@ class _ModelPickerDialogState extends ConsumerState<ModelPickerDialog> {
                         child: compact && showSearch
                             ? _searchBox(s)
                             : Text(
-                                s.isChinese ? '选择模型' : 'Choose a model',
+                                ModelSetupStrings(s.isChinese).chooseModel,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: Theme.of(context).textTheme.titleLarge,
@@ -131,9 +132,9 @@ class _ModelPickerDialogState extends ConsumerState<ModelPickerDialog> {
                       _searchBox(s),
                       const SizedBox(height: 10),
                       Text(
-                        s.isChinese
-                            ? '共 ${results.length} 个模型，部分可能不支持对话。'
-                            : '${results.length} results. Some models may not support chat.',
+                        ModelSetupStrings(
+                          s.isChinese,
+                        ).modelResults(results.length),
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
@@ -145,7 +146,7 @@ class _ModelPickerDialogState extends ConsumerState<ModelPickerDialog> {
                           ? SingleChildScrollView(
                               padding: const EdgeInsets.symmetric(vertical: 24),
                               child: Text(
-                                s.isChinese ? '没有匹配的模型' : 'No matching models',
+                                ModelSetupStrings(s.isChinese).noModels,
                                 textAlign: TextAlign.center,
                               ),
                             )
@@ -177,7 +178,7 @@ class _ModelPickerDialogState extends ConsumerState<ModelPickerDialog> {
       keyboardType: TextInputType.url,
       onChanged: (value) => setState(() => _query = value.trim().toLowerCase()),
       decoration: InputDecoration(
-        hintText: s.isChinese ? '搜索模型 ID' : 'Search model IDs',
+        hintText: ModelSetupStrings(s.isChinese).searchModels,
         isDense: true,
         prefixIcon: const Icon(Icons.search_rounded),
         suffixIcon: _query.isEmpty
@@ -196,11 +197,7 @@ class _ModelPickerDialogState extends ConsumerState<ModelPickerDialog> {
 
   Widget _status(AppStrings s) {
     if (_stale) {
-      return Text(
-        s.isChinese
-            ? '设置或任务状态已变化，请关闭后重新获取。'
-            : 'Settings or task status changed. Close this list and fetch again.',
-      );
+      return Text(ModelSetupStrings(s.isChinese).staleSelection);
     }
     final error = _error;
     if (error == null) {
@@ -222,9 +219,7 @@ class _ModelPickerDialogState extends ConsumerState<ModelPickerDialog> {
         Text(s.catalogError(error), textAlign: TextAlign.center),
         const SizedBox(height: 8),
         Text(
-          s.isChinese
-              ? '也可以关闭此窗口，手动填写模型 ID。'
-              : 'You can close this window and enter a model ID manually.',
+          ModelSetupStrings(s.isChinese).pickerStillRunning,
           style: Theme.of(context).textTheme.bodySmall,
           textAlign: TextAlign.center,
         ),

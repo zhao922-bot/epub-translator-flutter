@@ -9,7 +9,6 @@ import 'package:path/path.dart' as path;
 import '../../../shared/io/atomic_file_writer.dart';
 import '../../../shared/io/settings_file_lock.dart';
 import '../../../shared/io/strip_bom.dart';
-import '../../../shared/logging/app_logger.dart';
 import '../../../shared/platform/platform_utils.dart';
 import '../../translation/domain/models/translation_config.dart';
 import '../application/api_profile.dart';
@@ -93,18 +92,29 @@ class ApiProfileStore {
     return (profile: profile, key: key);
   }
 
-  /// Allow removing a lost/unreadable record without destroying its siblings.
-  Future<Map<String, ApiProfile?>> list() => _locked((_, ids) async {
-    final result = <String, ApiProfile?>{};
-    for (final id in ids) {
-      try {
-        result[id] = (await _read(id)).profile;
-      } catch (_) {
-        result[id] = null;
+  // Bound platform calls and discard the actual key as each read completes.
+  // Names and settings stay inside the encrypted revision, never in the index.
+  Future<Map<String, ApiProfile?>> _profiles(List<String> ids) async {
+    final result = <String, ApiProfile?>{for (final id in ids) id: null};
+    var next = 0;
+    Future<void> worker() async {
+      while (next < ids.length) {
+        final id = ids[next++];
+        try {
+          result[id] = (await _read(id)).profile;
+        } catch (_) {
+          // A damaged sibling can still be removed individually.
+          result[id] = null;
+        }
       }
     }
+
+    await Future.wait(List.generate(min(4, ids.length), (_) => worker()));
     return result;
-  });
+  }
+
+  Future<Map<String, ApiProfile?>> list() =>
+      _locked((_, ids) => _profiles(ids));
 
   Future<void> _remove(String id) async {
     try {
@@ -132,22 +142,11 @@ class ApiProfileStore {
     if (replace != null && !ids.contains(replace)) {
       throw ApiProfileError.changed;
     }
-    for (final id in ids) {
-      if (id == replace) continue;
-      try {
-        if ((await _read(id)).profile.name.toLowerCase() ==
-            profile.name.toLowerCase()) {
-          throw ApiProfileError.duplicate;
-        }
-      } on ApiProfileError catch (error) {
-        if (error == ApiProfileError.duplicate) rethrow;
-      } catch (error) {
-        // Ignore unrelated unreadable sibling records when saving others.
-        AppLogger.warn(
-          'Skipping unreadable sibling API profile during save (${error.runtimeType}).',
-          tag: 'settings',
-        );
-      }
+    final others = await _profiles(ids.where((id) => id != replace).toList());
+    if (others.values.any(
+      (entry) => entry?.name.toLowerCase() == profile.name.toLowerCase(),
+    )) {
+      throw ApiProfileError.duplicate;
     }
     final id = _revision();
 
@@ -202,7 +201,8 @@ class ApiProfileStore {
   ) async {
     if (!ids.contains(id)) throw ApiProfileError.changed;
     final saved = await _read(id);
-    if (jsonEncode(saved.profile.toJson()) != jsonEncode(confirmed.toJson())) {
+    if (saved.profile.name != confirmed.name ||
+        !saved.profile.matches(confirmed)) {
       throw ApiProfileError.changed;
     }
     return saved.profile.applyTo(current, saved.key);

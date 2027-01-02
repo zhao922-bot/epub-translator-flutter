@@ -8,7 +8,7 @@ import 'package:epub_translator_flutter/features/translation/domain/models/trans
 import 'package:epub_translator_flutter/features/translation/infrastructure/epub/cancellation_listener.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/epub/epub_chapter_translator.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/epub/epub_html_extractor.dart';
-import 'package:epub_translator_flutter/features/translation/infrastructure/epub/footnote_batch_planner.dart';
+import 'package:epub_translator_flutter/features/translation/domain/planning/footnote_batch_planner.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/epub/translation_api_client.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/translation_cache_store.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -605,7 +605,7 @@ class _EmptySlotBatchApi extends _FakeApi {
         _replied = true;
         requests.add(data);
         final first = blocks.first as Map;
-        final slots = (first['slots'] as List).cast<Map>();
+        final slots = (first['slots'] as List).cast<Map<dynamic, dynamic>>();
         final reply = {
           'blocks': [
             {

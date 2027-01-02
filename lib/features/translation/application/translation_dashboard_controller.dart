@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 import 'package:dio/dio.dart';
-import 'package:open_filex/open_filex.dart';
+import 'edition_service.dart' show openEditionFile;
 import 'package:path/path.dart' as path;
 
 import '../../../shared/localization/app_strings.dart';
@@ -44,6 +44,7 @@ import '../infrastructure/repositories/epub_translation_repository.dart';
 import 'dashboard_error_messages.dart';
 import 'dashboard_estimate_memoizer.dart';
 import 'dashboard_progress_coalescer.dart';
+import '../../../shared/localization/task_status_strings.dart';
 
 export '../infrastructure/chapter_selection_store.dart' show ChapterDraftStatus;
 
@@ -1316,10 +1317,8 @@ class TranslationDashboardController
       return;
     }
     final message = paused
-        ? (_s.isChinese
-              ? '已暂停新请求，已发出的请求会继续结算。'
-              : 'New requests paused. Pending requests will finish.')
-        : (_s.isChinese ? '已继续翻译。' : 'Translation resumed.');
+        ? (TaskStatusStrings(_s.isChinese).pausing)
+        : (TaskStatusStrings(_s.isChinese).resumed);
     state = state.copyWith(isPaused: paused, logs: [...state.logs, message]);
     if (batch.running) {
       if (paused) {

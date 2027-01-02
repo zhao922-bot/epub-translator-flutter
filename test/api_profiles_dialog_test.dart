@@ -33,6 +33,18 @@ class _Settings extends SettingsStore {
 class _Profiles extends ApiProfileStore {
   final entries = <String, ApiProfile>{};
   int activations = 0;
+  int resolutions = 0;
+  @override
+  Future<TranslationConfig> resolve(
+    String id,
+    ApiProfile confirmed,
+    TranslationConfig current,
+  ) async {
+    if (entries[id] != confirmed) throw ApiProfileError.changed;
+    resolutions++;
+    return confirmed.applyTo(current, 'other-fixture');
+  }
+
   String? savedKey;
   @override
   Future<Map<String, ApiProfile?>> list() async => Map.of(entries);
@@ -78,7 +90,17 @@ class _NoRequests implements TranslationRepository {
       throw StateError('Unexpected repository call');
 }
 
+class _ConnectionOnly extends _NoRequests {
+  final probes = <TranslationConfig>[];
+  @override
+  Future<String> testConnection({required TranslationConfig config}) async {
+    probes.add(config);
+    return config.apiKey;
+  }
+}
+
 void main() {
+  late _ConnectionOnly connection;
   final entry = find.byKey(const ValueKey('settings-api-profiles'));
   final confirm = find.byKey(const ValueKey('confirm-api-profile'));
   late _Profiles profiles;
@@ -90,11 +112,13 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     settings = _Settings(language);
     profiles = _Profiles();
+    connection = _ConnectionOnly();
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
           settingsStoreProvider.overrideWithValue(settings),
           apiProfileStoreProvider.overrideWithValue(profiles),
+          translationRepositoryProvider.overrideWithValue(connection),
           translationDashboardProvider.overrideWith(
             (ref) => TranslationDashboardController(repository: _NoRequests()),
           ),
@@ -114,6 +138,46 @@ void main() {
     await tester.tap(button);
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'connection is explicit and a duplicate uses the saved credential without switching',
+    (tester) async {
+      await mount(tester, UiLanguage.english);
+      profiles.entries['active'] = ApiProfile.capture('Home', settings.config)!;
+      final other = settings.config.copyWith(
+        apiKey: 'other-fixture',
+        deepseekApiKey: 'other-fixture',
+      );
+      profiles.entries['second'] = ApiProfile.capture('Other', other)!;
+      await press(tester, entry);
+      expect(find.text('In use'), findsOneWidget);
+      await press(tester, find.byTooltip('Test connection').last);
+      expect(connection.probes, isEmpty);
+      await press(tester, find.text('Cancel').last);
+      expect(profiles.resolutions, 0);
+      await press(tester, find.byTooltip('Test connection').last);
+      await press(tester, find.widgetWithText(FilledButton, 'Test connection'));
+      expect(find.text('Connected'), findsOneWidget);
+      expect(connection.probes.single.apiKey, 'other-fixture');
+      expect(find.textContaining('other-fixture'), findsNothing);
+      await press(tester, find.byTooltip('Duplicate profile').last);
+      await tester.enterText(
+        find
+            .descendant(
+              of: find.byType(Form).last,
+              matching: find.byType(TextFormField),
+            )
+            .last,
+        'New name',
+      );
+      await press(tester, find.widgetWithText(FilledButton, 'Save').last);
+      expect(profiles.savedKey, 'other-fixture');
+      expect(profiles.entries['new']?.name, 'New name');
+      expect(settings.config.apiKey, 'current-fixture');
+      expect(connection.probes, hasLength(1));
+      expect(profiles.activations, 0);
+    },
+  );
 
   testWidgets('switch waits for explicit approval of destination and model', (
     tester,

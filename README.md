@@ -16,13 +16,13 @@
 
 ## 下载与升级
 
-当前版本为 **1.9.4+68**。可在 [1.9.4 发布页](https://github.com/zhao922-bot/epub-translator-flutter/releases/tag/v1.9.4) 查看更新说明，并下载 [SHA-256 校验文件](https://github.com/zhao922-bot/epub-translator-flutter/releases/download/v1.9.4/SHA256SUMS.txt) 核对安装包。
+当前版本为 **1.9.5+69**。可在 [1.9.5 发布页](https://github.com/zhao922-bot/epub-translator-flutter/releases/tag/v1.9.5) 查看更新说明，并下载 [SHA-256 校验文件](https://github.com/zhao922-bot/epub-translator-flutter/releases/download/v1.9.5/SHA256SUMS.txt) 核对安装包。
 
 | 平台 | 下载 | 使用方式 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [EXE 安装包](https://github.com/zhao922-bot/epub-translator-flutter/releases/download/v1.9.4/folioferry-v1.9.4-windows-x64-setup.exe) | 为当前用户安装，可从开始菜单启动 |
-| Windows 便携版 | [ZIP 压缩包](https://github.com/zhao922-bot/epub-translator-flutter/releases/download/v1.9.4/folioferry-v1.9.4-windows-x64.zip) | 完整解压后运行 `FolioFerry.exe`，保留同目录 DLL 与 `data` 文件夹 |
-| Android | [APK 安装包](https://github.com/zhao922-bot/epub-translator-flutter/releases/download/v1.9.4/folioferry-v1.9.4-android.apk) | 中文系统显示“页渡”，其他系统显示“FolioFerry” |
+| Windows 10 / 11 x64 | [EXE 安装包](https://github.com/zhao922-bot/epub-translator-flutter/releases/download/v1.9.5/folioferry-v1.9.5-windows-x64-setup.exe) | 为当前用户安装，可从开始菜单启动 |
+| Windows 便携版 | [ZIP 压缩包](https://github.com/zhao922-bot/epub-translator-flutter/releases/download/v1.9.5/folioferry-v1.9.5-windows-x64.zip) | 完整解压后运行 `FolioFerry.exe`，保留同目录 DLL 与 `data` 文件夹 |
+| Android | [APK 安装包](https://github.com/zhao922-bot/epub-translator-flutter/releases/download/v1.9.5/folioferry-v1.9.5-android.apk) | 中文系统显示“页渡”，其他系统显示“FolioFerry” |
 
 - **Android 升级**沿用 v1.6.31 起的应用标识与发布签名，可直接覆盖安装同签名的旧版。使用更早或其他签名的版本时，请先备份设置与数据。
 - **Windows 升级**：安装包沿用原应用标识，已有安装会继续使用原安装目录；设置、密钥、任务记录和缓存继续从原数据位置读取。
@@ -39,18 +39,18 @@
 
 ## 批量队列、多模型、术语库与译本管理
 
-- **批量翻译队列**支持排序、跳过、全部暂停、继续与取消。队列内的书共用输出目录，队列 Token 上限与单书预算分别设置。Windows 可多选或拖入多本书。拖入时先列出可加入、重复、无法读取和格式不符的文件，确认后才加入队列。
+- **批量翻译队列**支持排序、跳过、全部暂停、继续与取消。队列内的书共用输出目录，队列 Token 上限与单书预算分别设置。Windows 可多选或拖入多本书。拖入时先列出可加入、重复、无法读取和格式不符的文件，确认后才加入队列。队列空闲时可从单本菜单打开译本或对应的复核报告。失败、中止或等待确认的书可单独重试，仍受单书与队列预算约束。
 - **Windows 和 Android 队列草稿**默认关闭。在“批量翻译”中开启“在本机保留未完成队列”后，会保存待处理文件路径、输出目录、模型标识和预算记录。重开后在空队列里点“检查上次的队列草稿”，核对文件、当前模型、目录和预算再确认恢复。恢复不会自动启动翻译，记录的用量可能未计入中断前最后的请求。
-- **多模型配置**：在“设置 → 接口”点击“模型配置”，将当前服务商、接口地址、模型、密钥与推理/流式/输出上限保存为命名配置。切换前需确认目标地址与模型，密钥保留在本机安全存储中。
-- **跨书术语库**：在锁定术语输入框下方打开“管理跨书术语库”，支持保存、搜索、编辑和删除命名术语库。应用前预览新增、未变与冲突条目，并支持合并（保留当前/使用术语库）或完全替换。
-- **译本管理**：在任务历史中点击“译本管理”，按原书分组查看已导出译本、导出模式与复核统计。打开前会校验文件存在性与 SHA-256；该功能只维护本地索引，不自动复制备份文件。
+- **多模型配置**：在“设置 → 接口”点击“模型配置”，将当前服务商、接口地址、模型、密钥与推理/流式/输出上限保存为命名配置。当前配置的标记会核对密钥和模型参数。可复制已保存的配置，或单独测试连接。测试前需要确认，可能产生 API 费用，不会切换当前配置。密钥保留在本机安全存储中。
+- **跨书术语库**：在锁定术语输入框下方打开“管理跨书术语库”，支持保存、搜索、编辑和删除命名术语库。支持导入和导出 UTF-8 编码的 TXT、TSV 和 JSON 文件，文件上限为 1 MiB，正文上限为 10 万个字符。TXT 每行一条规则，TSV 用制表符分隔原词与译名，JSON 包含 `name` 和 `content` 两个字段。导入后先确认名称和正文，保存为新库。应用前可预览冲突，再选择合并或完全替换。
+- **译本管理**：在任务历史中点击“译本管理”，按原书分组查看已导出译本、导出模式与复核统计。可从匹配的历史任务打开复核报告，在 Windows 上还能定位文件。打开前会核对已有的 SHA-256 指纹。清理失效项只隐藏缺失的记录，保留任务、报告和指纹。把文件移回原路径并刷新后，记录会重新出现。
 
 ## 五步开始
 
 1. 在“设置 → API”中选择 DeepSeek 或 Custom，填写接口地址和 API Key。点击“获取模型”搜索并选用模型，也可手动填写模型 ID。Custom 用于兼容 OpenAI Chat Completions 的服务。使用本机免密接口时可留空密钥，支持 `localhost`、`127.0.0.1` 和 `[::1]`。
 2. 测试连接，确认所填模型能返回正常文本。新用户的界面语言和字号默认跟随系统，也可以在“语言与外观”中调整。工作台的“翻译成”单独控制译文语言。
 3. 导入 EPUB，选择“仅本地检查”。从工作台或任务页重试失败、已取消的检查也只读取本机文件。选择分析风格时会向所配接口发送书摘，可能产生费用。
-4. 选择章节和风格。使用通用风格无需请求模型。在手机底部或桌面右侧查看范围、试译和费用预估。缺少价格时可直接填写当前模型单价。缓存预检查只在本机运行，费用区间尚未扣除预计的缓存命中。
+4. 选择章节和风格。使用通用风格无需请求模型。在手机底部或桌面右侧查看范围、试译和费用预估。缺少价格时可直接填写当前模型单价。缓存预检查只在本机运行。有单价时，检查后还会显示按剩余工作量折算的费用区间。
 5. 开始翻译，完成后查看译本和复核建议。Android 会先将译本保存在应用内。点“保存到下载”后可看到实际文件名，直接打开或再存一份。
 
 检查书籍并按需确认风格后，可一键试译已选章节的前 3 个文本块，也可以自选某一章的起止块或试译整章。试译结果逐块展示原文和译文，继续翻译时沿用原来的章节选择。试译不导出 EPUB，API 用量计入本书预算。
@@ -67,7 +67,7 @@
 ### 规划翻译用量
 
 - 经济方案开启 Token 节省模式，关闭风格分析和语义复核。均衡方案启用风格档案并复核风险段落，高质量方案将复核范围扩大到全部段落。复核仍受请求数和 Token 预算限制。切换前可查看具体改动，手动修改后可保留自定义组合。
-- 在接口设置中为当前模型填写每百万 Token 的输入、输出和可选缓存命中价格，支持人民币和美元。工作台根据所选章节的 Token 区间与最低、最高单价粗估费用。缓存预检查的结果单独展示。历史用量按当前单价折算，切换模型或服务商未完整返回用量时，估算可能偏离实际账单。
+- 在接口设置中为当前模型填写每百万 Token 的输入、输出和可选缓存命中价格，支持人民币和美元。工作台根据所选章节的 Token 区间与最低、最高单价粗估费用。本地缓存预检查后，另按未命中文本块的比例估算剩余费用，并保留风格分析和复核的预算余量。各块长度可能不同，实际费用以账单为准。历史用量按当前单价折算，切换模型或服务商未完整返回用量时，估算可能偏离实际账单。
 - “最多尝试”包含首次请求。对同一请求，自动兼容和重试共享次数。拆分批次、逐段修复和额外复核会产生独立请求，请使用单书预算控制总用量。
 - 本地缓存预检查无需调用模型。同一 EPUB 仅改名或移动后仍可命中。升级前的缓存如保留了相匹配的任务进度，也可继续复用。更换模型、风格或术语后请重新检查。试译与正式翻译的上下文一致且校验通过时可以复用译文。节省模式下，缺少全书记忆的试译缓存会单独保存。实际复用以正式运行时的校验为准，复核等步骤仍可能发起请求。
 
@@ -146,7 +146,7 @@ Windows 需要 Visual Studio 的“使用 C++ 的桌面开发”组件。打包�
 powershell -ExecutionPolicy Bypass -File tool\package_windows.ps1
 
 # Windows EXE 安装包：需 Inno Setup 6.3+，先完成上述打包
-ISCC /DAppVersion=1.9.4 /DAppBuild=68 tool\windows_installer.iss
+ISCC /DAppVersion=1.9.5 /DAppBuild=69 tool\windows_installer.iss
 
 # Android 发布使用 Android SDK 与 JDK 17
 # 将 android/key.properties.example 复制为 android/key.properties，填写本机签名配置
@@ -168,7 +168,7 @@ rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-and
 dart tool/build_native.dart android
 ```
 
-原生库放在 `build/folio_native` 下，修改 Rust 源码或执行 `flutter clean` 后需要重新构建。GitHub 发布流程会构建并核对 Windows DLL 和 Android 的三个 ABI。独立的 Windows 翻译程序需要将 `folio_cache.dll` 放到可执行文件旁。
+本地 `tool/package_windows.ps1` 默认先构建 Rust 库。使用 `-SkipBuild` 时也会检查 DLL 的架构和内容是否与本地构建产物一致。原生库放在 `build/folio_native` 下，修改 Rust 源码或执行 `flutter clean` 后需要重新构建。GitHub 发布流程会构建并核对 Windows DLL 和 Android 的三个 ABI。独立的 Windows 翻译程序需要将 `folio_cache.dll` 放到可执行文件旁。
 
 本地加速沿用原有 SHA-256 格式。模型与术语等固定设置达到 512 字节时，程序可复用这部分的哈希状态。Android 还会对至少 1 MiB 的文件分块计算指纹。Windows 大文件继续使用系统 CNG。每个 Dart 隔离区首次加载原生库时会与 Dart 校对结果。未安装原生库、自检不通过或输入超出支持范围时，会使用 Dart。术语匹配、译文检查和模型调用仍由 Dart 处理。
 

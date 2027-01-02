@@ -10,7 +10,7 @@ import '../pages/translation_review_page.dart';
 class TranslationRunDetails extends StatelessWidget {
   const TranslationRunDetails({
     super.key,
-    required this.apiUsage,
+    required Map<String, Object> apiUsage,
     required this.outputPath,
     required this.isChinese,
     this.jobId,
@@ -18,9 +18,10 @@ class TranslationRunDetails extends StatelessWidget {
     this.elapsedMilliseconds = 0,
     this.enabled = true,
     this.showReviewLink = true,
-  });
+  }) : _usageRecord = apiUsage;
 
-  final Map<String, Object> apiUsage;
+  final Map<String, Object> _usageRecord;
+  ApiUsage get apiUsage => ApiUsage(_usageRecord);
   final String outputPath;
   final String? jobId;
   final String? reportPath;
@@ -32,7 +33,7 @@ class TranslationRunDetails extends StatelessWidget {
     final strings = AppStrings(
       isChinese ? UiLanguage.chinese : UiLanguage.english,
     );
-    final usage = TranslationTokenUsage(apiUsage);
+    final usage = apiUsage.tokens;
     final cumulative = usage.cumulative;
     final kinds = usage.countsByKind('byKind');
     final times = usage.countsByKind('elapsedMsByKind');

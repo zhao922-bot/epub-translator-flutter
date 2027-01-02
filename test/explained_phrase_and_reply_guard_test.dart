@@ -47,7 +47,7 @@ class _ReplyApi extends TranslationApiClient {
       content = jsonEncode({
         'blocks': [
           for (final b in payload['blocks'] as List)
-            if (b.containsKey('slots'))
+            if ((b as Map<Object?, Object?>).containsKey('slots'))
               {
                 'id': b['id'],
                 'slots': [

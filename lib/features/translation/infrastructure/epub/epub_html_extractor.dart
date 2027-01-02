@@ -5,7 +5,7 @@ import '../../domain/models/inspected_chapter.dart';
 import 'epub_text_decoder.dart';
 import 'epub_dom.dart';
 import 'epub_plain_text.dart';
-import 'epub_semantics.dart';
+import '../../domain/planning/epub_semantics.dart';
 import 'xhtml_html_compatibility.dart';
 
 /// Shared HTML extraction / chapter categorization for inspect + repack.

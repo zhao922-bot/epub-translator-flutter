@@ -46,7 +46,7 @@ Future<void> runProbe({
             'semanticSourceAnalysis' => {
               'id': b['id'],
               'units': [
-                for (final u in b['units'])
+                for (final u in b['units'] as List<dynamic>)
                   {
                     'id': u['id'],
                     'meaning':
@@ -78,7 +78,7 @@ Future<void> runProbe({
                 'Correct the condition explicitly described by the source.',
               ],
               'coverage': [
-                for (final u in b['sourceAnalysis'])
+                for (final u in b['sourceAnalysis'] as List<dynamic>)
                   {
                     'id': u['id'],
                     'verdict': 'mismatch',

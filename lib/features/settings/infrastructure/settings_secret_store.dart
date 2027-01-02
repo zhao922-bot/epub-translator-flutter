@@ -1,4 +1,4 @@
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import '../../../shared/platform/native_platform_bridge.dart';
 
 import '../../../shared/platform/platform_utils.dart';
 
@@ -43,7 +43,6 @@ class NativeSettingsSecretStore
   static const String _apiKeyName = 'api_key';
   static const String _deepSeekApiKeyName = 'deepseek_api_key';
   static const String _customApiKeyName = 'custom_api_key';
-  static const _secureStorage = FlutterSecureStorage();
   @override
   // Versioned keys need independent native records. A shared encrypted map
   // could still lose a newer key when another process finishes an old write.
@@ -58,16 +57,19 @@ class NativeSettingsSecretStore
   static const _proxyAuthenticationName = 'http_proxy_authentication';
 
   @override
-  Future<String?> readProxyAuthentication() =>
-      _secureStorage.read(key: _proxyAuthenticationName);
+  Future<String?> readProxyAuthentication() async =>
+      await PlatformUtils.readSecret(_proxyAuthenticationName) ??
+      await NativePlatformBridge.legacyProxy();
 
   @override
   Future<void> writeProxyAuthentication(String value) =>
-      _secureStorage.write(key: _proxyAuthenticationName, value: value);
+      PlatformUtils.writeSecret(_proxyAuthenticationName, value);
 
   @override
-  Future<void> deleteProxyAuthentication() =>
-      _secureStorage.delete(key: _proxyAuthenticationName);
+  Future<void> deleteProxyAuthentication() async {
+    await PlatformUtils.deleteSecret(_proxyAuthenticationName);
+    await NativePlatformBridge.legacyProxy(retire: true);
+  }
 
   @override
   Future<void> deleteApiKey() {

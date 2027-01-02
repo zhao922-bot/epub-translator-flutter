@@ -27,7 +27,9 @@ class _Store extends SettingsStore {
   }) async {
     expect(explicitSecretMutations, isEmpty);
     writes++;
-    config = TranslationConfig.fromJson(jsonDecode(jsonEncode(value.toJson())));
+    config = TranslationConfig.fromJson(
+      jsonDecode(jsonEncode(value.toJson())) as Map<String, dynamic>,
+    );
   }
 }
 
@@ -43,7 +45,9 @@ void main() {
     expect(config.toJson(), isNot(contains('modelPrices')));
     final raw = config.copyWith(prices: {config.pricingKey: rates}).toJson();
     expect(jsonEncode(raw['modelPrices']), isNot(contains(config.apiBaseUrl)));
-    final saved = TranslationConfig.fromJson(jsonDecode(jsonEncode(raw)));
+    final saved = TranslationConfig.fromJson(
+      jsonDecode(jsonEncode(raw)) as Map<String, dynamic>,
+    );
     expect(saved.pricing?.toJson(), rates.toJson());
     expect(saved.copyWith(model: 'other').pricing, isNull);
     expect(saved.copyWith(apiBaseUrl: 'https://other.invalid').pricing, isNull);

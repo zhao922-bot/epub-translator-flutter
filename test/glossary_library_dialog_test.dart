@@ -1,3 +1,6 @@
+import 'package:epub_translator_flutter/features/settings/application/glossary_library_service.dart'
+    show glossaryFilesProvider;
+import 'package:epub_translator_flutter/features/settings/infrastructure/glossary_files.dart';
 import 'package:epub_translator_flutter/features/settings/application/settings_controller.dart';
 import 'package:epub_translator_flutter/features/settings/infrastructure/glossary_library_store.dart';
 import 'package:epub_translator_flutter/features/settings/infrastructure/settings_store.dart';
@@ -87,7 +90,20 @@ class _NoRequests implements TranslationRepository {
       throw StateError('Unexpected repository call');
 }
 
+class _Portable extends GlossaryFiles {
+  GlossaryFormat? exported;
+  @override
+  Future<ImportedGlossary?> pick() async =>
+      (name: 'Imported', content: 'name => 名字');
+  @override
+  Future<String?> save(GlossaryLibrary library, GlossaryFormat format) async {
+    exported = format;
+    return 'saved.tsv';
+  }
+}
+
 void main() {
+  late _Portable portable;
   Future<({_FakeSettingsStore settings, _FakeGlossaryLibraryStore libraries})>
   mount(WidgetTester tester, TranslationConfig initial) async {
     tester.view.physicalSize = const Size(1024, 1400);
@@ -96,11 +112,13 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     final settings = _FakeSettingsStore(initial);
     final libraries = _FakeGlossaryLibraryStore();
+    portable = _Portable();
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
           settingsStoreProvider.overrideWithValue(settings),
           glossaryLibraryStoreProvider.overrideWithValue(libraries),
+          glossaryFilesProvider.overrideWithValue(portable),
           translationDashboardProvider.overrideWith(
             (ref) => TranslationDashboardController(repository: _NoRequests()),
           ),
@@ -121,6 +139,36 @@ void main() {
     await tester.tap(button);
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'import requires confirmation and export does not change the active glossary',
+    (tester) async {
+      final env = await mount(
+        tester,
+        TranslationConfig.defaults().copyWith(
+          uiLanguage: UiLanguage.english,
+          lockedGlossary: 'active => 已有',
+        ),
+      );
+      await press(tester, find.byType(ExpansionTile));
+      await press(
+        tester,
+        find.byKey(const ValueKey('settings-glossary-libraries')),
+      );
+      await press(tester, find.byKey(const ValueKey('glossary-import')));
+      expect(env.libraries.items, isEmpty);
+      await press(
+        tester,
+        find.byKey(const ValueKey('glossary-library-save-confirm')),
+      );
+      expect(env.libraries.items.single.content, 'name => 名字');
+      expect(env.libraries.items.single.name, 'Imported');
+      await press(tester, find.byIcon(Icons.file_download_outlined));
+      await press(tester, find.text('TSV'));
+      expect(portable.exported, GlossaryFormat.tsv);
+      expect(env.settings.config.lockedGlossary, 'active => 已有');
+    },
+  );
 
   testWidgets(
     'Chinese flow flushes pending glossary, saves, searches, edits, and deletes without clearing active glossary',

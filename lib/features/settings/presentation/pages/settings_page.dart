@@ -10,6 +10,7 @@ import '../widgets/settings_api_section.dart';
 import '../widgets/settings_appearance_section.dart';
 import '../widgets/settings_notices.dart';
 import '../widgets/settings_translation_section.dart';
+import '../../../../shared/localization/model_setup_strings.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({super.key});
@@ -74,19 +75,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
               children: [
                 TextButton(
                   onPressed: () => _jump(_apiSection),
-                  child: Text(strings.isChinese ? '接口与模型' : 'API and model'),
+                  child: Text(ModelSetupStrings(strings.isChinese).apiAndModel),
                 ),
                 TextButton(
                   key: const ValueKey('jump-appearance'),
                   onPressed: () => _jump(_appearanceSection),
-                  child: Text(
-                    strings.isChinese ? '语言与外观' : 'Language and appearance',
-                  ),
+                  child: Text(ModelSetupStrings(strings.isChinese).appearance),
                 ),
                 TextButton(
                   onPressed: () => _jump(_translationSection),
                   child: Text(
-                    strings.isChinese ? '翻译选项' : 'Translation options',
+                    ModelSetupStrings(strings.isChinese).translationOptions,
                   ),
                 ),
               ],

@@ -124,7 +124,7 @@ void main() {
         expect(audit.report(retry)['complete'], isTrue);
         expect(audit.report(retry)['corrections'], isEmpty);
         final applied = (audit.report(retry)['automaticCorrections'] as List)
-            .cast<Map>();
+            .cast<Map<dynamic, dynamic>>();
         expect(applied, hasLength(2));
         expect(
           applied.every(
@@ -297,7 +297,8 @@ void main() {
         ),
         isEmpty,
       );
-      final pending = (audit.report(warm)['corrections'] as List).cast<Map>();
+      final pending = (audit.report(warm)['corrections'] as List)
+          .cast<Map<dynamic, dynamic>>();
       final completed = audit.report(warm)['automaticCorrections'] as List;
       expect(pending, isNotEmpty);
       expect(pending.length + completed.length, 2);

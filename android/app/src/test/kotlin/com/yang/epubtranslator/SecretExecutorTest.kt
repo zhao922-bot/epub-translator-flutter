@@ -43,13 +43,15 @@ class SecretExecutorTest {
         // process-wide SecretExecutor thread would pin the destroyed
         // Activity. A receiver lambda captures nothing; the Activity is
         // only reached via WeakReference inside the Runnable.
-        val candidates = MainActivity::class.java.declaredMethods.filter {
+        val candidates = Class.forName(
+            "com.yang.epubtranslator.SecretBridgeKt", false, MainActivity::class.java.classLoader
+        ).declaredMethods.filter {
             it.name == "runSecretOp"
         }
         assertFalse(candidates.isEmpty())
         val opParam = candidates
             .mapNotNull { method ->
-                method.parameterTypes.getOrNull(2)?.let { method to it }
+                method.parameterTypes.getOrNull(3)?.let { method to it }
             }
             .firstOrNull { (_, type) ->
                 type == Function1::class.java || type == Function0::class.java

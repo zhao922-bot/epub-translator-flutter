@@ -9,6 +9,7 @@ import '../../domain/models/translation_config.dart';
 import 'review_dialogs.dart';
 import 'review_models.dart';
 import 'review_search.dart';
+import '../../../../shared/localization/review_action_strings.dart';
 
 class ManualReviewSelection {
   ManualReviewSelection(this.edits, this.reviewed);
@@ -259,11 +260,7 @@ class _TranslationManualReviewPageState
       if (next == null) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(
-              strings.isChinese
-                  ? '当前范围内没有待核对段落。'
-                  : 'No pending paragraphs in this selection.',
-            ),
+            content: Text(ReviewActionStrings(strings.isChinese).noPending),
           ),
         );
         return;
@@ -283,8 +280,9 @@ class _TranslationManualReviewPageState
               DropdownMenuItem(
                 value: filter,
                 child: Text(switch (filter) {
-                  _ReviewFilter.all =>
-                    strings.isChinese ? '全部段落' : 'All paragraphs',
+                  _ReviewFilter.all => ReviewActionStrings(
+                    strings.isChinese,
+                  ).allParagraphs,
                   _ReviewFilter.pending => strings.manualReviewPending,
                   _ReviewFilter.reviewed => strings.manualReviewReviewed,
                   _ReviewFilter.edited => strings.manualReviewEdited,
@@ -306,7 +304,7 @@ class _TranslationManualReviewPageState
             items: [
               DropdownMenuItem(
                 value: '',
-                child: Text(strings.isChinese ? '全部章节' : 'All chapters'),
+                child: Text(ReviewActionStrings(strings.isChinese).allChapters),
               ),
               for (final chapter in _chapters)
                 DropdownMenuItem(
@@ -345,9 +343,7 @@ class _TranslationManualReviewPageState
                 ManualReviewSelection(Map.of(_edits), Set.of(_reviewed)),
               ),
               child: Tooltip(
-                message: strings.isChinese
-                    ? '返回复核页后，点击本地导出生成新的译本。'
-                    : 'Export locally on the review page to create a new edition.',
+                message: ReviewActionStrings(strings.isChinese).exportLocally,
                 child: Text(strings.manualReviewKeepChoices),
               ),
             ),

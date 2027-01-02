@@ -5,6 +5,7 @@ import 'package:path/path.dart' as path;
 import '../../../../shared/localization/app_strings.dart';
 import '../../application/translation_dashboard_controller.dart';
 import '../../domain/models/translation_job.dart';
+import '../../../../shared/localization/translation_progress_strings.dart';
 
 // Dismiss just this run for the session, including when switching tabs.
 final dismissedInterruptionProvider = StateProvider<(String, int?)?>(
@@ -36,8 +37,8 @@ class InterruptedJobCard extends ConsumerWidget {
                 Expanded(
                   child: Text(
                     controller.interruptedOnRestart(job)
-                        ? (zh ? '上次任务已中断' : 'Last task interrupted')
-                        : (zh ? '上次翻译已停止' : 'Last translation stopped'),
+                        ? (TranslationProgressStrings(zh).taskInterrupted)
+                        : (TranslationProgressStrings(zh).translationStopped),
                     style: theme.textTheme.titleMedium,
                   ),
                 ),
@@ -59,21 +60,17 @@ class InterruptedJobCard extends ConsumerWidget {
             ),
             if (job.totalBlocks > 0)
               Text(
-                zh
-                    ? '上次记录 $recorded / ${job.totalBlocks} 块，尚未核实。'
-                    : 'Last record: $recorded / ${job.totalBlocks} blocks, not yet verified.',
+                TranslationProgressStrings(
+                  zh,
+                ).lastRecord(recorded, job.totalBlocks),
               ),
-            Text(
-              zh
-                  ? '仅检查原书和本地缓存，确认后才继续翻译。'
-                  : 'Check the book and cache locally. Translation waits for your confirmation.',
-            ),
+            Text(TranslationProgressStrings(zh).cacheHint),
             const SizedBox(height: 8),
             FilledButton.icon(
               key: const ValueKey('verify-interrupted-job'),
               onPressed: () => controller.prepareInterruptedJob(job),
               icon: const Icon(Icons.manage_search),
-              label: Text(zh ? '检查本地缓存' : 'Check local cache'),
+              label: Text(TranslationProgressStrings(zh).checkCache),
             ),
           ],
         ),

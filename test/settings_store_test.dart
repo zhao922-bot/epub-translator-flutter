@@ -5,8 +5,8 @@ import 'dart:io';
 import 'package:epub_translator_flutter/features/settings/infrastructure/settings_store.dart';
 import 'package:epub_translator_flutter/features/translation/domain/models/translation_config.dart';
 import 'package:epub_translator_flutter/shared/platform/native_platform_bridge.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:logger/logger.dart';
 
 class _FakeSettingsSecretStore implements SettingsSecretStore {
@@ -418,18 +418,99 @@ void main() {
     expect(output.join('\n'), isNot(contains('ultra-private-secret')));
     expect(output.join('\n'), isNot(contains('apiKey')));
   });
-  test('native proxy authentication uses flutter secure storage', () async {
-    FlutterSecureStorage.setMockInitialValues({});
-    const store = NativeSettingsSecretStore();
-    await store.writeProxyAuthentication('encoded-credentials');
-    expect(await store.readProxyAuthentication(), 'encoded-credentials');
-    expect(
-      await const FlutterSecureStorage().read(key: 'http_proxy_authentication'),
-      'encoded-credentials',
+  group('Windows proxy stores after a rename', () {
+    const channel = MethodChannel('epub_translator/windows_native');
+    late Directory roaming;
+    late File recent, old;
+    late List<int> reads;
+
+    setUp(() async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      roaming = await Directory.systemTemp.createTemp('proxy-stores-');
+      File data(String name) =>
+          File('${roaming.path}/Yang/$name/flutter_secure_storage.dat')
+            ..createSync(recursive: true);
+      recent = data('页渡 · FolioFerry');
+      old = data('EPUB Translator')..writeAsBytesSync([2]);
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      reads = [];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'unprotectSecret');
+        final id = base64Decode(call.arguments['encrypted'] as String).single;
+        reads.add(id);
+        return switch (id) {
+          0 => '{"unrelated":"keep"}',
+          1 => '{"http_proxy_authentication":"new-record"}',
+          2 => '{"http_proxy_authentication":"old-record"}',
+          _ => throw PlatformException(code: 'DPAPI_UNPROTECT_FAILED'),
+        };
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      addTearDown(() => roaming.delete(recursive: true));
+    });
+    Future<String?> migrate({bool retire = false}) =>
+        NativePlatformBridge.migrateWindowsProxyStores(
+          roaming.path,
+          retire: retire,
+        );
+
+    test(
+      'a map without a proxy does not mask the original product directory',
+      () async {
+        recent.writeAsBytesSync([0]);
+        expect(await migrate(), 'old-record');
+        expect(reads, [0, 2]);
+        await migrate(retire: true);
+        expect(recent.readAsBytesSync(), [0]);
+        expect(old.existsSync(), isFalse);
+      },
     );
-    await store.deleteProxyAuthentication();
-    expect(await store.readProxyAuthentication(), isNull);
+    test('read prefers the new directory but retirement visits both', () async {
+      recent.writeAsBytesSync([1]);
+      expect(await migrate(), 'new-record');
+      expect(reads, [1]);
+      await migrate(retire: true);
+      expect(recent.existsSync(), isFalse);
+      expect(old.existsSync(), isFalse);
+    });
+    test(
+      'unreadable new data cannot reactivate stale credentials or prevent other cleanup',
+      () async {
+        recent.writeAsBytesSync([3]);
+        await expectLater(migrate(), throwsStateError);
+        expect(reads, [3]);
+        await expectLater(migrate(retire: true), throwsStateError);
+        expect(recent.readAsBytesSync(), [3]);
+        expect(old.existsSync(), isFalse);
+      },
+    );
   });
+
+  test(
+    'legacy Windows proxy migration does not remove other fields or unreadable records',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('legacy-proxy-');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/legacy.dat')..writeAsBytesSync([1, 2, 3]);
+      Future<String?> read(String payload, {bool retire = false}) =>
+          NativePlatformBridge.migrateWindowsProxy(
+            file,
+            retire: retire,
+            unprotect: (_) async => payload,
+          );
+      const legacy = '{"http_proxy_authentication":"bound-value"}';
+      expect(await read(legacy), 'bound-value');
+      await expectLater(read('bad', retire: true), throwsFormatException);
+      await read(
+        '{"http_proxy_authentication":"bound-value","other":"keep"}',
+        retire: true,
+      );
+      expect(file.readAsBytesSync(), [1, 2, 3]);
+      await read(legacy, retire: true);
+      expect(file.existsSync(), isFalse);
+    },
+  );
   test(
     'proxy credentials migrate to secure storage and survive reload',
     () async {

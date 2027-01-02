@@ -23,7 +23,7 @@ class BookTitleConsistency {
     final headingSources = <String, String>{};
     final indexedHeadings = sourceHints['headingSources'];
     if (indexedHeadings is List) {
-      for (final raw in indexedHeadings.whereType<Map>()) {
+      for (final raw in indexedHeadings.whereType<Map<dynamic, dynamic>>()) {
         final chapterPath = raw['chapter'];
         final blockId = raw['id'];
         final source = raw['source'];
@@ -192,7 +192,7 @@ class BookRelationshipConsistency {
     final translatedBlocks = <_TranslatedCousinBlock>[];
     final indexedMentions = sourceHints['cousinMentions'];
     if (indexedMentions is List) {
-      for (final raw in indexedMentions.whereType<Map>()) {
+      for (final raw in indexedMentions.whereType<Map<dynamic, dynamic>>()) {
         final chapterPath = raw['chapter'];
         final blockId = raw['id'];
         final rawNames = raw['names'];

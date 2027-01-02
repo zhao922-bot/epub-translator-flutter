@@ -276,7 +276,7 @@ void main() {
       ]) {
         expect(json, isNot(contains(sensitive)));
       }
-      expect(jsonDecode(json), isA<Map>());
+      expect(jsonDecode(json), isA<Map<dynamic, dynamic>>());
       await store.clear(relay);
       expect(await store.load(relay), isNull);
       expect(await store.load(other), isNotNull);

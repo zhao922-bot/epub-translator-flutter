@@ -72,7 +72,7 @@ class ModelEffortInfo {
 
   /// Use the selected provider's schema only. Returning an ID, a generic
   /// reasoning flag or a supported parameter name does not prove any level.
-  static ModelEffortInfo? fromModel(Uri endpoint, Map model) {
+  static ModelEffortInfo? fromModel(Uri endpoint, Map<dynamic, dynamic> model) {
     if (_NativeReasoning.isDeepSeek(endpoint)) {
       final effort = model['effort'];
       if (effort is! Map) return null;

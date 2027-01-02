@@ -101,6 +101,15 @@ int _checkKeys(bool native) {
       compare(state, head, '章📖|$j|${String.fromCharCodes(chars)}');
     }
   }
+  const growingHead = 'configuration/配置/|';
+  final longHead = growingHead * 100;
+  final growing = CacheKeyPrefix(longHead);
+  for (final n in [0, 1, 512, 513, 0, 1024, 1025, 32769, 31, 1 << 20, 1, 0]) {
+    compare(growing, longHead, 'z' * n);
+  }
+  if (growing.isAccelerated != native) {
+    throw StateError('Buffer resize fallback');
+  }
   final head = 'a' * (1 << 20);
   final state = CacheKeyPrefix(head);
   if (state.isAccelerated != native) throw StateError('Boundary not supported');

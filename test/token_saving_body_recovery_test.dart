@@ -187,7 +187,7 @@ void main() {
     () async {
       final validated = <String, String>{};
       final adapter = _ScriptedBodyAdapter((payload, _, attempt) {
-        final rows = (payload['blocks'] as List).cast<Map>();
+        final rows = (payload['blocks'] as List).cast<Map<dynamic, dynamic>>();
         if (attempt == 0) {
           expect(rows.every((row) => row.containsKey('text')), isTrue);
           return _response(
@@ -241,7 +241,8 @@ void main() {
         }
         expect(validated, ['p-1']);
         expect(payload['kind'], 'bodyRepair');
-        final blocks = (payload['blocks'] as List).cast<Map>();
+        final blocks = (payload['blocks'] as List)
+            .cast<Map<dynamic, dynamic>>();
         expect([for (final row in blocks) row['id']], ['p-2', 'p-3']);
         expect(
           [for (final row in blocks) row['reason']],
@@ -277,7 +278,8 @@ void main() {
           );
         }
         expect(payload['kind'], 'bodyRepair');
-        final records = (payload['blocks'] as List).cast<Map>();
+        final records = (payload['blocks'] as List)
+            .cast<Map<dynamic, dynamic>>();
         expect(records, hasLength(1));
         final row = records.single;
         expect(row['reason'], 'truncated');
@@ -301,7 +303,8 @@ void main() {
     ];
     final validated = <String>[];
     final adapter = _ScriptedBodyAdapter((payload, options, attempt) {
-      final requested = (payload['blocks'] as List).cast<Map>();
+      final requested = (payload['blocks'] as List)
+          .cast<Map<dynamic, dynamic>>();
       expect(requested.every((row) => row.containsKey('slots')), isTrue);
       final ids = [for (final row in requested) row['id'] as String];
       if (attempt == 0) {
@@ -317,7 +320,8 @@ void main() {
               {
                 'id': row['id'],
                 'slots': [
-                  for (final slot in (row['slots'] as List).cast<Map>())
+                  for (final slot
+                      in (row['slots'] as List).cast<Map<dynamic, dynamic>>())
                     {
                       'id': slot['id'],
                       'text': _translations[row['id']]!.replaceAll(
@@ -411,7 +415,7 @@ void main() {
 
       final resumed = _ScriptedBodyAdapter((payload, options, attempt) {
         expect(attempt, 0);
-        final rows = (payload['blocks'] as List).cast<Map>();
+        final rows = (payload['blocks'] as List).cast<Map<dynamic, dynamic>>();
         expect([for (final row in rows) row['id']], ['p-2', 'p-3']);
         throw DioException(
           requestOptions: options,
@@ -490,9 +494,9 @@ class _BudgetPausingApi extends TranslationApiClient {
     required Map<String, dynamic> data,
     CancelToken? cancelToken,
   }) async {
-    final messages = (data['messages'] as List).cast<Map>();
+    final messages = (data['messages'] as List).cast<Map<dynamic, dynamic>>();
     final payload = jsonDecode(messages.last['content'] as String) as Map;
-    final blocks = (payload['blocks'] as List).cast<Map>();
+    final blocks = (payload['blocks'] as List).cast<Map<dynamic, dynamic>>();
     attemptedGroups.add([for (final block in blocks) block['id'] as String]);
     if (blocks.single.containsKey('slots')) {
       throw const TranslationBudgetPausedException({
@@ -565,7 +569,8 @@ class _ScriptedBodyAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     final request = options.data as Map;
-    final messages = (request['messages'] as List).cast<Map>();
+    final messages = (request['messages'] as List)
+        .cast<Map<dynamic, dynamic>>();
     final payload =
         jsonDecode(messages.last['content'] as String) as Map<String, dynamic>;
     final attempt = outputBudgets.length;

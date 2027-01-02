@@ -5,7 +5,7 @@
 
 import 'package:epub_translator_flutter/features/translation/domain/models/inspected_chapter.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/epub/epub_chapter_translator.dart';
-import 'package:epub_translator_flutter/features/translation/infrastructure/epub/footnote_batch_planner.dart';
+import 'package:epub_translator_flutter/features/translation/domain/planning/footnote_batch_planner.dart';
 import 'package:epub_translator_flutter/features/translation/infrastructure/translation_quality.dart';
 import 'package:flutter_test/flutter_test.dart';
 

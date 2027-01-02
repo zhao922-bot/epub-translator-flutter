@@ -92,7 +92,7 @@ Future<Map<String, dynamic>> decodeChatCompletionStream({
     if (rawChoices is List &&
         rawChoices.isNotEmpty &&
         rawChoices.first is Map) {
-      final Map choice = rawChoices.first as Map;
+      final Map<dynamic, dynamic> choice = rawChoices.first as Map;
       final Object? reason = choice['finish_reason'];
       if (reason is String && reason.isNotEmpty) {
         if (finishReason != null && finishReason != reason) {

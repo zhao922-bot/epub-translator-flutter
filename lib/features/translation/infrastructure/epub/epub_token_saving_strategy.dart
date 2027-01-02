@@ -578,11 +578,11 @@ class _TokenSavingBodyStrategy {
         config: config,
         batch: strategy._batchSubset(batch, remaining),
         chapterPath: chapterPath,
-        styleProfile: _EpubBookMemory._styleProfileFromBookMemoryJson(
+        styleProfile: _MemorySampling._styleProfileFromBookMemoryJson(
           batch.context.bookMemory,
         ),
         styleProfileConfirmed:
-            _EpubBookMemory._styleProfileConfirmedFromBookMemoryJson(
+            _MemorySampling._styleProfileConfirmedFromBookMemoryJson(
               batch.context.bookMemory,
             ),
         retryDelayOverride: retryDelayOverride,
@@ -603,10 +603,10 @@ class _TokenSavingBodyStrategy {
     List<Map<String, String>> blocks, {
     required bool repair,
   }) {
-    final profile = _EpubBookMemory._styleProfileFromBookMemoryJson(
+    final profile = _MemorySampling._styleProfileFromBookMemoryJson(
       context.bookMemory,
     );
-    final confirmed = _EpubBookMemory._styleProfileConfirmedFromBookMemoryJson(
+    final confirmed = _MemorySampling._styleProfileConfirmedFromBookMemoryJson(
       context.bookMemory,
     );
     final String instruction = repair
@@ -685,7 +685,7 @@ class _TokenSavingBodyStrategy {
         // correctly rejects a length-truncated reply as a whole.
         final completeRows = owner._apiClient.extractMessageContent(
           <String, dynamic>{
-            ...envelope,
+            ...Map<String, dynamic>.from(envelope),
             'choices': <Map<String, dynamic>>[
               {...Map<String, dynamic>.from(first), 'finish_reason': 'stop'},
             ],

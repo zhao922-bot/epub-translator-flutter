@@ -2,6 +2,19 @@ import '../../../../shared/localization/app_strings.dart';
 import '../../application/glossary_library_service.dart';
 
 extension GlossaryLibraryStrings on AppStrings {
+  String get glossaryPick => isChinese ? '导入文件' : 'Import file';
+  String get glossaryWrite => isChinese ? '导出文件' : 'Export file';
+  String get glossaryFormats => isChinese
+      ? '支持 UTF-8 编码的 TXT、TSV 和 JSON，最多 1 MiB。'
+      : 'UTF-8 TXT, TSV or JSON up to 1 MiB.';
+  String get glossaryBadFile => isChinese
+      ? '文件格式或大小不符。含制表符的内容请导出为 JSON 或 TXT。'
+      : 'Check the format and size. For embedded tabs, export JSON or TXT.';
+  String glossarySavedAt(String name) =>
+      isChinese ? '已导出到 $name' : 'Exported to $name';
+  String get importLibraryTitle =>
+      isChinese ? '确认导入术语库' : 'Review imported library';
+
   String glossaryLibraryErrorMessage(Object error) => switch (error) {
     GlossaryLibraryError.invalid =>
       isChinese

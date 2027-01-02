@@ -9,7 +9,8 @@ import '../../../../shared/platform/native_platform_bridge.dart';
 import '../../../../shared/platform/platform_utils.dart';
 import '../../../../shared/platform/windows_elevation_check.dart';
 import '../../application/settings_controller.dart';
-import 'settings_copy.dart';
+import 'settings_strings.dart';
+import '../../../../shared/localization/settings_options_strings.dart';
 
 class SettingsNotices extends ConsumerStatefulWidget {
   const SettingsNotices({super.key});
@@ -82,10 +83,8 @@ class _SettingsNoticesState extends ConsumerState<SettingsNotices> {
         // 恢复路径：重读磁盘文件后再保存即可通过。
         if (writeConflict)
           _SettingsWarningBanner(
-            text: strings.isChinese
-                ? '另一实例修改了设置，当前页面的值可能已过期，保存会失败。请重新加载后再试。'
-                : 'Another instance changed the settings; this page may show stale values and saves will fail. Reload and try again.',
-            actionLabel: strings.isChinese ? '重新加载' : 'Reload',
+            text: SettingsOptionsStrings(strings.isChinese).concurrentSettings,
+            actionLabel: SettingsOptionsStrings(strings.isChinese).reload,
             onAction: () async {
               final eventId = ref.read(settingsWriteConflictProvider)?.id;
               final bool ok = await ref
@@ -105,10 +104,10 @@ class _SettingsNoticesState extends ConsumerState<SettingsNotices> {
         // 或放弃。无提示用户会不知晓凭据修改未生效。
         if (replayBlocked)
           _SettingsWarningBanner(
-            text: strings.isChinese
-                ? '有 ${controller.blockedReplayCount} 个凭据修改因服务地址变更被暂缓，等待确认。确认为当前地址后将继续保存，放弃则丢弃这些修改。'
-                : '${controller.blockedReplayCount} credential change(s) are held back because the service address changed. Confirm to save them against the current address, or discard them.',
-            actionLabel: strings.isChinese ? '确认应用' : 'Apply',
+            text: SettingsOptionsStrings(
+              strings.isChinese,
+            ).pendingCredentials(controller.blockedReplayCount),
+            actionLabel: SettingsOptionsStrings(strings.isChinese).apply,
             onAction: replayInProgress
                 ? null
                 : () async {
@@ -122,7 +121,9 @@ class _SettingsNoticesState extends ConsumerState<SettingsNotices> {
                           null;
                     }
                   },
-            secondaryActionLabel: strings.isChinese ? '放弃' : 'Discard',
+            secondaryActionLabel: SettingsOptionsStrings(
+              strings.isChinese,
+            ).discard,
             secondaryActionDisabled: replayInProgress,
             onSecondaryAction: () async {
               controller.discardBlockedConflictReplays();

@@ -51,6 +51,11 @@ class ConnectionTestController extends StateNotifier<AsyncValue<String?>> {
     }
   }
 
+  Future<bool> runOnce(TranslationConfig config) async {
+    await run(config);
+    return mounted && state.hasValue && state.valueOrNull != null;
+  }
+
   void clear() {
     if (!mounted) {
       return;

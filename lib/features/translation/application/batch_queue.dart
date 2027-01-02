@@ -45,6 +45,7 @@ class BatchEntry {
       stage != BatchStage.skipped;
   int? _inspection;
   String? _output;
+  String? _jobId;
 }
 
 /// One in-memory queue per dashboard. No credentials or book contents are
@@ -101,7 +102,60 @@ class BatchQueue extends ChangeNotifier {
   }
 
   bool get _editable => !_disposed && !running && !picking;
-  BatchEntry? get _next => _entries.where((e) => e._pending).firstOrNull;
+  BatchEntry? _single;
+  BatchEntry? get _next {
+    final target = _single;
+    if (target != null) return target._pending ? target : null;
+    return _entries.where((e) => e._pending).firstOrNull;
+  }
+
+  TranslationJob? resultFor(BatchEntry entry) {
+    final id = entry._jobId;
+    if (id == null || !_entries.contains(entry)) return null;
+    final job = _dashboard._findKnownJob(id);
+    return job != null &&
+            job.hasExportableEpub &&
+            job.outputPath == entry._output &&
+            job.inputPath == entry.input
+        ? job
+        : null;
+  }
+
+  Future<String?> openResult(BatchEntry entry) async {
+    final job = resultFor(entry);
+    if (job == null || !_editable || _state.isRunActive) {
+      return _dashboard._s.logNoOutputForHistory;
+    }
+    return _dashboard.openJobOutput(job.id);
+  }
+
+  Future<void> retryOnly(BatchEntry entry) async {
+    if (!_editable ||
+        _single != null ||
+        !_entries.contains(entry) ||
+        !{
+          BatchStage.failed,
+          BatchStage.stopped,
+          BatchStage.style,
+          BatchStage.bookBudget,
+          BatchStage.queueBudget,
+        }.contains(entry.stage)) {
+      return;
+    }
+    _single = entry;
+    try {
+      await run();
+    } finally {
+      _single = null;
+      if (!_disposed &&
+          !running &&
+          _next != null &&
+          _notice == BatchNotice.finished) {
+        _publish();
+      }
+    }
+  }
+
   String? get current => _next?.input;
   Completer<void>? _hold;
   bool get pauseRequested => _hold != null || (running && _state.isPaused);
@@ -288,7 +342,9 @@ class BatchQueue extends ChangeNotifier {
       for (final entry in _entries)
         if (entry._output != null) _key(entry._output!),
     };
-    for (final entry in _entries.where((e) => e._pending)) {
+    for (final entry in _entries.where(
+      (e) => e._pending && (_single == null || _single == e),
+    )) {
       final output = EpubChapterTranslator.outputFilePath(
         inputPath: entry.input,
         outputDirectory: _directory!,
@@ -317,11 +373,9 @@ class BatchQueue extends ChangeNotifier {
       await _dashboard.settingsReady?.call();
       if (_stop) return;
       final config = _config = _state.config;
-      if ([
-        config.apiKey,
-        config.apiBaseUrl,
-        config.model,
-      ].any((s) => s.trim().isEmpty)) {
+      if (!config.hasApiCredential ||
+          config.apiBaseUrl.trim().isEmpty ||
+          config.model.trim().isEmpty) {
         _publish(BatchNotice.missingApi);
         return;
       }
@@ -439,6 +493,7 @@ class BatchQueue extends ChangeNotifier {
             ? BatchStage.warnings
             : BatchStage.done;
         entry._output = job.outputPath;
+        entry._jobId = job.id;
         _publish();
         final following = _next;
         if (following == null) break;

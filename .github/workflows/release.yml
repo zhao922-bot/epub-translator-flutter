@@ -58,45 +58,7 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       source_sha: ${{ needs.prepare.outputs.sha }}
-
-  release-windows:
-    needs: prepare
-    runs-on: windows-latest
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.prepare.outputs.sha }}
-          persist-credentials: false
-
-      - name: Set up Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: '3.44.0'
-          cache: true
-
-      - name: Build Windows x64 with the locked dependencies
-        shell: pwsh
-        run: |
-          flutter pub get --enforce-lockfile
-          if ($LASTEXITCODE) { throw 'Pub get failed' }
-          dart tool/build_native.dart windows
-          if ($LASTEXITCODE) { throw 'Native build failed' }
-          flutter build windows --release --no-pub
-          if ($LASTEXITCODE) { throw 'Windows build failed' }
-          .\.github\scripts\package-windows.ps1
-
-      - name: Stage installer and portable ZIP
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows
-          path: |
-            dist/folioferry-${{ needs.prepare.outputs.tag }}-windows-x64-setup.exe
-            dist/folioferry-${{ needs.prepare.outputs.tag }}-windows-x64.zip
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 7
+      release_tag: ${{ needs.prepare.outputs.tag }}
 
   release-android:
     needs: prepare
@@ -154,6 +116,9 @@ jobs:
         run: |
           flutter pub get --enforce-lockfile
           flutter analyze --no-pub
+
+      - name: Cache Rust dependencies and build output
+        uses: ./.github/actions/cargo-cache
 
       - name: Build Android cache libraries
         run: |
@@ -215,13 +180,14 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: android
+          overwrite: true
           path: dist/folioferry-${{ needs.prepare.outputs.tag }}-android.apk
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
 
   publish:
-    needs: [prepare, verify, release-android, release-windows]
+    needs: [prepare, verify, release-android]
     runs-on: ubuntu-latest
     permissions:
       contents: write

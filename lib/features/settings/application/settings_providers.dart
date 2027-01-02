@@ -6,6 +6,9 @@ final modelCatalogProvider = Provider<ModelCatalog>(
   (ref) => const ModelCatalog(),
 );
 
+ProbeInputProblem? validateProbeInput(TranslationConfig config) =>
+    ReasoningProbeClient.problem(config);
+
 final reasoningProbeClientProvider = Provider<ReasoningProbeClient>(
   (ref) => const ReasoningProbeClient(),
 );

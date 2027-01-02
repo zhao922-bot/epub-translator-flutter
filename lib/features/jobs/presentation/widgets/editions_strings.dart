@@ -2,6 +2,16 @@ import '../../../../shared/localization/app_strings.dart';
 import '../../../translation/application/edition_service.dart';
 
 extension EditionsStrings on AppStrings {
+  String get clearMissingEditions =>
+      isChinese ? '清理失效记录' : 'Clear missing editions';
+  String get removeEdition => isChinese ? '移除失效记录' : 'Remove missing entry';
+  String get missingEditionsHelp => isChinese
+      ? '仅隐藏确认丢失的译本，不删除书籍、复核报告或任务。文件恢复后记录会重新出现。'
+      : 'Hide missing editions only. Books, reports and jobs are kept. Restored files reappear.';
+  String get revealEdition => isChinese ? '在资源管理器中显示' : 'Show in Explorer';
+  String get reviewEdition => isChinese ? '查看复核报告' : 'View review report';
+  String removedEditions(int n) =>
+      isChinese ? '已移除 $n 条失效记录' : 'Removed $n missing entries';
   String get editionsTitle => isChinese ? '译本' : 'Editions';
   String get editionsRefreshTooltip => isChinese ? '刷新' : 'Refresh';
   String get editionsLoadFailed => isChinese

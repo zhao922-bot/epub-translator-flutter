@@ -82,6 +82,14 @@ install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}
 install(FILES "${FLUTTER_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)
 
+# A build directory from before the native file/credential migration may
+# still contain these plugins. Remove only stale copies before installation.
+install(CODE "
+  file(REMOVE
+    \"${INSTALL_BUNDLE_LIB_DIR}/flutter_secure_storage_windows_plugin.dll\"
+    \"${INSTALL_BUNDLE_LIB_DIR}/dartjni.dll\")
+  " COMPONENT Runtime)
+
 if(PLUGIN_BUNDLED_LIBRARIES)
   install(FILES "${PLUGIN_BUNDLED_LIBRARIES}"
     DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"

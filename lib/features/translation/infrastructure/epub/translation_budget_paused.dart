@@ -1,3 +1,5 @@
+import '../../domain/models/translation_token_usage.dart';
+
 /// Orchestration must stop without substituting a fallback translation.
 sealed class TranslationBookBudgetException implements Exception {
   const TranslationBookBudgetException();
@@ -5,13 +7,14 @@ sealed class TranslationBookBudgetException implements Exception {
 
 /// A whole-book run cannot afford another physical API attempt.
 class TranslationBudgetPausedException extends TranslationBookBudgetException {
-  const TranslationBudgetPausedException(this.apiUsage);
+  const TranslationBudgetPausedException(Map<String, Object> apiUsage)
+    : _usageRecord = apiUsage;
 
-  final Map<String, Object> apiUsage;
+  final Map<String, Object> _usageRecord;
+  ApiUsage get apiUsage => ApiUsage(_usageRecord);
 
-  int get maxBookTokens => apiUsage['maxBookTokens'] as int;
-  int get nextRequestEstimatedTokens =>
-      apiUsage['nextRequestEstimatedTokens'] as int;
+  int get maxBookTokens => apiUsage.tokens.maxBookTokens;
+  int get nextRequestEstimatedTokens => apiUsage.tokens.nextRequestTokens;
 }
 
 class TranslationBudgetAccountingException

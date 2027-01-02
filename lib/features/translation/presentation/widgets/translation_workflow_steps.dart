@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../shared/localization/app_strings.dart';
 import '../../domain/models/translation_job.dart';
+import '../../../../shared/localization/translation_progress_strings.dart';
 
 /// Minimal step strip: connected dots + one short status label.
 ///
@@ -50,13 +51,11 @@ class TranslationWorkflowSteps extends StatelessWidget {
       label = strings.pausedRun;
     } else if (generatingStyle) {
       step = 2;
-      label = strings.isChinese
-          ? '正在分析书籍风格（API）'
-          : 'Analyzing book style via API…';
+      label = TranslationProgressStrings(strings.isChinese).analyzingStyle;
     } else if (translationComplete) {
       step = 4;
       label = status == TranslationJobStatus.completedWithWarnings
-          ? (strings.isChinese ? '译本已导出 · 待复核' : 'Exported · Review needed')
+          ? (TranslationProgressStrings(strings.isChinese).reviewExport)
           : strings.stepExportDone;
     } else if (runActive && phase == TranslationJobPhase.inspection) {
       step = 2;
@@ -72,13 +71,13 @@ class TranslationWorkflowSteps extends StatelessWidget {
       label = strings.jobStatusLabel(TranslationJobStatus.budgetPaused);
     } else if (hasInspectedChapters && needsStyleReview) {
       step = 2;
-      label = strings.isChinese ? '待确认书籍风格' : 'Book style needs review';
+      label = TranslationProgressStrings(strings.isChinese).reviewStyle;
     } else if (hasInspectedChapters && canTranslate) {
       step = 3;
       label = needsApiSetup
-          ? (strings.isChinese ? '请设置翻译 API' : 'Set up the translation API')
+          ? (TranslationProgressStrings(strings.isChinese).configureApi)
           : resuming || job?.canResumeTranslation == true
-          ? (strings.isChinese ? '可继续翻译' : 'Ready to resume translation')
+          ? (TranslationProgressStrings(strings.isChinese).readyToResume)
           : strings.stepReadyToTranslate;
     } else if (hasInspectedChapters) {
       step = 2;
